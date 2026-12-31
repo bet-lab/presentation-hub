@@ -65,6 +65,7 @@ function report(action: 'sync' | 'share', result: TransferReportJson): number {
 	console.error(`${subject} ${suffix} · ${stages[stage]} (${problem})`);
 	if (head) console.error(`기기 ${head}`);
 	if (remote) console.error(`원격 ${remote}`);
+	if (result.finalTheme) console.error('최종본 ' + result.finalTheme.id + '에 쓰인 테마 ' + result.finalTheme.theme + '를 찾을 수 없습니다.');
 	if (problem === 'offline') console.error('매체 저장소 연결을 확인하세요.');
 	if (problem === 'absent') console.error('원격 변경에 쓰인 매체가 아직 올라오지 않았습니다. 그 매체를 넣은 허브가 동기화하면 받을 수 있습니다.');
 	if (problem === 'oversize') console.error('100 MiB를 넘어 GitHub로 보낼 수 없는 매체가 있습니다. 허브 서버 로그에서 어느 매체인지 확인하세요.');
@@ -74,7 +75,11 @@ function report(action: 'sync' | 'share', result: TransferReportJson): number {
 		console.error(`충돌 실험을 여세요. hub try ${experiment}`);
 		console.error('hub catchup으로 충돌을 푼 뒤 hub land로 반영하세요.');
 	} else if (retry === 'recover') console.error('허브에서 중단된 쓰기를 복구한 뒤 동기화하세요.');
-	else if (retry === 'next') console.error('다음 동기화 때 다시 시도합니다.');
+	else if (stage === 'land' && problem === 'prepare' && retry === 'next') {
+		console.error('허브가 원격 변경 검사를 마치지 못했습니다. 다음 자동 동기화에서 다시 시도합니다.');
+	} else if (stage === 'land' && problem === 'validation' && retry === 'manual') {
+		console.error('원격 변경이 덱 검사 또는 빌드를 통과하지 못했습니다. 문제를 고친 뒤 hub sync를 다시 실행하세요.');
+	} else if (retry === 'next') console.error('다음 동기화 때 다시 시도합니다.');
 	else console.error(`원인을 해결한 뒤 hub ${action} 명령을 다시 실행하세요.`);
 	return 1;
 }

@@ -1,5 +1,7 @@
+import { failedCaptureStop } from '../../platform/capture-browser.server.ts';
 import { deckIsMissing, sceneMetasOf, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
-import { preparePdf, type ExpandPrintDeck, type PdfEngineJson, type PdfPagesJson, type PdfRequestJson, type PdfResultJson } from './pdf-request.server.ts';
+import { stopPlaces } from './stop-places.server.ts';
+import { preparePdf, type PreparedPdf, type ExpandPrintDeck, type PdfEngineJson, type PdfPagesJson, type PdfRequestJson, type PdfResultJson } from './pdf-request.server.ts';
 import { deckFile, plainText } from './serve.server.ts';
 
 // 허브가 요청을 받을 때마다 덱의 PDF 를 찍어 내려준다. 라이브의 HTML 과 ZIP 은 저장할 때 구워 두지만(live-bakes), PDF 는 받는 사람이
@@ -19,7 +21,7 @@ type DeckPdfPorts = {
 };
 
 /** 지금 저장된 덱으로 찍을 요청, 또는 찍지 않는 까닭을 적은 답. */
-const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck, seen?: Missing) => read(async (snapshot, contentRoot): Promise<PdfRequestJson | Response> => {
+const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: AbortSignal, read: ReadDeck, seen?: Missing) => read(async (snapshot, contentRoot): Promise<Extract<PreparedPdf, { ok: true }> | Response> => {
 	const { generation } = snapshot;
 	const { opened, derived, missing } = await o.openDeck({ contentRoot, id, scenes: sceneMetasOf(snapshot) });
 	signal.throwIfAborted();
@@ -33,7 +35,7 @@ const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: Abort
 	const prepared = await preparePdf({
 		id, generation, opened, derived, pages, engine: o.engine, contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
 	});
-	return prepared.ok ? prepared.request : plainText(409, '덱에 문제가 있어 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.');
+	return prepared.ok ? prepared : plainText(409, '덱에 문제가 있어 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.');
 });
 
 /**
@@ -45,12 +47,14 @@ export function createDeckPdf(o: DeckPdfPorts) {
 		try {
 			const ready = await prepare(o, id, pages, signal, read, seen);
 			if (ready instanceof Response) return ready;
-			const result = await o.capturePdf(ready, signal);
+			const result = await o.capturePdf(ready.request, signal);
 			if (result.ok) return deckFile(id, 'pdf', { bytes: Buffer.from(result.pdf), size: result.pdf.length });
 			console.error(`${id} 덱의 PDF 를 찍지 못했다(${result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop + 1}`}): ${result.message}`);
-			return plainText(409, result.stop === null
+			const stop = result.stop === null ? null : failedCaptureStop(ready.segments, result.stop, result.segmentId);
+			const place = stop === null ? null : stopPlaces(ready.segments, new Set([stop + 1]))[0];
+			return plainText(409, !place
 				? '덱을 열지 못해 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.'
-				: `${result.stop + 1}번째 장면의 그림이나 글꼴을 읽지 못해 PDF를 만들지 못했습니다. 편집기에서 그 장면을 확인해 주세요.`);
+				: `${place.label}의 그림이나 글꼴을 읽지 못해 PDF를 만들지 못했습니다. 편집기에서 확인해 주세요.`);
 		} catch (error) {
 			// 받는 쪽이 창을 닫았으면 알릴 곳이 없다
 			if (!signal.aborted) console.error(`${id} 덱의 PDF 를 찍지 못했다`, error);

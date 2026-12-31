@@ -253,3 +253,28 @@ describe('자동 굽기의 실패와 회수', { timeout: 120_000 }, () => {
 		expect(await readFile(join(other, 'deck.json'), 'utf8')).toBe(before);
 	});
 });
+
+it('HTML의 매체만으로 또는 문서까지 합쳐 한도를 넘을 때만 ZIP을 따로 완성한다', async () => {
+	const { cacheDir } = await setup();
+	const png = await readFile(join(HUB, 'tests/fixtures/media/dot.png'));
+	const ref = 'media:' + sha(png);
+	const readMedia = vi.fn(async () => ({ bytes: png, type: 'image/png' }));
+	const build = vi.fn(async () => ({ ok: true as const, css: '', js: 'export {};', leftovers: [] }));
+	try {
+		for (const limit of [1, 4 * Math.ceil(png.length / 3)]) {
+			vi.stubEnv('HUB_TEST_INLINE_LIMIT', String(limit));
+			const input = {
+				entry: '/entry', sceneIds: ['one'], data: {}, inlineDir: join(cacheDir, 'inline'), folderDir: join(cacheDir, 'folder-' + limit),
+				media: [{ ref, pixels: false }]
+			};
+			const result = await bakePair(input, { build, readMedia });
+			expect(result).toMatchObject({ ok: true, inline: 'too-large', folder: ['index.html', 'media/' + sha(png) + '.png'] });
+			await expect(stat(input.inlineDir)).rejects.toMatchObject({ code: 'ENOENT' });
+			expect(await readFile(join(input.folderDir, 'media', sha(png) + '.png'))).toEqual(png);
+		}
+		expect(build).toHaveBeenCalledTimes(2);
+		expect(readMedia).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.unstubAllEnvs();
+	}
+});

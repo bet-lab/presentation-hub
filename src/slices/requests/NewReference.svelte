@@ -11,7 +11,7 @@
 	import { Label } from '$hub-ui/ui/label/index.ts';
 	import { newReferenceText, readAddress, type ReferenceSet } from './new-reference.client.ts';
 	import { requestHref } from './reference-request.client.ts';
-	import type { KeepDrafts, RequestClient, RequestState } from './request.client.ts';
+	import { canCreateRequest, type KeepDrafts, type RequestClient, type RequestState } from './request.client.ts';
 
 	let { workspace, client, snapshot, sets, current, keepDrafts }: {
 		workspace: string | null; client: RequestClient | undefined; snapshot: RequestState | undefined;
@@ -43,7 +43,7 @@
 	const reading = $derived(!sets || !snapshot || snapshot.loading);
 	const problem = $derived(snapshot?.error ?? (snapshot?.held ? '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.' : ''));
 	/** 읽기 전용이면 글을 복사한다. */
-	const copying = $derived(!reading && !problem && !snapshot?.writable);
+	const copying = $derived(!reading && !problem && !canCreateRequest(snapshot));
 	const notice = $derived(reading ? '' : problem || (copying ? '읽기 전용이라 요청을 남길 수 없습니다. 글을 복사해 에이전트에게 보내 주세요.' : ''));
 	const ready = $derived(!reading && !problem && !sending && !!address.trim());
 

@@ -1,4 +1,5 @@
 /** 서버 조립과 격리한 Git 통합 시험이 쓰는 공개 면이다. */
+export { skippedThemes, themeChecks } from './theme-check.server.ts';
 export { createWriteService, type WriteStartup, type WritePorts } from './write-service.server.ts';
 export { writeSettings } from './test-resource.server.ts';
 export { isolateWriterHookProof } from './writer-route.server.ts';
@@ -50,5 +51,8 @@ export { HUB_COLLECT_PATH, type CollectCommand } from './collect.wire.ts';
 export { checkedReferences, themeIssues } from './theme-service.server.ts';
 export { requestsFromFolder, requestIssues } from './request-files.server.ts';
 export { deckVersionText, deckRenamedTo, followRename } from './deck-history.server.ts';
+export { presentationTag } from './deck-service.server.ts';
+export { requestOrigins } from './request-origins.server.ts';
+export { requestPictures, savedPicture } from './request-picture.server.ts';
 export { requestHistory, type RequestHistory } from './request-history.server.ts';
 export type { RequestChange, RequestFiles, RequestPorts } from './ports.ts';

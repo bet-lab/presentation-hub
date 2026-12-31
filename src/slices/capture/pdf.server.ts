@@ -32,7 +32,7 @@ export type CapturePdfInputJson = {
 };
 
 /** 찍은 PDF 와 쪽 수, 또는 실패한 정지 자리(0부터. 덱을 열지 못했으면 null)와 까닭 */
-export type CapturePdfJson = { ok: true; pdf: Uint8Array; pages: number } | { ok: false; stop: number | null; message: string };
+export type CapturePdfJson = { ok: true; pdf: Uint8Array; pages: number } | { ok: false; stop: number | null; segmentId?: string; message: string };
 
 /** 지금 화면을 한 쪽으로 찍는다. 한 쪽짜리 PDF(chromium)나 PNG(webkit), 한 쪽이 아니면 실패한다 */
 async function shoot(page: Page, o: CapturePdfInputJson): Promise<Uint8Array> {

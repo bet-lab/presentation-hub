@@ -7,14 +7,14 @@ export class AutomaticSync {
 }
 
 /**
- * 원격이나 매체 저장소에 닿지 못했거나, 다른 허브가 매체를 올리기를 기다린다. 저장이 이어져도 시도를 앞당기지 않는다. 끊겼던 원격이 다시
+ * 원격·매체를 기다리거나 중단된 검사를 다시 할 때까지 쉰다. 저장이 이어져도 시도를 앞당기지 않는다. 끊겼던 원격이 다시
  * 답하는 것을 본 때와 다음 주기에만 다시 시도한다.
  */
 export class WaitForOthers {
 	declare private readonly nominal: void;
 }
 
-/** 검사 실패나 잘못된 설정 등은 사람이 다시 요청할 때까지 멈춘다. */
+/** 수동 요청을 기다린다. 내용 검사에서 거절된 경우만 원격 커밋이나 허브 판이 바뀌면 다시 검사한다. */
 export class ManualSync {
 	declare private readonly nominal: void;
 }

@@ -27,7 +27,18 @@ export function refused(status: number, message: string): Response {
 export const stale = () => refused(412, '내용이 바뀌었습니다. 최신 내용을 다시 확인해 주세요.');
 
 /** 후보가 거절됐지만 같은 판에서 검토를 계속할 수 있다. */
-export const invalid = () => refused(422, '파일 형식과 필수 값, 참조하는 자료를 확인하세요.');
+export const invalid = () => refused(422, '빠지거나 맞지 않는 값이 있습니다. 방금 고친 내용과 넣은 파일을 확인하세요.');
+
+/** 까닭을 모르는 검사 중단이다. */
+export const CHECK_UNFINISHED = '검사를 마치지 못했습니다. 잠시 뒤 다시 시도하세요.';
+
+/**
+ * 검사를 끝내지 못해 브랜치를 옮기지 않았다. 바뀐 것이 없는 확실한 거절이라 5xx로 답하지 않고, 내용이 잘못됐다는 422와도 나눈다.
+ * reason은 검사를 끝내지 못한 까닭이다. 무엇을 하던 중인지 아는 화면은 message 대신 이것으로 글을 짓는다.
+ */
+export const unfinished = (reason: string) => Response.json(
+	{ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }, { status: 424, headers: responseHeaders() }
+);
 
 /** ref 이동 뒤 장애도 여기로 온다. 재시도가 안전하다고 단정하지 않는다. */
 export const uncertain = () => refused(503, '저장 결과를 확인할 수 없습니다. 현재 상태를 다시 확인해 주세요.');

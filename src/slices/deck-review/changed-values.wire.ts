@@ -15,10 +15,17 @@ type Take = { id: string; name: string; use?: true };
 export type ValueSegment = {
 	id: string; scene: string; sceneVersion?: number; seed?: number; props: Table; beats: readonly Beat[]; range?: [number, number];
 	enter?: { kind: string; dur?: number; ease?: string; [key: string]: unknown }; part?: string; notes?: string; source?: string;
-	pageFrame?: boolean; canvas?: Canvas & { fit?: string }; adjust?: readonly AdjustItem[]; takes?: readonly Take[];
+	pageFrame?: boolean; canvas?: Canvas & { fit?: string }; adjust?: readonly AdjustItem[]; take?: string; takes?: readonly Take[];
+	section?: string;
+	links?: readonly { at: string; text?: string; tag?: string; of?: number; to?: { segment: string } | { url: string } }[];
+	marks?: readonly { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 type DeckType = { scale?: number; title?: { font?: string; weight?: number }; body?: { font?: string; weight?: number } };
-export type ValueDeck = { title: string; canvas: Canvas; theme: string; derivedFrom?: string; pageFrame?: boolean; type?: DeckType };
+export type ValueDeck = {
+	title: string; canvas: Canvas; theme: string; derivedFrom?: string; pageFrame?: boolean; type?: DeckType;
+	language?: 'ko' | 'en' | 'mixed'; sections?: { id: string; name: string }[]; runs?: { id: string; name: string; segments: string[] }[];
+	footer?: { text?: string; date?: string }; firstPage?: number;
+};
 type Side = { number: number; segment: ValueSegment };
 
 /** 편집기가 같은 것을 부르는 이름이다. 두 화면이 다르게 부르지 않게 배선이 편집기의 함수를 넘긴다. */
@@ -41,7 +48,8 @@ export type ChangedValue = { label: string; before: string | null; after: string
 const canonical = (value: unknown) => JSON.stringify(value, (_, entry: unknown) =>
 	entry && typeof entry === 'object' && !Array.isArray(entry)
 		? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => (a < b ? -1 : 1))) : entry) ?? '';
-const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+/** 비교한 구간과 저장한 표시 모두 칸의 순서가 달라질 수 있다. */
+export const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const isTable = (value: unknown): value is Table => typeof value === 'object' && value !== null && !Array.isArray(value);
 const percent = (value: number) => Number((value * 100).toFixed(2)) + '%';
 const seconds = (ms: number) => ms / 1000 + '초';
@@ -80,10 +88,18 @@ export function changedValues({ now, next, moved, both, causes }: Row, scenes: r
 		...tell('beats', () => beatValues(a, b)),
 		...tell('source', () => row('출처', a.source, b.source, a.source ?? '', b.source ?? '')),
 		...tell('pageFrame', () => row('쪽 번호와 출처', a.pageFrame, b.pageFrame, frame(a), frame(b))),
+		...tell('section', () => row('구역', a.section, b.section, a.section ?? '', b.section ?? '')),
+		...tell('links', () => row('링크', a.links, b.links, linksOf(a), linksOf(b))),
+		...tell('marks', () => row('글 강조', a.marks, b.marks, marksOf(a), marksOf(b))),
 		...tell('notes', () => noteValues(a, b)),
 		...tell('takes', () => takeValues(a, b, causes.includes('takes')))
 	];
 }
+
+const linksOf = ({ links = [] }: ValueSegment) => links.map(({ at, text, to }) =>
+	(text ?? at) + ' → ' + (!to ? '대상 없음' : 'url' in to ? to.url : '슬라이드 ' + to.segment)).join('\n');
+const marksOf = ({ marks = [] }: ValueSegment) => marks.map(({ text, nth, bold, accent }) =>
+	['「' + text + '」', nth && nth + '번째', bold && '굵게', accent && '강조색'].filter(Boolean).join(' · ')).join('\n');
 
 const frame = ({ pageFrame }: ValueSegment) => pageFrame === false ? '이 슬라이드만 끔' : '덱 설정을 따름';
 
@@ -250,8 +266,13 @@ export function deckValues(
 	const show: Record<string, (deck: ValueDeck) => string> = {
 		title: ({ title }) => title, canvas: ({ canvas }) => names.ratio(canvas), theme: ({ theme }) => themeName(theme),
 		derivedFrom: ({ derivedFrom = '' }) => derivedFrom, pageFrame: ({ pageFrame }) => pageFrame ? '켜짐' : '꺼짐',
-		type: ({ type }) => names.letters(type)
-	};
+		type: ({ type }) => names.letters(type),
+		language: ({ language }) => language ? { ko: '한국어', en: '영어', mixed: '혼합' }[language] : '',
+		sections: ({ sections }) => sections?.map(({ name }) => name).join(', ') ?? '',
+		runs: ({ runs }) => runs?.map(({ name }) => name).join(', ') ?? '',
+		footer: ({ footer }) => [footer?.text, footer?.date].filter(Boolean).join(' · '),
+		firstPage: ({ firstPage }) => String(firstPage ?? '')
+	} satisfies Record<keyof ValueDeck, (deck: ValueDeck) => string>;
 	return settings.flatMap((key) => {
 		const text = show[key] ?? (() => '');
 		return row(names.setting(key), Reflect.get(now, key), Reflect.get(next, key), text(now), text(next));

@@ -4,6 +4,9 @@
 	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import X from '@lucide/svelte/icons/x';
+	import Replace from '@lucide/svelte/icons/replace';
+	import ReplaceText from './ReplaceText.svelte';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Trash from '@lucide/svelte/icons/trash-2';
@@ -39,6 +42,18 @@
 	let browser = $state<SceneBrowser>();
 	let inserting = $state(false);
 	let filter = $state('');
+	let replacing = $state(false);
+	let replacePanel = $state<ReturnType<typeof ReplaceText>>();
+	let searchInput = $state<HTMLInputElement | null>(null);
+	let toggle = $state<HTMLButtonElement | null>(null);
+	function toggleReplace() {
+		replacing = !replacing;
+		if (replacing) {
+			inserting = false;
+			leaveChoice();
+			void tick().then(() => searchInput?.focus());
+		} else void tick().then(() => toggle?.focus());
+	}
 	let lifted = $state.raw<Lift | MadeLift | null>(null);
 	let position = $state<number | null>(null);
 	let origin: HTMLElement | null = null;
@@ -58,7 +73,7 @@
 		fingers.end();
 		actions.choose([]);
 		filter = value;
-		if (!searching) {
+		if (replacing || !searching) {
 			speech = '';
 			return;
 		}
@@ -71,6 +86,7 @@
 		const enter = event.key === 'Enter';
 		if (!enter && event.key !== 'ArrowDown') return;
 		event.preventDefault();
+		if (replacing) return replacePanel?.next();
 		const first = enter && !searching ? undefined : shown[0];
 		const now = shown.find((row) => row.id === view.segment?.id);
 		if (!enter && now) focusSegment(now.id);
@@ -224,6 +240,7 @@
 
 	export function openInsert() {
 		if (!view.writable) return;
+		replacing = false;
 		inserting = true;
 		void tick().then(() => browser?.focusSearch());
 	}
@@ -243,6 +260,8 @@
 	}
 
 	export function focusSegment(id: string) {
+		if (replacing && panel.contains(document.activeElement)) return;
+		replacing = false;
 		if (!shown.some((item) => item.id === id)) filter = '';
 		void tick().then(() => {
 			const current = actions.current();
@@ -269,7 +288,7 @@
 	$effect.pre(() => {
 		const next = view.segment;
 		void view.revision;
-		if (!list) return;
+		if (!list || replacing) return;
 		const previous = document.activeElement;
 		if (!previous || !list.contains(previous)) return;
 		void tick().then(() => {
@@ -416,10 +435,18 @@
 	function escape(event: KeyboardEvent) {
 		if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
 		if (keyboard && event.key === 'Tab') { finish(null); return; }
-		if (event.key !== 'Escape' || !(event.target instanceof Node) || !panel.contains(event.target)) return;
+		if (!(event.target instanceof Node) || !panel.contains(event.target)) return;
+		if (replacing && event.key === 'Enter' && event.repeat) {
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		if (event.key !== 'Escape') return;
 		if (lifted) {
 			if (!keyboard) return;
 			finish(null);
+		} else if (replacing) {
+			if (!replacePanel?.cancel()) toggleReplace();
 		} else if (inserting) closeInsert();
 		else return;
 		event.preventDefault();
@@ -430,18 +457,25 @@
 <svelte:window onkeydowncapture={(event) => { fingers.type(event); escape(event); }} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
 
 <DragDropProvider {manager} plugins={dragPlugins} {onDragStart} {onDragMove} {onDragEnd}>
-	<section class={['outline-panel min-w-0 bg-background', { stacked }]} aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>
-		<div class="border-b px-3 py-2.5">
+	<section class={['outline-panel min-w-0 bg-background', { stacked, replacing }]} aria-labelledby={uid + '-title'} data-editor-list data-lifted={lifted ? '' : undefined} bind:this={panel} onpointerdowncapture={fingers.press}>
+		<div class={['px-3 pt-2.5', !replacing && 'border-b pb-2.5']}>
 			<div class="@container mb-2 flex items-center gap-2">
 				<h2 id={uid + '-title'} class="shrink-0 font-semibold">슬라이드 <span class="sr-only">목록</span></h2>
-				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 장면 ${entries.count}개`}</span>{/if}</span>
-				{#if stacked && current}
+				<span class="ml-auto truncate text-2xs tabular-nums text-muted-foreground" data-list-count>{#if replacing}찾아 바꾸기{:else if searching}{found.length}장 찾음{:else}{entries.rows.length}장<span class="@max-[14rem]:hidden">{` · 장면 ${entries.count}개`}</span>{/if}</span>
+				{#if stacked && current && !replacing}
 					<Button variant="outline" size="sm" aria-label="슬라이드로 돌아가기" class="shrink-0 [@media(hover:none)]:min-h-11"
 						onclick={() => { if (current) showStage(panel, current); }}>돌아가기</Button>
 				{/if}
-				<ListLookToggle bind:look />
+				<Button size="icon-sm" variant="ghost" class={touch} bind:ref={toggle} aria-expanded={replacing}
+					aria-label={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} title={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} onclick={toggleReplace}>
+					{#if replacing}<X aria-hidden="true" />{:else}<Replace aria-hidden="true" />{/if}
+				</Button>
+				{#if !replacing}<ListLookToggle bind:look />{/if}
 			</div>
-			<Input type="search" aria-label="슬라이드 검색" placeholder="제목, 본문, 노트, 번호" autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
+			<label class="flex items-center gap-1.5 text-xs">
+				{#if replacing}<span class="shrink-0">찾을 말</span>{/if}
+				<Input bind:ref={searchInput} type="search" aria-label={replacing ? '찾을 말' : '슬라이드 검색'} class={replacing ? touch : ''} placeholder={replacing ? '' : '제목, 본문, 노트, 번호'} autocomplete="off" onkeydown={searchKey} bind:value={() => filter, search} />
+			</label>
 		</div>
 		<div>
 			{#if inserting}
@@ -450,19 +484,23 @@
 			{/if}
 		</div>
 		<div class="segments min-h-0 overflow-auto" data-list-scroll data-empty={!entries.count || undefined} bind:this={list}>
-			<ol aria-label="덱 순서">
-				{#each found as { row, excerpt } (row.id)}
-					<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
-						stop={row.id === stop} placement={lifted && dropMark(lifted, position, row, shown, entries.rows)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {enter} {cite} menu={openMenu}
-						menuOpen={menuOpen && menuFrom?.row === row.id} />
-				{:else}
-					<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
-						{entries.count ? '검색에 맞는 슬라이드가 없습니다.' : '아직 슬라이드가 없습니다.'}
-					</li>
-				{/each}
-			</ol>
+			{#if replacing}
+				<ReplaceText {view} {actions} query={filter} bind:this={replacePanel} />
+			{:else}
+				<ol aria-label="덱 순서">
+					{#each found as { row, excerpt } (row.id)}
+						<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
+							stop={row.id === stop} placement={lifted && dropMark(lifted, position, row, shown, entries.rows)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {enter} {cite} menu={openMenu}
+							menuOpen={menuOpen && menuFrom?.row === row.id} />
+					{:else}
+						<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
+							{entries.count ? '검색에 맞는 슬라이드가 없습니다.' : '아직 슬라이드가 없습니다.'}
+						</li>
+					{/each}
+				</ol>
+			{/if}
 		</div>
-		<div class="foot">
+		<div class="foot" hidden={replacing}>
 			{#if fingers.active(view)}<ChosenBar {view} {actions} class={touch} keep={keepSeen} clear={() => { leaveChoice(); focusSegment(current ?? ''); }} />{/if}
 			<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 				<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
@@ -477,7 +515,7 @@
 					onclick={() => removeSlides({ view: actions.current(), actions })}><Trash aria-hidden="true" /></Button>
 			</div>
 		</div>
-		<p class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 장면을 오갑니다. 첫 장면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
+		<p hidden={replacing} class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 장면을 오갑니다. 첫 장면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 		<SegmentMenu {view} {actions} bind:open={menuOpen} from={menuFrom?.deck} at={menuAt} {aimed} restore={leaveMenu} {send} />
 	</section>
@@ -496,6 +534,7 @@
 	/* 쌓인 편집기에서 알림이 이 높이만큼 위에 선다(EditorPanels). */
 	.foot { anchor-name: --list-foot; }
 	.segments { overscroll-behavior: contain; }
+	.stacked.replacing { height: max(18rem, 100dvh - var(--above)); }
 	.stacked .segments { container: slide-list / inline-size; }
 	/* 머리줄이 여러 줄이어도 목록의 검색과 아래 단추가 한 화면에 함께 남는다. */
 	.stacked {

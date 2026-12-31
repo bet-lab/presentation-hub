@@ -10,7 +10,7 @@
 	let { data }: PageProps = $props();
 
 	/** 만들기와 삭제, 되돌리기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
-	const CHECK_MS = 120_000;
+	const CHECK_MS = 5 * 60_000;
 	const summary = currentGeneration();
 	const writes = currentWriteState();
 
@@ -28,6 +28,7 @@
 	listUrl={resolve('/decks.json')}
 	eventsUrl={resolve('/events')}
 	themesUrl={resolve('/api/themes')}
+	removedUrl={resolve('/api/removed-decks')}
 	creation={{
 		deckIdIssue,
 		createDeckFile: (input) => createDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),

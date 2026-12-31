@@ -192,7 +192,8 @@ export function rebaseHistory(history: EditHistory, deck: DeckJson, merge: (stat
 export function leavesView(mine: DeckJson, joined: DeckJson, segment: string | null) {
 	const { added, removed, moved, changed, settings } = deckDifference(mine, joined);
 	const at = joined.segments.findIndex(({ id }) => id === segment);
-	return !added.length && !removed.length && !moved.length && settings.every((key) => key === 'title') &&
+	return !added.length && !removed.length && !moved.length && settings.every((key) =>
+		['title', 'language', 'sections', 'runs', 'footer', 'firstPage'].includes(key)) &&
 		(at < 0 || joined.segments.slice(Math.max(0, at - 1), at + 1).every(({ id }) => !changed.includes(id)));
 }
 

@@ -69,7 +69,8 @@ async function shoot(input: Input, command: Shot, checked: CheckedCandidate, por
 export async function authorCandidate(input: Input, command: AuthoringCommand, ports: Ports): Promise<AuthoringResult> {
 	const { commit } = input;
 	const errors: string[] = [];
-	const candidate = { ...input, report: (message: string) => errors.push(message) };
+	let interruption: string | undefined;
+	const candidate = { ...input, report: (message: string) => errors.push(message), interrupted: (message: string) => { interruption = message; } };
 	try {
 		if (command.action === 'scenes' || command.action === 'themes') {
 			const catalog = await withBuiltCandidate(candidate, ports.readCheckout, async ({ generation }): Promise<AuthoringResult> => {
@@ -77,12 +78,14 @@ export async function authorCandidate(input: Input, command: AuthoringCommand, p
 				if (command.action === 'scenes') return { state: 'scenes', commit, ...sceneMetasOf({ generation, lastBuild: null }), failedPins, samePins };
 				return { state: 'themes', commit, themes: Object.keys(generation.manifest.themes).sort(), themeErrors: generation.themeErrors };
 			});
+			if (interruption) return rejected(commit, 'check-unavailable', interruption);
 			return catalog ?? rejected(commit, 'build-failed', errors[0] ?? '저장한 내용으로 세대를 만들지 못했습니다.');
 		}
 		let shot: AuthoringResult | undefined;
 		const passed = await ports.withValidated(candidate, async (checked) => {
 			if (command.action === 'shot') shot = await shoot(candidate, command, checked, ports);
 		});
+		if (interruption) return rejected(commit, 'check-unavailable', interruption);
 		if (!passed && !errors.length) errors.push('저장한 커밋을 열거나 검사하지 못했습니다.');
 		if (command.action === 'check') return { state: 'checked', commit, errors };
 		return shot ?? rejected(commit, 'check-failed', errors.join('\n'));

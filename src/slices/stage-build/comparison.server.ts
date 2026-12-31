@@ -56,6 +56,18 @@ export async function openComparison(
 
 const failure = ({ status, message }: Issue) => plainText(status, message);
 
+/** timeline.stops 의 0-기준 segment 로 슬라이드별 실제 장면 수(기본 장면 포함)를 센다. */
+function slideStopsOf(stops: readonly { segment: number }[]): number[] {
+	const counts: number[] = [];
+	for (const { segment } of stops) {
+		if (!Number.isSafeInteger(segment) || segment < 0) throw new Error('정지 자리의 구간 번호가 올바르지 않다');
+		if (segment === counts.length - 1) counts[segment] += 1;
+		else if (segment === counts.length) counts.push(1);
+		else throw new Error('정지 자리의 구간 차례가 맞지 않다');
+	}
+	return counts;
+}
+
 /** 정지 자리 수와 캡처 문서는 썸네일과 같은 세대에서 같은 덱 사본을 연다. */
 export async function comparisonResponse(
 	generations: GenerationsJson, id: string | null, query: URLSearchParams, view: 'capture' | 'stops', ports: ComparisonPorts
@@ -78,7 +90,9 @@ export async function comparisonResponse(
 	const timeline = ports.expand(opened.deck);
 	if ('errors' in timeline) return failure(invalid(422, timeline.errors.map((e) => e.message).join('\n')));
 	return Response.json({
-		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length, generation, input: comparisonInput(id, opened, derived),
+		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length,
+		slideStops: slideStopsOf(timeline.stops),
+		generation, input: comparisonInput(id, opened, derived),
 		dropped,
 		...(timeline.type !== undefined && { withoutType: true })
 	}, { headers: { 'cache-control': 'no-store' } });

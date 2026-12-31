@@ -9,7 +9,7 @@ import { pinsOfKeys } from './pinned-scene.values.ts';
 
 const failed = (message: string): AutoBakeResultJson => ({ ok: false, reason: 'failed', message });
 
-/** 자식에서만 실행한다. 잠금 안에서 한 사본을 얻어 두 파일을 완성한다. 게시와 실패한 폴더 처리는 서버 몫이다. */
+/** 자식에서만 실행한다. 잠금 안에서 한 사본을 얻어 ZIP과 크기 한도 안의 HTML을 완성한다. 게시와 실패한 폴더 처리는 서버 몫이다. */
 export async function autoBake(req: AutoBakeRequestJson, ports: BakePorts): Promise<AutoBakeResultJson> {
 	const { hubRoot, contentRoot, stagingDir, id } = req;
 	const issue = ports.deckIdIssue(id);
@@ -38,7 +38,7 @@ export async function autoBake(req: AutoBakeRequestJson, ports: BakePorts): Prom
 		if (!result.ok) return failed(result.errors.map((e) => `[${e.rule}] ${e.message}`).join('\n'));
 		if (await stagingFolder(stagingDir, protectedPaths) !== stage) return failed('자동 굽기 폴더가 바뀌었다');
 		const { pair, ...meta } = result;
-		const htmlHash = await writeStaged(stage, protectedPaths, { dir: inlineDir, mode: 'inline', files: pair.inline });
+		const htmlHash = pair.inline === 'too-large' ? null : await writeStaged(stage, protectedPaths, { dir: inlineDir, mode: 'inline', files: pair.inline });
 		const zipHash = await writeStaged(stage, protectedPaths, { dir: folderDir, mode: 'folder', files: pair.folder });
 		return { ...meta, htmlHash, zipHash };
 	}, (message) => ({ ok: false, reason: 'busy', message }));

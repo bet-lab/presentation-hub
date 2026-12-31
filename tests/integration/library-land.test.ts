@@ -295,7 +295,7 @@ describe('참고 라이브러리의 고정 판', { timeout: 120_000 }, () => {
 		const example = await readLibraryAt(first);
 		if (!example.ok) throw new Error(JSON.stringify(example.issues));
 		const references = [...new Set(example.value.hashes)];
-		expect(references).toHaveLength(13);
+		expect(references).toHaveLength(15);
 		await put(first, itemPath, JSON.stringify(item));
 		const { older, newer, spare } = await media(first, first);
 		const hashes = [original, older, newer, spare];

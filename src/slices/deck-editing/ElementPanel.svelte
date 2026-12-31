@@ -10,6 +10,7 @@
 	import { roleFont } from './deck-type.client.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
+	import type { PinPanel } from './editor-pins.svelte.ts';
 	import { elementLine, twinsOf } from './element-summary.client.ts';
 	import { MOVE_LIMIT, WIDTH_LIMIT } from './element-drag.client.ts';
 	import type { ElementTool } from './element-tool.svelte.ts';
@@ -21,7 +22,7 @@
 	import { EVERY_WEIGHT, nearestWeight, weightLabel } from './theme-fonts.client.ts';
 	import { readThemeFonts } from './theme-fonts.svelte.ts';
 
-	let { view, actions, tool, undo }: EditorPart & { tool: ElementTool; undo(): void } = $props();
+	let { view, actions, tool, undo, pins }: EditorPart & { tool: ElementTool; undo(): void; pins: PinPanel } = $props();
 	const uid = $props.id();
 	const BASE = 'base';
 	const ALIGNS = [['left', '왼쪽 맞춤', AlignLeft], ['center', '가운데 맞춤', AlignCenter], ['right', '오른쪽 맞춤', AlignRight]] as const;
@@ -107,6 +108,7 @@
 				<RotateCcw aria-hidden="true" />원래대로</Button>
 		</div>
 		<p class="line-clamp-2 break-words text-muted-foreground">{[picked.name, picked.text].filter(Boolean).join(' · ')}</p>
+		{@render pins.element(tool.requestPoint)}
 		{#if tool.away}<p role="status" class="text-muted-foreground">{tool.away}</p>{/if}
 		{#if picked.letters && picked.list}
 			<ToggleGroup.Root type="single" variant="outline" class="w-full" aria-label="바꿀 글"

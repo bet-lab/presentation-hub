@@ -41,6 +41,10 @@
 	const boxes = $derived(view.segment?.scene === 'free-layout' && name === 'boxes');
 	const shared = $derived(boxes && context.picked?.segment === view.segment?.id ? context.picked?.index : undefined);
 	const index = $derived(Math.min(shared ?? selected, items.length - 1));
+	// 되돌리기로 없어진 항목의 번호를 남기면 다시 붙여넣을 때 새 행으로 초점이 튄다.
+	$effect(() => {
+		if (selected >= items.length && selected > 0) selected = Math.max(0, items.length - 1);
+	});
 	// 쓰던 칸이 밀려온 다음 항목을 자기 항목으로 여기지 않게 새로 만든다.
 	let last = untrack(() => ({ items, index, slot: 0 }));
 	const slot = $derived.by(() => {

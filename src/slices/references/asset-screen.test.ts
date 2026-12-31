@@ -3,6 +3,7 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { showAssets } from './asset-screen-harness.client.ts';
 import { assetCatalog, assetUsers, choices, cropRect, type Original } from './asset-screen.client.ts';
 import { assetMedia } from './asset.wire.ts';
+import { exampleResults } from './example-results.values.ts';
 
 vi.mock('$app/navigation', () => ({ beforeNavigate: () => {}, goto: async () => {} }));
 vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
@@ -490,3 +491,93 @@ function reply(title: string, revision?: string) {
 		items: [asset, source], reasons: {}, sets: [], statements: [], statementTags: [], deckMedia: [], writable: true
 	}, { headers: revision ? { 'X-Hub-Event-Revision': revision } : {} });
 }
+
+/** 내 목록과 예제 목록을 따로 답하고, 주소를 바꾸는 부름은 적기만 한다. */
+async function learner(mine: { id: string; title?: string }[], search: string, writable = true, shown?: { id: string }[]) {
+	const sent: string[] = [];
+	const moves: string[] = [];
+	const board = { ...river, id: 'asset-two-rules-colors', title: '두 색', from: source.id, media: [], detail: { kind: 'palette', value: ['#0072b2', '#ae4b12'] } };
+	const body = (items: object[], extra = {}) => ({ items, reasons: {}, sets: [], statements: [], statementTags: [], deckMedia: [], writable, ...extra });
+	const theme = { id: 'paper', name: '종이', status: 'candidate', sources: [{ item: board.id, took: '차트의 첫째 색' }] };
+	const links = { themes: [theme], usage: [{ item: board.id, decks: [], themes: [{ id: 'paper', direct: true, via: [] }] }], decks: [], themeIssues: [], origins: { themes: [], tokens: [] } };
+	const state = { mine, examples: shown ?? [board, source], answer: (): Response | Promise<Response> => Response.json({}, { status: 201 }) };
+	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+		if (init?.method === 'POST') { sent.push(url + ' ' + new Headers(init.headers).get('if-none-match')); return state.answer(); }
+		return Response.json(url === '/api/examples' ? body(state.examples, links) : body(state.mine));
+	});
+	vi.stubGlobal('EventSource', Object.assign(function open() { return Object.assign(new EventTarget(), { readyState: 1, close() {} }); }, { OPEN: 1, CLOSED: 2 }));
+	vi.stubGlobal('ResizeObserver', function observer() { return { observe() {}, unobserve() {}, disconnect() {} }; });
+	onTestFinished(() => { vi.unstubAllGlobals(); });
+	const { target, close } = showAssets('/events-learn', search, async (value) => { moves.push(value); });
+	onTestFinished(close);
+	const find = (name: string) => [...target.querySelectorAll('button')].find((button) => button.textContent.trim() === name);
+	await vi.waitFor(() => { expect(target.textContent).not.toMatch(/불러오는 중입니다/); });
+	return { target, sent, moves, state, board, find, press: async (name: string) => { find(name)?.click(); await settle(); await settle(); } };
+}
+
+it('애셋이 없으면 세 자리의 쓰임과 예제가 바로 보이고, 있으면 「쓰는 법」을 눌러야 보인다', async () => {
+	const empty = await learner([], '');
+	expect([...empty.target.querySelectorAll('dt')].map((name) => name.textContent)).toEqual(['참고', '애셋', '덱에 바로 넣기']);
+	expect(empty.target.textContent).toContain('애셋 0개');
+	expect(empty.find('쓰는 법')).toBeUndefined();
+	await empty.press('두 색');
+	expect(empty.moves).toEqual(['?example=asset-two-rules-colors']);
+	const full = await learner([source, sky], '');
+	expect(full.target.querySelector('dl')).toBeNull();
+	await full.press('쓰는 법');
+	expect(full.moves).toEqual(['?guide=1']);
+	const guide = await learner([source, sky], '?guide=1');
+	await guide.press('두 색');
+	await guide.press('닫기');
+	expect(guide.moves).toEqual(['?guide=1&example=asset-two-rules-colors', '']);
+});
+
+it('예제는 쓰인 결과와 역할, 원본과 이용 조건을 보이고, 가져오기를 눌러야 한 번 저장한다', async () => {
+	const { target, sent, moves, state, board, press, find } = await learner([], '?example=asset-two-rules-colors');
+	for (const text of ['쓰인 결과', '테마 「종이」 · 차트의 첫째 색', '원본 · 무늬', '직접 제작', '#0072b2 · #ae4b12']) expect(target.textContent).toContain(text);
+	expect(target.querySelector('figure img')?.getAttribute('alt')).toBeTruthy();
+	expect(sent).toEqual([]);
+	state.answer = () => Response.json({ message: '저장할 수 없습니다.' }, { status: 409 });
+	await press('내 애셋으로 가져오기');
+	expect(target.querySelector('section [role=alert]')?.textContent).toBe('저장할 수 없습니다.');
+	expect(moves).toEqual([]);
+	state.answer = () => { state.mine = [source, board]; return Response.json({}, { status: 201 }); };
+	await press('내 애셋으로 가져오기');
+	expect(sent).toEqual(Array(2).fill('/api/assets/asset-two-rules-colors/example *'));
+	await vi.waitFor(() => { expect(moves).toEqual(['?item=asset-two-rules-colors']); });
+	expect(find('내 애셋에서 보기')).toBeDefined();
+	expect((await learner([], '?example=asset-two-rules-colors', false)).find('내 애셋으로 가져오기')?.disabled).toBe(true);
+	expect((await learner([], '?example=asset-absent')).target.textContent).toContain('이 예제를 찾을 수 없습니다.');
+});
+
+it('id만 같은 다른 애셋이나 참고가 내 자료에 있으면 가져온 것으로 보지 않고 가져오지도 못하게 한다', async () => {
+	const { board } = await learner([], '');
+	const search = '?example=' + board.id;
+	const own = { ...board, title: '내 색', detail: { kind: 'palette', value: ['#111111'] } };
+	const page = { ...source, title: '다른 화면', rights: { note: '다른 조건' } };
+	for (const [mine, text] of [[[own, source], '다른 애셋이 내 자료에'], [[page], '다른 참고가 내 자료에'], [[board, page], '다른 참고가 내 자료에']] as const) {
+		const { target, find } = await learner([...mine], search);
+		expect(target.textContent).toContain(text);
+		expect(target.textContent).toContain('「' + mine.at(text.includes('참고') ? -1 : 0)?.title + '」');
+		expect([find('내 애셋으로 가져오기'), find('내 애셋에서 보기')]).toEqual([undefined, undefined]);
+	}
+	expect((await learner([{ ...board, title: '고친 제목' }, source], search)).find('내 애셋에서 보기')).toBeDefined();
+});
+
+it('라이브러리가 빈 예제 폴더는 없다고 알리고, 읽지 못했을 때만 다시 시도하게 한다', async () => {
+	const none = await learner([], '', true, []);
+	expect(none.target.textContent).toContain('이 허브에는 예제가 없습니다.');
+	expect(none.target.textContent).not.toContain('열어 보세요');
+	expect(none.find('다시 불러오기')).toBeUndefined();
+	const broken = await learner([], '', true, [{ id: '../bad' }]);
+	expect(broken.target.textContent).toContain('예제를 불러오지 못했습니다.');
+	expect(broken.find('다시 불러오기')).toBeDefined();
+});
+
+it('예제 애셋마다 쓰인 결과의 그림이 있다', () => {
+	const files = Object.keys(import.meta.glob('../../../examples/content/library/items/asset-*.json'));
+	const ids = files.map((file) => file.split('/').at(-1)?.slice(0, -'.json'.length)).sort();
+	expect(Object.keys(exampleResults).sort()).toEqual(ids);
+	const pictures = Object.keys(import.meta.glob('../../../static/example-results/*.webp')).map((file) => file.slice('../../../static'.length));
+	expect(Object.values(exampleResults).map(({ src }) => src).sort()).toEqual(pictures.sort());
+});

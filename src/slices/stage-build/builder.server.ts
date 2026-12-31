@@ -13,6 +13,9 @@ import {
 	CompileFailed,
 	DuplicateThemeId,
 	Generation,
+	MachineFailure,
+	SceneMetaProcessFailure,
+	SceneMetaTimeout,
 	SceneDefinitionInvalid,
 	ThemeOutsideRoot,
 	type Rejection
@@ -41,6 +44,7 @@ import {
 } from './generation.values.ts';
 import {
 	readManifestJson,
+	rejectedBuild,
 	rejectionsJson,
 	toBuildJson,
 	type BuildErrorJson,
@@ -380,7 +384,7 @@ async function orRejected<T>(work: () => Promise<T>): Promise<T | BuildRejected>
 		return await work();
 	} catch (error) {
 		if (!machineTrouble(error)) throw error;
-		return new BuildRejected([new CompileFailed(Detail.of(`기기의 사정으로 빌드를 마치지 못했다. 다시 저장하면 새로 짓는다. ${errorText(error)}`))]);
+		return new BuildRejected([new MachineFailure(Detail.of(`기기의 사정으로 빌드를 마치지 못했다. 다시 저장하면 새로 짓는다. ${errorText(error)}`))]);
 	}
 }
 
@@ -737,19 +741,24 @@ async function sceneMetas(
 		for (const [id, meta] of result.metas) metas.set(id, meta);
 		return result.ok ? [] : result.failures;
 	};
+	const interrupted = ({ cause, detail }: SceneMetaFailure) => new BuildRejected([
+		cause === 'timeout' ? new SceneMetaTimeout(Detail.of(detail)) : new SceneMetaProcessFailure(Detail.of(detail))
+	]);
 	const invalid = ({ scene, detail }: SceneMetaFailure) => new SceneDefinitionInvalid(SceneName.of(scene), Detail.of(detail));
 	let ids = prepared.scenes.map((scene) => scene.id);
 	for (;;) {
 		const failures = await evaluate(ids);
 		if (failures.length === 0) return { metas, failed };
-		const own = failures.filter(({ scene }) => pinOf(scene) === null);
-		if (own.length > 0) return new BuildRejected(own.map(invalid));
+		const own = failures.filter(({ scene, cause }) => cause === 'scene' && pinOf(scene) === null);
+		if (own.length) return new BuildRejected(own.map(invalid));
 		for (const failure of failures) {
 			// 끊긴 것만으로는 장면의 잘못인지 모른다. 그 장면만 새 제한 시간으로 다시 평가한다. 혼자서도 결과를 남기지 못했으면
 			// 바로 이어서 장면 없이 평가해 본다. 그것이 되면 프로세스를 죽이는 장면이고, 안 되면 기기의 사정이다
 			const [last] = failure.cause === 'scene' ? [failure] : await evaluate([failure.scene]);
-			if (last?.cause === 'process' && !(await evaluateSceneMetas(dir, [])).ok) return new BuildRejected([invalid(last)]);
-			if (last) failed.push(failedPin(last.scene, [invalid(last)], scope));
+			if (!last) continue;
+			if (last.cause !== 'scene' && (machineTrouble(last.detail) || !(await evaluateSceneMetas(dir, [])).ok)) return interrupted(last);
+			if (pinOf(last.scene) === null) return new BuildRejected([invalid(last)]);
+			failed.push(failedPin(last.scene, [invalid(last)], scope));
 		}
 		// 끝나지 않은 장면 뒤의 것은 아직 평가하지 못했다
 		ids = ids.filter((id) => !metas.has(id) && !failed.some(({ name }) => name === id));
@@ -941,7 +950,7 @@ async function writeGeneration(
 			.update(await readFile(join(tmp, PLAYER_HTML))).digest('hex');
 		const manifest: ManifestJson = {
 			id, player: collected.player, scenes, themes: themeFiles,
-			sceneInputs: inputs.index,
+			sceneInputs: inputs.index, sceneRootGlobs: inputs.rootGlobs,
 			signatures: {
 				player, bake,
 				scenes: Object.entries(scenes).map(([name, scene]) =>
@@ -1046,13 +1055,14 @@ async function withSources<T>(
 	try {
 		const realDir = await realpath(dir);
 		const paths = snapshotScope(req, dir, realDir);
-		const snapshot = await captureSources(realDir, hubRoot, contentRoot, skipped).catch((error: unknown) =>
-			new BuildRejected([new CompileFailed(Detail.of(`빌드 입력을 읽지 못했다. ${errorText(error)}`))])
-		);
-		if (snapshot instanceof BuildRejected) return { ok: false, errors: rejectionsJson(snapshot.rejections, paths) };
+		const snapshot = await captureSources(realDir, hubRoot, contentRoot, skipped).catch((error: unknown) => {
+			const detail = Detail.of(`빌드 입력을 읽지 못했다. ${errorText(error)}`);
+			return new BuildRejected([machineTrouble(error) ? new MachineFailure(detail) : new CompileFailed(detail)]);
+		});
+		if (snapshot instanceof BuildRejected) return rejectedBuild(snapshot, paths);
 		if (snapshot instanceof ThemeOutsideRoot) return { ok: false, errors: rejectionsJson([snapshot], paths) };
 		const prepared = await orRejected(() => prepare(hubRoot, contentRoot, snapshot, listScenes, themeContract, log, skipped, req));
-		if (prepared instanceof BuildRejected) return { ok: false, errors: rejectionsJson(prepared.rejections, paths) };
+		if (prepared instanceof BuildRejected) return rejectedBuild(prepared, paths);
 		return await run(prepared, paths);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
@@ -1120,7 +1130,7 @@ export async function withBakeSources<T>(
 			const evaluated = await sceneMetas(prepared, req.cacheDir, stderrLog, dir, scope);
 			return evaluated instanceof BuildRejected ? evaluated : { prepared, metas: evaluated.metas };
 		});
-		if (opened instanceof BuildRejected) return { ok: false as const, errors: rejectionsJson(opened.rejections, scope) };
+		if (opened instanceof BuildRejected) return rejectedBuild(opened, scope);
 		const { prepared, metas } = opened;
 		return run({
 			generationId: id,

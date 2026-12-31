@@ -52,7 +52,7 @@ it('공개 예제의 읽기 순서와 참조가 돌아오고, 모든 공개 매�
 	expect(checkReference(parseReference('item:deck-cellular-automata/page-5'), references)).not.toBeNull();
 
 	const checked = await checkLibraryMedia(roots, ports);
-	expect(checked).toMatchObject({ issues: [], unreadable: [], decks: 2, items: 5 });
+	expect(checked).toMatchObject({ issues: [], unreadable: [], decks: 2, items: 9 });
 	const legacy = [
 		'9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc',
 		'bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449',

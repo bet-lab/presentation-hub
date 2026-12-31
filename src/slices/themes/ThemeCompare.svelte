@@ -1,7 +1,6 @@
 <script lang="ts" generics="Book extends Directory">
 	import { resolve } from '$app/paths';
-	import SearchField from '$hub-ui/parts/SearchField.svelte';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import LoadFailure from '$hub-ui/parts/LoadFailure.svelte';
@@ -9,15 +8,19 @@
 	import AtSign from '@lucide/svelte/icons/at-sign';
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
-	import { built, readDecks, type Positions } from './comparison.wire.ts';
-	import { comparison, loadStops, problems, readJson } from './comparison.client.ts';
+	import { built, readDecks, type DeckSummary, type Positions } from './comparison.wire.ts';
+	import { applyRefusal, comparison, loadStops, problems, readJson, shelved } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { deckThemes } from './deck-theme.svelte.ts';
+	import { columnLabel, duplicateDeckIds, fullPositionLabel, slidePlaces, SPECIMEN_LABELS } from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
 	import ThemeRow from './ThemeRow.svelte';
 	import ThemeToolbar from './ThemeToolbar.svelte';
 	import ThemeStage from './ThemeStage.svelte';
+	import ThemeSearch from './ThemeSearch.svelte';
+	import ThemeTargetBar from './ThemeTargetBar.svelte';
 	import ThemeUse from './ThemeUse.svelte';
+	import { removeTheme } from './theme-removal.svelte.ts';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
@@ -25,10 +28,10 @@
 		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources, workspace = null
 	}: PageProps<Book> & { workspace?: string | null } = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
-	const session = untrack(() => comparisonSession('/api' + prefix + '/themes', openEditor));
+	const api = $derived('/api' + prefix + '/themes');
+	const session = untrack(() => comparisonSession(api, openEditor));
 	untrack(() => keepDrafts)(session);
 	const catalog = $derived(session.catalog);
-	const names = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '도형 1', '도형 2', '도형 3'];
 	const params = $derived(new SvelteURLSearchParams(query));
 	const deck = $derived(DeckId.parse(params.get('deck') ?? '')?.text ?? '');
 	const back = $derived.by(() => {
@@ -40,56 +43,122 @@
 		}
 		return segment ? '?' + query : '';
 	});
+	const editHref = $derived(deck ? (workspace === null
+		? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
+		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back) : '');
 	const base = $derived(prefix + (deck ? '/decks/' + encodeURIComponent(deck) : '/themes/specimen'));
 	const pair = $derived(params.get('view') === 'pair');
 	const large = $derived(params.get('large') === '1');
 	let directory = $state.raw<Book | null>(null);
-	let decks = $state.raw<{ id: string; title: string }[]>([]);
-	let info = $state.raw<Positions>();
+	let decks = $state.raw<DeckSummary[]>([]);
+	let loaded = $state.raw<{ base: string; info: Positions }>();
+	const info = $derived(loaded?.base === base ? loaded.info : undefined);
 	let previous = '';
 	let failure = $state('');
+	let stopsConfirmed = $state.raw<{ base: string; reload: number }>();
+	let stopsLoading = $state(false);
+	let connection = $state<'waiting' | 'ready' | 'lost'>('waiting');
+	let reconnectEvents: (() => void) | undefined;
 	let deckError = $state(false);
 	let sourceError = $state(false);
 	let revision = $state(0);
 	let reload = $state(0);
 	let checkPending = false;
 	let width = $state(0);
+	let toolbarHeight = $state(0);
+	let toolbarElement = $state<HTMLElement | null>(null);
+	let findBar = $state<HTMLElement | null>(null);
+	const applyBlockId = $props.id();
 	let copied = $state('');
 	let opener = '';
 	let latest = $state<string>();
 	let modal = $state(false);
+	let pointing = $state(false);
 	/** 판정 칸을 폈는지. 요청의 주소로 열면 그 요청이 보이게 편다 */
 	let judging = $state(false);
 	$effect.pre(() => { if (params.has('request')) judging = true; });
 	const source = $derived({ id: generation?.id ?? null, scenes: generation?.scenes ?? [], prefix, revision });
-	const themes = $derived(catalog?.themes.toReversed() ?? []);
+	const retiredNow = $derived(new Set(catalog?.themes.filter(({ status }) => status === 'retired').map(({ id }) => id)));
+	/** 화면을 연 때 사용하지 않던 테마 */
+	let retired = $state.raw<ReadonlySet<string>>();
+	$effect.pre(() => { if (catalog && !retired) retired = retiredNow; });
+	const themes = $derived(shelved(catalog?.themes.toReversed() ?? [], retired ?? new Set()));
 	let automatic = $state.raw<{ set: string | null; id: string }>();
 	/** 비교하는 덱이 지금 쓰는 테마의 id. 견본 덱을 보면 없다 */
-	const using = $derived(catalog?.decks.find((item) => item.id === deck)?.theme);
+	const using = $derived(deck ? catalog?.decks.find((item) => item.id === deck)?.theme : undefined);
 	const deckUrl = $derived('/api' + prefix + '/decks/' + encodeURIComponent(deck));
 	/** 덱마다 이 화면에서 처음 본 때 쓰던 테마. 화면을 떠날 때까지 그 줄을 맨 위에 둔다 */
 	const leads = new SvelteMap<string, string>();
 	$effect.pre(() => { if (using && !leads.has(deck)) leads.set(deck, using); });
 	const nameOf = (id: string) => themes.find((theme) => theme.id === id)?.name ?? id;
-	const title = $derived(decks.find((item) => item.id === deck)?.title || deck);
+	const title = $derived(deck ? (info?.title || decks.find((item) => item.id === deck)?.title || deck) : (info?.title || ''));
+	const duplicateDecks = $derived(duplicateDeckIds(decks, deck ? { id: deck, title } : null));
+	const showDeckId = $derived(!!deck && (deckError || !decks.some((item) => item.id === deck) || duplicateDecks.has(deck)));
+	const deckToastTitle = $derived(showDeckId && title !== deck ? `${title} (${deck})` : title);
 	const selection = $derived(comparison(themes, params, automatic?.set === params.get('set') ? automatic.id : undefined, using, leads.get(deck)));
 	const { selected, other, rows } = $derived(selection);
 	let search = $state('');
+	let finding = $state(false);
+	let searchInput = $state<HTMLInputElement | null>(null);
+	let findButton = $state<HTMLElement | null>(null);
+	$effect.pre(() => { if (!large) finding = false; });
 	const words = $derived(search.normalize().toLowerCase().trim().split(/\s+/).filter(Boolean));
-	const matches = $derived(words.length ? themes.filter((theme) => {
+	// 새로 찾은 목록에는 지킬 자리가 없으므로 지금의 상태로 나눈다
+	const matches = $derived(words.length ? shelved(themes, retiredNow).filter((theme) => {
 		const text = [theme.name, theme.id, theme.set, directory?.sets.find((set) => set.id === theme.set)?.name].join(' ').normalize().toLowerCase();
 		return words.every((word) => text.includes(word));
 	}) : []);
-	function findTheme(id: string) {
+	async function findTheme(id: string) {
+		const returnFocus = large;
 		search = '';
-		return choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null });
+		finding = false;
+		await choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null });
+		if (returnFocus) {
+			await tick();
+			findButton?.focus({ preventScroll: true });
+		}
+	}
+	async function toggleFind() {
+		finding = !finding;
+		if (!finding) {
+			search = '';
+			await tick();
+			findButton?.focus({ preventScroll: true });
+			return;
+		}
+		await tick();
+		if (findBar) {
+			const toolbarPos = toolbarElement ? getComputedStyle(toolbarElement).position : '';
+			const minTop = toolbarPos === 'sticky' && toolbarElement ? toolbarElement.getBoundingClientRect().bottom : 0;
+			const rect = findBar.getBoundingClientRect();
+			if (rect.top < minTop - 1 || rect.bottom > window.innerHeight) {
+				findBar.scrollIntoView?.({ block: 'nearest' });
+			}
+		}
+		searchInput?.focus({ preventScroll: true });
 	}
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
+	const folderTag = $derived(catalog?.folderTags?.find(({ id }) => id === selectedId)?.tag);
+	let removing = $state(false);
+	async function remove() {
+		if (!selected || !folderTag || removing || !session.writable(selected.id) || editor?.draft) return;
+		removing = true;
+		try {
+			await removeTheme(api, workspace, selected, folderTag, session.refresh);
+		} finally {
+			removing = false;
+		}
+	}
 	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
 	const total = $derived(info?.stops ?? 0);
+	const places = $derived(slidePlaces(info?.slideStops, total, deck ? undefined : SPECIMEN_LABELS));
+	const slideCount = $derived(
+		places?.[0]?.totalSlides ?? (deck ? (decks.find((item) => item.id === deck)?.segmentCount ?? null) : null)
+	);
 	const ratio = $derived(info ? info.canvas.w + '/' + info.canvas.h : '16/9');
 	const stop = $derived(Math.max(0, Math.min(total - 1, Math.floor(Number(params.get('stop'))) || 0)));
+	const currentPlace = $derived(places?.[stop] ?? null);
 	const count = $derived(Math.min(total, pair ? 1 : width < 560 ? 2 : width < 800 ? 3 : width < 1000 ? 4 : 5));
 	const start = $derived(count ? Math.min(total - count, Math.floor(stop / count) * count) : 0);
 	const abreast = $derived(pair && width >= 640 && rows.length > 1);
@@ -97,13 +166,44 @@
 	const narrow = $derived(width > 0 && width <= 816);
 	let dock = $state(0);
 	const visible = $derived(Array.from({ length: count }, (_, i) => start + i));
-	const caption = (i: number) => (i + 1) + (deck ? '번' : ' ' + (names[i] ?? ''));
+	const visiblePlaces = $derived(visible.map((index) => ({ index, place: places?.[index] ?? null })));
+	const caption = (i: number) => fullPositionLabel(places?.[i] ?? null, i, total);
 	const url = (theme: ThemeMeta, path: string) => base + '/' + path + '?' + new SvelteURLSearchParams({
 		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? ''
 	});
-	const unread = $derived([session.problem, failure, sourceError && '출처를 불러오지 못했습니다.', deckError && '덱 목록을 불러오지 못했습니다.'].filter(Boolean).join(' '));
+	const unread = $derived([
+		session.problem,
+		failure,
+		deck && connection === 'lost' && '변경 알림 연결이 끊겨 최신 덱을 확인할 수 없습니다.',
+		sourceError && '출처를 불러오지 못했습니다.',
+		deckError && '덱 목록을 불러오지 못했습니다.'
+	].filter(Boolean).join(' '));
+	const stopsSynced = $derived(!!info && !failure && stopsConfirmed?.base === base && stopsConfirmed.reload === reload);
+	const applyBlockedReason = $derived.by(() => {
+		if (!deck || !catalog?.deckWritable) return '';
+		if (stopsLoading || session.refreshing || connection === 'waiting') return '최신 덱 정보를 확인하는 중입니다.';
+		if (session.problem) return '테마 목록을 다시 불러오기 전까지 적용할 수 없습니다.';
+		if (failure) return loaded?.base === base
+			? '최신 덱 정보를 확인하지 못해 적용할 수 없습니다. 다시 불러온 뒤 적용해 주세요.'
+			: '덱 정보를 확인할 수 없어 적용할 수 없습니다.';
+		if (connection === 'lost') return '변경 알림 연결이 복구된 뒤 적용할 수 있습니다.';
+		if (!stopsSynced) return '최신 덱 정보를 확인하는 중입니다.';
+		if (slideCount === null) return '슬라이드 수를 확인하지 못했습니다. 덱 정보를 다시 불러와 주세요.';
+		return '';
+	});
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
+	const refusalOf = (themeId: string): string => {
+		const theme = themes.find(({ id }) => id === themeId);
+		return theme ? applyRefusal(theme) : '';
+	};
+	const isApplyLocked = (themeId: string): boolean =>
+		applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId) || !!refusalOf(themeId);
+	const requestBlocked = $derived(session.problem || catalog?.held || catalog?.issues.some(({ file }) => file.startsWith('themes/' + selectedId + '/')));
 	let left = false;
+	/** 저장하는 동안 다른 테마로 옮겼으면 지금 보고 있는 판정 칸을 건드리지 않는다. */
+	function unfoldRequest(theme: string) {
+		if (!left && selectedId === theme) judging = true;
+	}
 	/** 보고 있는 테마의 실패는 판정 칸이 알린다. */
 	function settled(theme: ThemeMeta) {
 		if (!left && selectedId !== theme.id) warnUnsaved(theme, session.editor(theme.id), () => { judging = true; void choose(theme.id); });
@@ -134,7 +234,11 @@
 		const [id, height] = [wanted, dock];
 		if (aligned?.id === id && (aligned.dock === height || Math.abs(window.scrollY - aligned.y) > 1)) return;
 		void tick().then(() => {
-			for (const part of ['review', 'theme-row']) document.querySelector(`[data-${part}="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+			if (wanted !== id || dock !== height) return;
+			const review = document.querySelector(`[data-review="${id}"]`);
+			// 같은 테마에서 판정 칸 안을 스크롤한 자리는 지킨다.
+			if (aligned?.id !== id || !review?.closest('.docked')?.scrollTop) review?.scrollIntoView({ block: 'nearest' });
+			document.querySelector(`[data-theme-row="${id}"]`)?.scrollIntoView({ block: 'nearest' });
 			aligned = { id, dock: height, y: window.scrollY };
 		});
 	});
@@ -148,25 +252,42 @@
 	onMount(() => {
 		let events: ReturnType<typeof openEvents>;
 		let retry: ReturnType<typeof setTimeout> | undefined;
-		// 첫 조회 뒤로 놓친 알림이 있을 수 있으면 연결이 열릴 때 다시 읽는다.
-		let missed = false;
+		let checking: Promise<boolean> | undefined;
 		// 구독할 때의 인사는 지금 상태일 뿐 바뀌었다는 뜻이 아니다. 첫 조회 뒤에 빠진 알림은 구독한 때의 판으로 가린다.
 		const greeted = (event: Event) => event instanceof MessageEvent && event.lastEventId.startsWith('greeting:');
 		const metadata = () => { revision++; void session.refresh(); };
-		const redraw = () => { metadata(); reload++; };
+		const redraw = () => {
+			// 구독 뒤 목록과 장면을 둘 다 다시 읽으면 앞선 목록의 판 대조는 필요 없다.
+			if (checking) { checking = undefined; connection = 'ready'; }
+			metadata();
+			reload++;
+		};
 		function connect() {
+			clearTimeout(retry);
+			retry = undefined;
+			events?.close();
 			events = openEvents(eventsUrl);
-			events.addEventListener('library', metadata);
+			// 이미 열린 공유 연결에는 구독 인사가 다시 오지 않는다. 그때는 연결 뒤에 시작한 조회다.
+			if (events.readyState === EventSource.OPEN && connection === 'waiting') connection = 'ready';
+			events.addEventListener('library', () => connection === 'waiting' ? redraw() : metadata());
 			events.addEventListener('decks', (event) => { if (!greeted(event)) redraw(); });
 			events.addEventListener('subscribed', async (event) => {
-				if (event instanceof MessageEvent && await session.missed(event.lastEventId)) redraw();
+				if (!(event instanceof MessageEvent) || connection !== 'waiting') return;
+				const request = checking = session.missed(event.lastEventId);
+				const missed = await request;
+				if (checking !== request || left) return;
+				checking = undefined;
+				connection = 'ready';
+				if (missed) redraw();
 			});
 			events.addEventListener('open', () => {
-				if (missed) redraw();
-				missed = true;
+				if (connection !== 'lost') return;
+				connection = 'ready';
+				redraw();
 			});
 			events.addEventListener('error', () => {
-				missed = true;
+				checking = undefined;
+				connection = 'lost';
 				// 잠깐 끊긴 연결은 EventSource가 잇는다. 502처럼 끝난 연결만 새로 연다.
 				if (events.readyState !== EventSource.CLOSED) return;
 				events.close();
@@ -179,10 +300,14 @@
 				if (!greeted(event) || id !== generation?.id) redraw();
 			});
 		}
+		reconnectEvents = () => {
+			if (events?.readyState === EventSource.CLOSED) connect();
+		};
 		void session.refresh();
 		connect();
 		return () => {
 			left = true;
+			reconnectEvents = undefined;
 			for (const { id } of themes) clearUnsaved(id);
 			clearTimeout(retry);
 			events.close();
@@ -213,24 +338,39 @@
 
 	$effect(() => {
 		const abort = new AbortController();
-		void reload;
-		if (previous !== base) {
-			previous = base;
-			info = undefined;
+		const currentReload = reload;
+		const currentBase = base;
+		if (previous !== currentBase) {
+			previous = currentBase;
+			loaded = undefined;
+			stopsConfirmed = undefined;
 			failure = '';
 		}
-		loadStops(base + '/stops', abort.signal).then((value) => {
+		stopsLoading = true;
+		loadStops(currentBase + '/stops', abort.signal).then((value) => {
 			if (abort.signal.aborted) return;
-			info = value.info;
+			loaded = value.info ? { base: currentBase, info: value.info } : undefined;
+			stopsConfirmed = value.info && !value.failure ? { base: currentBase, reload: currentReload } : undefined;
 			failure = value.failure;
 		}).catch(() => {
-			if (!abort.signal.aborted) failure = info
-				? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.' : '장면 목록을 불러오지 못했습니다.';
-		}).finally(() => { if (!abort.signal.aborted) checkPending = false; });
+			if (abort.signal.aborted) return;
+			stopsConfirmed = undefined;
+			failure = loaded?.base === currentBase
+				? (deck
+					? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시하며, 다시 불러오기 전까지 테마를 적용할 수 없습니다.'
+					: '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.')
+				: '장면 목록을 불러오지 못했습니다.';
+		}).finally(() => {
+			if (!abort.signal.aborted) {
+				stopsLoading = false;
+				checkPending = false;
+			}
+		});
 		return () => abort.abort();
 	});
 
 	function reread() {
+		reconnectEvents?.();
 		revision++;
 		reload++;
 		void session.refresh();
@@ -261,32 +401,49 @@
 		await tick();
 		if (using !== theme || document.activeElement !== document.body) return;
 		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
+	}, {
+		current: ({ url, target, from, to }) => !left && deckUrl === url && deck === target.id && title === target.title &&
+			slideCount === target.slides && using === from.id && themes.some((theme) => theme.id === to.id) && !isApplyLocked(to.id),
+		reload: ({ url }) => {
+			if (left || deckUrl !== url) return false;
+			reread();
+			return true;
+		},
+		refusal: refusalOf
 	});
 	function apply(theme: ThemeMeta) {
-		if (!using) return;
+		if (!deck || !using || slideCount === null || isApplyLocked(theme.id)) return;
 		void choose(theme.id);
 		void applied.change({
-			url: deckUrl, title,
+			url: deckUrl, title: deckToastTitle, target: { id: deck, title, slides: slideCount },
 			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name }
 		});
 	}
 	async function show(theme: ThemeMeta, index: number, id: string) {
 		opener = id;
+		finding = false;
+		search = '';
 		await choose(theme.id, { stop: String(index), large: '1' });
 		await tick();
 		document.getElementById('close-stage')?.focus({ preventScroll: true });
 		window.scrollTo(0, 0);
 	}
 	async function close() {
+		finding = false;
+		search = '';
 		await update({ large: null });
 		await tick();
 		(document.getElementById(opener) ?? document.getElementById('expand-' + selected?.id))?.focus();
 	}
 	function keyboard(event: KeyboardEvent) {
 		if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
-			|| modal || document.querySelector('[role="dialog"]:not([data-state="closed"]),[role="menu"]')
+			|| modal || pointing || document.querySelector('[role="dialog"]:not([data-state="closed"]),[role="menu"]')
 			|| (event.target instanceof Element && event.target.closest('input,select,textarea,[contenteditable=true],[data-slot=sidebar]'))) return;
-		if (event.key === 'Escape' && large) { event.preventDefault(); void close(); }
+		if (event.key === 'Escape' && large) {
+			event.preventDefault();
+			if (finding) void toggleFind();
+			else void close();
+		}
 		if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
 			event.preventDefault();
 			jump(stop + (event.key === 'ArrowRight' ? 1 : -1));
@@ -309,62 +466,96 @@
 {/snippet}
 
 {#snippet use(theme: ThemeMeta)}
-	{#if using}
-		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} use={() => apply(theme)}
-			locked={applied.busy || !!session.problem || !catalog?.deckWritable || !!errorFor(theme.id)} />
+	{#if deck && using}
+		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
+			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
+			refusal={applyRefusal(theme)} locked={isApplyLocked(theme.id)} />
+	{/if}
+{/snippet}
+
+{#snippet useEnlarged(theme: ThemeMeta)}
+	{#if deck && using}
+		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
+			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
+			refusal={applyRefusal(theme)} locked={isApplyLocked(theme.id)} />
+	{/if}
+{/snippet}
+
+{#snippet requestPreview(overlay: Snippet<[HTMLIFrameElement]>)}
+	{#if selected && info}
+		<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} {overlay} onshow={(value) => pointing = value} />
 	{/if}
 {/snippet}
 
 {#snippet judge()}
 	{#if selected && catalog}
-		{#key selected.id}
-			<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)}
-				boxed={narrow} {settled} bind:open={judging} />
-		{/key}
-		{#if judging}
-			<div class="mt-2 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-				{#if !params.has('request') || params.get('theme') === selected.id}
-					{@render requests({ theme: selected.id }, catalog.writable && !session.problem)}
-				{:else}
-					<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
-				{/if}
-				<p class="text-xs text-muted-foreground" data-usage>쓰는 덱 · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
-			</div>
-		{/if}
+		<section aria-label={selected.name + ' 평가와 상태'} data-review={selected.id}
+			class={['min-w-0', narrow && 'border border-border bg-muted px-3 py-2', !judging && !narrow && 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3']}>
+			{#key selected.id}
+				<ThemeReview theme={selected} reasons={catalog.reasons} {editor} writable={session.writable(selected.id) && !errorFor(selected.id)}
+					boxed={narrow} {settled} bind:open={judging} />
+			{/key}
+			{#if judging || (info && total && !errorFor(selected.id))}
+				<div class={['flex flex-wrap items-center justify-between gap-x-6 gap-y-2', (judging || narrow) && 'mt-2']}>
+					{#if !params.has('request') || params.get('theme') === selected.id}
+						{@render requests({ theme: selected.id }, requestBlocked ? null : catalog.writable, info && total && !errorFor(selected.id) ? {
+							label: selected.name + ' · ' + (deck ? title + ' ' : '') + caption(stop), unfold: judging ? undefined : unfoldRequest,
+							basis: { picture: ['theme', deck, stop, info.generation, info.input].join(':'), canvas: info.canvas },
+							stop, render: requestPreview
+						} : undefined)}
+					{:else}
+						<p role="alert">요청의 테마를 찾을 수 없습니다.</p>
+					{/if}
+					{#if judging}
+						<div class="flex min-w-0 items-center gap-3 max-sm:w-full max-sm:justify-between">
+							<p class="min-w-0 text-xs wrap-anywhere text-muted-foreground" data-usage><span class="font-semibold">쓰는 덱</span> · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
+							{#if folderTag && session.writable(selected.id)}
+								<Button variant="destructive" class="[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11"
+									disabled={removing || !editor?.editable || !!editor.draft || !!editor.readError}
+									onclick={remove}>삭제</Button>
+							{/if}
+						</div>
+					{/if}
+				</div>
+			{/if}
+		</section>
 	{/if}
 {/snippet}
 
 {#snippet copyButton(theme: ThemeMeta)}
-	<Button variant="ghost" size="icon" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><AtSign /></Button>
+	<Button variant="ghost" size="icon" class="[@media(hover:none)]:min-w-11" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><AtSign /></Button>
 {/snippet}
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
-	<ThemeToolbar {selection} {themes} {directory} {decks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {caption}
-		usable={!deck && !!catalog?.deckWritable && decks.length > 0} status={copied} {update} {choose} {jump} {close} {copyButton} />
+	<ThemeToolbar bind:height={toolbarHeight} bind:toolbarElement {selection} {themes} {directory} {decks} {duplicateDecks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {places}
+		usable={!deck && !!catalog?.deckWritable && decks.length > 0} canFind={themes.length > 1} {finding} bind:findButton
+		status={copied} {update} {choose} {jump} {close} {toggleFind} {copyButton} />
+	{#if large && finding && themes.length > 1}
+		<div
+			bind:this={findBar}
+			class="sticky top-bar z-5 flex flex-wrap items-center gap-2 border-b bg-background px-page py-2 scroll-mt-[calc(var(--spacing-bar)+var(--toolbar-height)+0.5rem)] md:top-[calc(var(--spacing-bar)+var(--toolbar-height))]"
+			style:--toolbar-height="{toolbarHeight}px"
+			data-theme-find
+		>
+			<ThemeSearch bind:value={search} bind:input={searchInput} {matches} active={words.length > 0} fullWidth
+				onSelect={(id) => void findTheme(id)} onEscapeEmpty={() => void toggleFind()} />
+		</div>
+	{/if}
 	<div class="space-y-4 p-page">
 	{#if !large && (themes.length > 1 || deck)}
 		<div class="flex flex-wrap items-center gap-2" data-theme-find>
+			{#snippet compareTarget()}
+				<ThemeTargetBar mode="compare" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+					{selected} place={currentPlace} {stop} {total} {editHref} {decks}
+					{applyBlockedReason} {applyBlockId}
+					canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
+					chooseDeck={(id) => void update({ deck: id, stop: '0' })} />
+			{/snippet}
 			{#if themes.length > 1}
-			<SearchField label="테마 검색" placeholder="테마 이름, 묶음, ID 검색" bind:value={search}
-				onkeydown={(event) => {
-					if (event.isComposing || event.keyCode === 229) return;
-					if (event.key === 'Enter' && matches[0]) { event.preventDefault(); void findTheme(matches[0].id); }
-					if (event.key === 'Escape' && search) { event.stopPropagation(); search = ''; }
-				}} />
-			{/if}
-			{#if deck}
-				<span class="min-w-0 flex-1 truncate text-muted-foreground" title={title}>현재 테마 · {using ? nameOf(using) : '확인 중'}{selected && selected.id !== using ? ' / 비교 중 · ' + selected.name : ''}</span>
-				<Button variant="outline" href={workspace === null ? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
-					: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back}>덱 편집 열기</Button>
-			{/if}
-			{#if words.length}
-				<div class="flex max-h-44 w-full flex-wrap items-center gap-2 overflow-auto p-1" role="group" aria-label="테마 검색 결과">
-					<span role="status">{matches.length ? matches.length + '개' : '검색에 맞는 테마가 없습니다.'}</span>
-					{#each matches as match (match.id)}
-						<Button variant="outline" title={match.id} onclick={() => void findTheme(match.id)}>{match.name}</Button>
-					{/each}
-					<Button variant="ghost" onclick={() => search = ''}>검색 지우기</Button>
-				</div>
+				<ThemeSearch bind:value={search} {matches} active={words.length > 0} beside={compareTarget}
+					onSelect={(id) => void findTheme(id)} />
+			{:else}
+				{@render compareTarget()}
 			{/if}
 		</div>
 	{/if}
@@ -376,13 +567,11 @@
 		<p>기본 테마만 있습니다. <a class="underline underline-offset-4" href="https://github.com/bet-lab/presentation-hub/blob/main/skills/absorbing-themes/SKILL.md">테마 흡수 방법</a></p>
 	{/if}
 	{#if using && !rows.some((theme) => theme.id === using)}
-		<p data-using-elsewhere>‘{title}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
+		<p data-using-elsewhere>‘{deckToastTitle}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
 	{/if}
 	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
-		{#if words.length}
-			<p class="text-muted-foreground">검색 결과에서 테마를 고르거나 검색을 지워 비교를 계속하세요.</p>
-		{:else if !catalog || (!info && !failure)}
+		{#if !catalog || (!info && !failure)}
 			{#if !session.problem}<p role="status">테마를 준비하고 있습니다.</p>{/if}
 		{:else if !selected}
 			<p>비교할 테마가 없습니다.</p>
@@ -394,7 +583,7 @@
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if total}
 							<div class="enlarged" style:--ratio={ratio}>
-								{#if modal}
+								{#if modal || pointing}
 									<div style:aspect-ratio={ratio} class="bg-canvas"></div>
 								{:else}
 									{#key url(selected, 'capture')}
@@ -403,7 +592,11 @@
 								{/if}
 							</div>
 						{/if}
-						{#if using}<div>{@render use(selected)}</div>{/if}
+						<ThemeTargetBar mode="enlarged" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
+							{applyBlockedReason} {applyBlockId}
+							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
+							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={useEnlarged} />
 						{@render sources(selected)}
 						{#if selected.reinterpret.length}<Reinterpretation theme={selected} />{/if}
 					</div>
@@ -411,9 +604,14 @@
 					<div data-board class="min-w-0 space-y-3">
 						{#if !pair && total}
 							<div class="grid gap-2" style:grid-template-columns={'repeat(' + count + ', minmax(0, 1fr))'}>
-								{#each visible as index (index)}
-									<ToggleButton variant="ghost" class="min-w-0 px-1 aria-pressed:text-selected" pressed={index === stop}
-										onclick={() => jump(index)}>{caption(index)}</ToggleButton>
+								{#each visiblePlaces as { index, place } (index)}
+									<ToggleButton variant="ghost" class="min-w-0 px-1 [@media(hover:none)]:min-h-11 aria-pressed:text-selected"
+										title={caption(index)} pressed={index === stop} onclick={() => jump(index)}>
+										<span class="truncate">{columnLabel(place, index, total)}</span>
+										{#if place && place.totalStops !== place.totalSlides}
+											<span class="shrink-0 text-2xs text-muted-foreground max-sm:hidden">({place.stop}/{place.totalStops})</span>
+										{/if}
+									</ToggleButton>
 								{/each}
 							</div>
 						{/if}

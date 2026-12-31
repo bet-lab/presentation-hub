@@ -14,6 +14,9 @@ const RECHECK = 30_000;
 /** 알림이 열려 있다가 허브와의 연결을 잃었을 때 기다릴 한도(ms). 서버가 닫힌 창을 거두는 시간이다. */
 const DISCONNECTED = 120_000;
 
+/** 아직 작업 파일과 저장본이 다르면 지금 열 수 없지만 다음 저장 알림은 받아야 한다. */
+type Comparison = boolean | 'unsaved';
+
 /** 허브에서 읽고 듣는 길 */
 export type FollowHub = {
 	/** 답을 받지 못하면 거절한다. JSON 이 아닌 본문은 null 이다 */
@@ -21,7 +24,7 @@ export type FollowHub = {
 	/** 알림을 듣는다. 이어질 때마다 opened 를, 알림마다 그 이름과 내용을 heard 로 부른다. 돌려준 함수는 듣기를 그만둔다 */
 	listen(path: string, opened: () => void, heard: (name: string, data: string) => void): () => void;
 	/** 이 문서를 지금 다시 부르면 다른 내용이 열리는지. 열지 못하는 덱이면 아니다. 허브가 답하지 못하면 거절한다 */
-	renewed(signal?: AbortSignal): Promise<boolean>;
+	renewed(signal?: AbortSignal): Promise<Comparison>;
 };
 
 export type RequestFollow = {
@@ -32,6 +35,8 @@ export type RequestFollow = {
 	sent(): readonly SentJson[];
 	/** 답이 온 뒤 지금 다시 열면 달라지는 것이 있다. 알림을 닫아도 차이가 남아 있으면 참이다 */
 	fresh(): boolean;
+	/** 저장본을 다시 열기 직전에 차이를 재확인한다. 실패하거나 더 늦은 조회가 있으면 열지 않는다. */
+	confirm(): Promise<boolean>;
 	/** 열린 요청이 있는데 받아 갈 에이전트가 없어 보인다 */
 	nobody(): boolean;
 	/** 알림을 닫는다. 완료된 것은 버리고, 남은 것은 완료될 때 다시 알린다 */
@@ -54,7 +59,7 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 	const sent = () => rows.filter(({ id }) => !missing.has(id));
 	const reading = new Map<string, AbortController>();
 	let finished = Number.NEGATIVE_INFINITY;
-	let fresh = false;
+	let comparison: Comparison = false;
 	let checking: AbortController | null = null;
 	let stop: (() => void) | null = null;
 	let cancelWait: (() => void) | null = null;
@@ -64,8 +69,8 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 	let unchecked = false;
 	let closed = false;
 
-	/** 답을 닫아도 진행 중인 비교는 마치고, U로 열 내용이 남았으면 계속 견준다 */
-	const comparing = () => checking !== null || unchecked || fresh || sent().some(({ status }) => status === 'done');
+	/** 답을 닫아도 진행 중인 비교는 마친다. 저장을 기다릴 때는 타이머 없이 변경 알림으로만 다시 견준다. */
+	const comparing = () => checking !== null || unchecked || comparison !== false || sent().some(({ status }) => status === 'done');
 	/** 받아 갈 에이전트를 언제까지 기다려 볼지. 기다릴 요청이 없거나 이미 고치는 중이면 null 이다 */
 	const patience = (): number | null => {
 		const active = sent();
@@ -108,23 +113,26 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 		o.changed();
 	};
 	/** 이전 비교를 기다리지 않는다. 실패하면 마지막으로 확인한 결과를 지킨다 */
-	const check = async (): Promise<void> => {
-		if (closed || !comparing()) return;
+	const check = async (): Promise<boolean> => {
+		if (closed || !comparing()) return false;
 		checking?.abort();
 		const current = new AbortController();
 		checking = current;
 		unchecked = false;
 		const different = await hub.renewed(current.signal).catch(() => null);
-		if (current.signal.aborted) return;
+		if (current.signal.aborted) return false;
 		checking = null;
 		if (different === null) {
 			unchecked = true;
-			return retry();
+			retry();
+			return false;
 		}
 		// 답을 닫은 사이 첫 비교가 끝났다면 차이가 없더라도 구독을 정리한다
-		if (fresh === different && rows.length > 0) return;
-		fresh = different;
-		update(rows);
+		if (comparison !== different || rows.length === 0) {
+			comparison = different;
+			update(rows);
+		}
+		return different === true;
 	};
 	/** 만료되거나 닫은 요청을 읽던 중이라도 이후에 온 답으로 되살리지 않는다 */
 	const forget = (id: string): void => {
@@ -201,7 +209,8 @@ export function createRequestFollow(o: { requests: SlideRequests; hub: FollowHub
 			update(sent);
 		},
 		sent,
-		fresh: () => fresh,
+		fresh: () => comparison === true,
+		confirm: check,
 		nobody: () => {
 			const until = patience();
 			return until !== null && until <= effects.now();

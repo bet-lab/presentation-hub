@@ -190,3 +190,12 @@ export const repaintInPage = async (): Promise<void> => {
 	await frame();
 	await frame();
 };
+
+/** 캡처는 뒤 구간의 첫 장면과 앞 구간의 마지막 장면도 미리 그린다. 구간을 가릴 수 없으면 촬영 중이던 자리다. */
+export function failedCaptureStop(segmentIds: readonly string[], at: number, segmentId?: string): number {
+	if (!segmentId || segmentIds[at] === segmentId) return at;
+	const next = segmentIds.indexOf(segmentId, at);
+	if (next !== -1) return next;
+	const previous = segmentIds.lastIndexOf(segmentId, at);
+	return previous === -1 ? at : previous;
+}

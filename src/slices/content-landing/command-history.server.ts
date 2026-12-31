@@ -1,16 +1,17 @@
 /** 덱의 이력은 서버 없이 커밋에서 읽는다. 되살리기는 실험의 파일만 바꾸고, 커밋은 자동 저장이나 hub save가 한다. */
 import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
-import { gitBytes, gitText } from '../../platform/git.server.ts';
+import { gitText } from '../../platform/git.server.ts';
 import { requestCheckout } from './command-checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
 import { cell, line, openWork, readOptions, segmentName, time, usage, type ConnectHub, type SceneList } from './command-line.server.ts';
 import { readWholeDeck } from './committed-files.server.ts';
 import { placeDeckFolder, readDeckFile, replaceDeckFile } from './deck-file.server.ts';
 import { deckSaves, placeOf, textsOf, type Place } from './deck-history.server.ts';
-import { renamedDeck, withDeckId } from './deck-names.server.ts';
+import { withDeckId } from './deck-names.server.ts';
 import { DECK_ACTIONS, versionPage, type DeckDifference, type DeckSave, type DeckVersionJson, type VersionKind } from './deck-history.wire.ts';
 import type { LibraryFile } from './ports.ts';
+import { removedDecks } from './removed-decks.server.ts';
 import { decode } from './write-request.server.ts';
 
 type Issue = { rule: string; path: string; message: string };
@@ -20,7 +21,7 @@ export type DeckPorts = {
 	differenceLines(found: DeckDifference, name: (id: string) => string): { settings: string };
 	segmentTitle(segment: { scene: string; props: Record<string, unknown> }, meta: undefined): string;
 	openDeckText(file: { id: string; text: string }, scenes: SceneList):
-		{ ok: true; deck: { theme: string; segments: { scene: string }[] }; warnings: Issue[] } | { ok: false; errors: Issue[] };
+		{ ok: true; deck: { theme: string; segments: { scene: string }[] }; warnings: Issue[] } | { ok: false; errors: Issue[]; unsupported?: true };
 	mediaHashes(files: readonly LibraryFile[]): string[];
 	/** 허브가 가진 테마의 폴더다. */
 	hubThemes: string;
@@ -88,14 +89,18 @@ function changesOf({ tag, kind, count, difference }: DeckVersionJson, name: (id:
 }
 
 /** 앞자리로 이 덱을 바꾼 커밋 하나를 찾는다. 없으면 null이다. */
-export function saveNamed(saves: readonly DeckSave[], prefix: string): DeckSave | null {
+export function saveNamed<Save extends { commit: string }>(saves: readonly Save[], prefix: string): Save | null {
 	const [found, ...others] = saves.filter(({ commit }) => commit.startsWith(prefix));
 	if (others.length) throw new Error(`${prefix}로 시작하는 커밋이 ${others.length + 1}개입니다. 더 길게 적으세요.`);
 	return found ?? null;
 }
 
+/** 되살리는 데 쓰는 덱 이력의 칸이다. kept는 마지막 삭제가 지우기 전의 판을 가진 부모다. */
+type Version = Pick<DeckSave, 'commit' | 'before' | 'after' | 'former'> & { kept?: string };
+
 /** 덱을 지운 커밋에서 지우기 전의 판을 가진 부모다. 합치기는 첫 부모가 먼저 지웠을 수 있다. */
-async function keptIn(root: string, { commit, before, former: id }: DeckSave & { former: string }): Promise<string | null> {
+async function keptIn(root: string, { commit, before, former: id, kept }: Version & { former: string }): Promise<string | null> {
+	if (kept !== undefined) return kept;
 	const [, ...parents] = (await gitText(root, ['rev-list', '--parents', '--no-walk', commit])).split(' ');
 	for (const parent of parents) {
 		const [, , oid] = (await gitText(root, ['ls-tree', parent, '--', `decks/${id}/deck.json`])).split(/\s+/);
@@ -112,21 +117,21 @@ const liveOf = async (root: string): Promise<Place> => ({ root, head: await gitT
 
 /** 라이브의 이력에 있었지만 지금은 없는 덱을 지운 때의 새것부터 준다. */
 async function deletedDecks(root: string) {
-	const live = await liveOf(root);
-	const names = (await gitBytes(root, [
-		'log', '-m', '--full-history', '--no-renames', '--diff-filter=D', '--name-only', '-z', '--format=', live.head, '--', 'decks'
-	])).toString('utf8').split('\0');
-	const ids = new Set(names.flatMap((name) => /^\s*decks\/([^/]+)\/deck\.json$/.exec(name)?.[1] ?? []).filter(validDeckId));
-	const gone: { deck: string; save: DeckSave }[] = [];
-	for (const deck of ids) {
-		const [save] = await deckSaves(live, deck);
-		// 이름을 바꾼 덱은 지운 것이 아니다.
-		if (save?.after === null && await renamedDeck(live, deck) === null) gone.push({ deck, save });
-	}
-	const texts = await textsOf(root, gone.flatMap(({ save }) => save.before ?? []));
-	return gone.map(({ deck, save }) => ({
-		deck, commit: save.commit, at: save.at, segments: rowsOf(texts.get(save.before ?? '')?.text ?? null).length
-	})).sort((a, b) => b.at - a.at);
+	const { removed, shallow } = await removedDecks(await liveOf(root));
+	const texts = await textsOf(root, [...new Set(removed.map(({ before }) => before))]);
+	return { shallow, deleted: removed.map(({ id, commit, at, before }) => ({ deck: id, commit, at, segments: rowsOf(texts.get(before)?.text ?? null).length })) };
+}
+
+/**
+ * 되살릴 판을 찾는다. 노트나 요청의 편집만 버리며 덱을 없앤 합치기는 덱 파일의 이력에 없어서 지운 덱의 목록에서 더한다. 한쪽에서 먼저 찾고
+ * 그치면 앞자리가 겹치는 다른 쪽의 커밋을 모른 채 되살린다.
+ */
+async function versionNamed(place: Place, id: string, prefix: string): Promise<Version | null> {
+	const [saves, { removed }] = await Promise.all([deckSaves(place, id), removedDecks(place)]);
+	// 같은 덱 파일을 가진 부모가 둘이어도 버린 노트를 가진 쪽을 고르도록, 마지막 삭제는 목록이 정한 부모를 쓴다.
+	const last = removed.find((one) => one.id === id);
+	const known = saves.map((save) => save.commit === last?.commit ? { ...save, kept: last.kept } : save);
+	return saveNamed<Version>(!last || saves.some(({ commit }) => commit === last.commit) ? known : [...known, { ...last, after: null }], prefix);
 }
 
 export async function deckHistory(args: string[], cwd: string, env: NodeJS.ProcessEnv, ports: DeckPorts): Promise<number> {
@@ -138,10 +143,11 @@ export async function deckHistory(args: string[], cwd: string, env: NodeJS.Proce
 	const here = await requestCheckout(cwd, env).catch(() => null);
 	if (!here) throw new Error('라이브나 실험의 작업 사본에서 실행하세요.');
 	if (id === undefined) {
-		const deleted = await deletedDecks(here.root);
-		if (json) console.log(JSON.stringify({ deleted }));
+		const { deleted, shallow } = await deletedDecks(here.root);
+		if (json) console.log(JSON.stringify({ deleted, shallow }));
 		else if (!deleted.length) console.log('라이브에서 지운 덱이 없습니다.');
 		else for (const { commit, at, deck, segments } of deleted) console.log(line(short(commit), time(at), deck, `구간 ${segments}개`));
+		if (shallow && !json) console.log('이 기기에는 예전 저장 기록이 일부만 있어, 더 오래전에 지운 덱은 보이지 않을 수 있습니다.');
 		return 0;
 	}
 	const place = await placeOf(here.root);
@@ -175,9 +181,9 @@ export async function deckRestore(args: string[], cwd: string, env: NodeJS.Proce
 	const { site, scenes } = await openWork(cwd, env, connect(read.values.server).ask);
 	const { root } = site;
 	const place = await placeOf(root);
-	const save = place && saveNamed(await deckSaves(place, id), prefix);
+	const save = place && await versionNamed(place, id, prefix);
 	if (!save) {
-		const ahead = saveNamed(await deckSaves(await liveOf(root), id), prefix);
+		const ahead = await versionNamed(await liveOf(root), id, prefix);
 		if (!ahead) throw outside(id, prefix);
 		throw new Error(`${short(ahead.commit)} 커밋은 라이브에 있고 이 실험에는 아직 없습니다. hub catchup으로 라이브를 먼저 합친 뒤 다시 실행하세요.`);
 	}
@@ -210,6 +216,13 @@ export async function deckRestore(args: string[], cwd: string, env: NodeJS.Proce
 	if (now?.equals(deck.bytes)) {
 		console.log(line(id, `이미 ${short(save.commit)} 판과 같습니다.`));
 		return 0;
+	}
+	// 고치던 파일은 되돌릴 수 있어도 이 허브가 모르는 항목을 지우지는 않는다.
+	if (now) {
+		const current = ports.openDeckText({ id, text: now.toString('utf8') }, scenes);
+		if (!current.ok && (current.unsupported || current.errors.some(({ rule }) => rule === 'deck-version-newer'))) {
+			throw new Error(`${id} 덱에 지원하지 않는 항목이 있습니다. 허브를 업데이트한 뒤 다시 여세요.`);
+		}
 	}
 	const version = short(save.commit) + (save.after === null ? ' 커밋이 지우기 바로 앞의 판으로' : ' 판으로');
 	if (now) replaceDeckFile(site, id, now, deck.bytes);

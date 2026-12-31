@@ -1,5 +1,6 @@
 <!-- 캔버스는 별도 출처의 문서로만 연다. 조각과 복사는 검사된 항목의 목록을 쓴다. -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { page as route } from '$app/state';
 	import Maximize2Icon from '@lucide/svelte/icons/maximize-2';
@@ -14,12 +15,14 @@
 	import Swatches from './Swatches.svelte';
 	import DeckReadings from './DeckReadings.svelte';
 	import { itemPieces, type LibraryItemJson } from './item.wire.ts';
-	import { capture, mediaUrl, missingPicture, pageNumber, recording, sceneImage, type SceneSource } from './pictures.client.ts';
+	import { capture, mediaUrl, missingPicture, pageNumber, recording, requestStill, sceneImage, type SceneSource } from './pictures.client.ts';
 	import { pieceName } from './readings.client.ts';
+	import { kinds } from './filters.client.ts';
 
-	let { requests, item, piece, sheetNumber, choose, copy, source, api, canvasVersion, writable }: {
-		requests?: import('svelte').Snippet<[{ item: string; piece?: string }, boolean]>;
-		item: LibraryItemJson; piece?: string; sheetNumber: string | null; choose: (value: string, page?: number) => void;
+	let { requests, requestBlocked, item, piece, sheetNumber, initialCapture, choose, copy, source, api, canvasVersion, writable }: {
+		requestBlocked?: boolean;
+		requests?: import('svelte').Snippet<[{ item: string; piece?: string }, boolean | null, import('./pictures.client.ts').RequestStill | undefined]>;
+		item: LibraryItemJson; piece?: string; initialCapture?: string | null; sheetNumber: string | null; choose: (value: string, page?: number) => void;
 		copy: (target: { item: string; piece?: string }) => void; source: SceneSource; api: string; canvasVersion: string | number; writable?: boolean;
 	} = $props();
 	const deck = $derived(item.kind === 'deck' ? item.detail : undefined);
@@ -33,14 +36,21 @@
 	]);
 	const aim = $derived(piece ? { item: item.id, piece } : { item: item.id });
 	let overlay = $state(false);
-	let captureIndex = $state(0);
 	const images = $derived(item.kind === 'site' || item.kind === 'effect' ? item.detail?.captures ?? [] : []);
+	let captureIndex = $state(untrack(() => images[Number(initialCapture)] ? Number(initialCapture) : 0));
 	const video = $derived(recording(item));
-	let still = $state(false);
+	let still = $state(untrack(() => initialCapture != null && !!images[captureIndex]));
 	const picture = $derived(mediaUrl(sheet?.image ?? images[captureIndex]) ?? capture(item, piece));
 	// 타일이 장면에서 왔더라도 쪽과 여러 캡처 중에서 고른 그림을 썸네일로 가리지 않는다.
 	const scene = $derived(sheet || images.length > 1 ? undefined : sceneImage(item, source));
 	const overlayUrl = $derived(overlay ? mediaUrl(sheet?.overlay) : undefined);
+	/** PDF는 측정 표시를 켜더라도 같은 원본 쪽에 남긴다. 여러 캡처는 번호와 내용 해시를 함께 기억한다. */
+	const section = $derived(piece && !(sheet && piece.startsWith('page-')) ? ' · ' + pieceName(item.kind, piece) : '');
+	const marking = $derived(requestStill(
+		sheet || still || video || item.kind === 'taste' ? picture : scene ?? picture,
+		kinds[item.kind] + ' · ' + item.title + (sheet ? ' ' + page + '쪽' : images.length ? ' 캡처 ' + (captureIndex + 1) : '') + section,
+		sheet ? 'page:' + page + ':' : images.length ? 'capture:' + captureIndex + ':' : ''
+	));
 	/** 창 가득 볼 그림. 덱은 모든 쪽, 캡처가 여럿이면 모든 캡처를 넘겨 본다. */
 	const views = $derived(deck ? deck.pages.map((entry, i) => ({ src: (i === page - 1 && overlayUrl) || mediaUrl(entry.image), name: `${item.title} ${i + 1}쪽` })) :
 		images.length > 1 ? images.map((ref, i) => ({ src: mediaUrl(ref), name: `${item.title} 캡처 ${i + 1}` })) :
@@ -128,7 +138,7 @@
 	</div>
 	{#if requests}
 		{#if piece === undefined || targets.includes(piece)}
-			{@render requests(aim, !!writable)}
+			{@render requests(aim, requestBlocked ? null : !!writable, marking)}
 		{:else}
 			<p role="alert">이 그림을 찾을 수 없습니다.</p>
 		{/if}

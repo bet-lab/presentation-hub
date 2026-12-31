@@ -1,7 +1,10 @@
 /** 요청 본문은 큐 밖에서 받는다. 그 외의 목록·원문·수정은 함께 확인한 소유권과 커밋 하나에서 처리한다. */
 import type { AssetPorts } from './asset-service.server.ts';
 import { bindCheckout } from './checkout.server.ts';
-import { readCatalogFiles, readLibraryFiles } from './committed-files.server.ts';
+import { readCatalogFiles, readCatalogTree, readLibraryFiles } from './committed-files.server.ts';
+import { folderTags } from './folder-removal.server.ts';
+import { answerRemoval } from './removal-input.server.ts';
+import { createThemeRemoval } from './theme-removal.server.ts';
 import { createLibraryRemoval } from './library-removal.server.ts';
 import { libraryResource, validWorkspace, type LibraryTarget } from './library.wire.ts';
 import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, RequestPorts } from './ports.ts';
@@ -11,9 +14,9 @@ import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.ser
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
 import { singleStringField, uniqueLibraryFields } from './write-request.wire.ts';
 
-type UsagePorts = Pick<AssetPorts, 'hashes' | 'media'>;
+type UsagePorts = Pick<AssetPorts, 'examples' | 'hashes' | 'media'>;
 type ReadTarget = { assets?: UsagePorts; path: string | null | CanvasTarget; themes: boolean };
-type Catalog = { library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
+type Catalog = { folderTags?: { id: string; tag: string }[]; library: LibraryFile[]; themes: LibraryFile[]; decks: LibraryFile[] };
 type Folder = { library: LibraryFile[]; root: string; decks: LibraryFile[] };
 const missing = () => refused(404, '참고 자료를 찾지 못했습니다.');
 
@@ -78,7 +81,7 @@ async function present(ports: LibraryPorts, files: Catalog | Folder, target: Rea
 	const { writable } = access;
 	const held = access.held !== null;
 	const body = target.themes
-		? { themes, reasons, usage, decks, issues, writable: writable && !issues.length, held }
+		? { themes, reasons, usage, decks, issues, ...('folderTags' in files && { folderTags: files.folderTags }), writable: writable && !issues.length, held }
 		: { ...data, statementTags: statementTags(files.library), fileTags: fileTags(files.library), writable, held, usage, deckMedia, themes, origins: cited, decks, themeIssues: issues };
 	return Response.json(body, { headers: responseHeaders() });
 }
@@ -104,11 +107,17 @@ async function fromFolder(ports: LibraryPorts, root: string, target: ReadTarget)
 
 async function committed(writer: WriterCheckout, head: string, target: ReadTarget): Promise<Catalog> {
 	const site = await bindCheckout(writer);
-	if (target.themes || !target.path) return readCatalogFiles(site, head, !target.path);
+	if (target.themes || !target.path) {
+		const catalog = await readCatalogTree(site, head, !target.path);
+		if (!target.themes || target.path) return catalog;
+		const tags = folderTags(catalog.tree, 'themes');
+		return { ...catalog, folderTags: [...tags].map(([id, tag]) => ({ id, tag })) };
+	}
 	return { library: await readLibraryFiles(site, head), themes: [], decks: [] };
 }
 
 export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, assets?: UsagePorts, requests?: RequestPorts) {
+	const themeRemoval = ports && createThemeRemoval(o, ports, requests);
 	const removal = ports && createLibraryRemoval(o, ports, requests);
 	const handle = async (request: Request, target: LibraryTarget, themes: boolean): Promise<Response> => {
 		const resource = themes ? libraryResource({ name: target.name }) : libraryResource(target);
@@ -116,6 +125,12 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 		const { name } = target;
 		const path = themes && target.id !== undefined ? ports.themes.path(target.id) : resource.path;
 		if (themes && target.id !== undefined && !path) return missing();
+		if (themes && target.id && themeRemoval) {
+			if (request.method === 'GET' && new URL(request.url).searchParams.has('number')) return answerRemoval(o, request, name);
+			if (target.id === 'default' && request.method !== 'GET' && request.method !== 'HEAD') return readOnly();
+			if (request.method === 'DELETE') return themeRemoval.remove(request, target.id, name);
+			if (request.method === 'POST') return themeRemoval.restore(request, target.id, name);
+		}
 		if (request.method === 'GET' || request.method === 'HEAD') {
 			const view = { themes, assets, path: resource.canvas ? { ...resource.canvas, url: request.url } : path };
 			const list = view.path === null;
@@ -133,7 +148,6 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 		if (removable && request.method === 'DELETE') return removal.remove(request, removable);
 		const create = request.method === 'POST' && removable !== null;
 		if (!path || (!create && request.method !== 'PUT') || (!themes && !resource.editable)) return refused(405, '허용하지 않는 요청입니다.');
-		if (themes && target.id === 'default') return readOnly();
 		const input = await conditionalJson(request, 64 * 1024, o.localOrigin, create);
 		if (input instanceof Response) return input;
 		if (!uniqueLibraryFields(input.text)) return refused(400, '중복된 칸이 없는 JSON을 입력해 주세요.');
@@ -160,13 +174,16 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 				return new Response(null, { status: 204, headers: responseHeaders() });
 			}
 			const changes = [{ path, bytes: result.value.bytes }, ...result.value.with ?? []];
+			const sceneFailures: string[] = [];
 			const report = await tx.save({
 				expected: head, changes,
 				message: (themes ? '테마 판정과 상태 저장 ' : create ? '참고 묶음 만들기 ' :
 					target.collection === 'items' ? '참고 항목 판정과 즐겨찾기 저장 ' :
 						target.collection === 'sets' ? '참고 묶음 구성 저장 ' : '취향 진술 저장 ') + target.id,
-				validate: themes ? o.validate : (commit) => o.validate(commit, before)
+				validate: themes ? (commit) => o.validate(commit, undefined, sceneFailures)
+					: (commit) => o.validate(commit, before)
 			});
+			if (report.problem === 'invalid' && sceneFailures.length) return refused(422, sceneFailures[0]);
 			// 거절 사유도 처음 고정한 판과 저장하려던 원문으로만 재현한다.
 			if (!themes && report.problem === 'invalid') {
 				const paths = new Set(changes.map((file) => file.path));
@@ -188,6 +205,11 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 	};
 	return {
 		library: (request: Request, target: LibraryTarget) => handle(request, target, false),
+		/** 허브가 함께 싣는 예제의 목록이다. 내 자료와 섞지 않고, 쓰기 차례도 기다리지 않는다. */
+		examples: async () => {
+			const root = await assets?.examples();
+			return ports && root ? fromFolder(ports, root, { assets, path: null, themes: false }) : missing();
+		},
 		assetRemovals: async (request: Request, { name }: { name?: string }) =>
 			removal && validWorkspace(name) ? removal.assets(request, name) : missing(),
 		themes: (request: Request, target: { name?: string; id?: string }) => handle(request, target, true)

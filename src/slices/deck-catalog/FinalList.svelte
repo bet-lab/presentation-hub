@@ -38,7 +38,8 @@
 	const UNREADABLE = '최종본 목록을 불러오지 못했습니다.';
 	/** 지우기와 되돌리기를 덱의 것과 나누는 이름. 작업 공간의 이름에는 없는 글자를 쓴다 */
 	const SHELF = '/finals';
-	const CHECK_MS = 120_000;
+	/** 서버가 남은 내용을 검사하는 시간까지 기다린다. */
+	const CHECK_MS = 5 * 60_000;
 	const now = Date.now();
 
 	let received = $state.raw<FinalListJson | null>(null);

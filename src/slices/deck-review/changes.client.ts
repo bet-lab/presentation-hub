@@ -1,10 +1,12 @@
 /** 비교를 읽고 승인하거나 돌려보낸다. 보는 동안 실험이나 라이브가 바뀌면 보던 것을 남긴 채 승인을 끈다. */
 import { readChanges, readGone, readLanded, readMessage, readWarning, readReturned, type ChangesJson } from './changes.wire.ts';
 import { workspacePath } from './deck-version.client.ts';
+import type { Focus } from './notes.client.ts';
 
 type Events = EventTarget & { readonly readyState: number; close(): void };
 export type OpenEvents = (url: string) => Events;
-type Gone = { deck: string; segment: string };
+/** index는 한 구간에서 여러 메모 중 표시를 다시 고를 메모의 전송 차례다. */
+type Gone = { deck: string; segment: string; index?: number };
 export type ReviewState = {
 	changes: ChangesJson | null;
 	/** 그림을 그릴 두 커밋이다. 다시 읽을 때만 바뀌어, 요청 파일을 더한 커밋에서는 받아 둔 그림을 그대로 쓴다. */
@@ -17,13 +19,16 @@ export type ReviewState = {
 	doing: 'land' | 'return' | null;
 	/** 거절당했거나 결과를 모르는 일이다. decks는 요청 목록을 확인할 덱이다. */
 	problem: { lines: string[]; decks: string[] } | null;
+	/** 범위 확인을 연 판이다. 취소하고 같은 판을 다시 열어도 앞선 확인과 구별한다. */
+	asking: { tag: string } | null;
 	/** 확인값은 그 답을 받은 요청의 태그와 함께만 쓴다. */
 	warning: (NonNullable<ReturnType<typeof readWarning>> & { tag: string }) | null;
 	landed: boolean;
 	/** 합치며 버전으로 남긴 앞 모습과 남기지 못한 까닭이다. 합친 답을 받지 못했으면 비어 있다. */
 	looks: string[];
 };
-type NoteInput = { deck: string; segment: string; number: number; title: string; beat: number | null; text: string };
+/** 번호가 있으면 실험과 라이브 원본을 함께 보낸다. 목록용 번호와 제목은 서버에 보내지 않는다. */
+type NoteInput = { deck: string; segment: string; number: number; title: string; beat: number | null; text: string; focus?: Focus };
 /** unsure는 답을 받지 못해 남았는지 모른다는 뜻이고, gone은 실험에서 가리킬 구간을 찾지 못한 글이다. */
 type Returned = { sent: boolean; unsure: boolean; gone: Gone[] };
 
@@ -36,8 +41,11 @@ const UNSURE = '합쳤는지 확인하지 못했습니다. 다시 읽은 목록�
 const LOST = '보낸 고칠 점이 저장됐는지 확인하지 못했습니다. 다시 보내기 전에 요청 목록에 같은 글이 있는지 확인하세요.';
 const LONG = '고칠 점이 너무 깁니다. 글을 줄이거나 나눠 보내세요. 쓴 글은 그대로 있습니다.';
 
-export const started: ReviewState = { changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, warning: null, landed: false, looks: [] };
-export const approvable = ({ tag, blocks }: ChangesJson) => tag !== '' && !blocks.length;
+export const started: ReviewState = {
+	changes: null, shown: null, reading: false, failure: null, stale: false, doing: null, problem: null, asking: null, warning: null, landed: false, looks: []
+};
+export const approvable = ({ tag, blocks, files, setup }: ChangesJson) =>
+	tag !== '' && !blocks.length && files.some((path) => !setup.some((file) => file === path));
 /** 장면을 짓는 중이거나 짓지 못했다. 그림은 지금의 파일로 그린 것이 아니다. */
 export const building = ({ blocks }: ChangesJson) => blocks.some(({ code }) => code === 'build');
 const sameDecks = (a: ChangesJson, b: ChangesJson) => JSON.stringify(a.decks) === JSON.stringify(b.decks);
@@ -52,6 +60,11 @@ function remaining(problem: ReviewState['problem'], before: ChangesJson, found: 
 }
 const jsonOf = (response: Response): Promise<unknown> => response.json().catch(() => null);
 const doubt = (decks: readonly string[]) => ({ lines: [LOST], decks: [...new Set(decks)] });
+
+/** 그림 식별자는 탭에서만 쓴다. 서버는 가리킨 판의 덱을 직접 열어 대조한다. */
+function referenceOf({ segment, revision, generation, beat, canvas, marks }: NonNullable<Focus['reference']>) {
+	return { segment, revision, generation, beat, canvas, marks };
+}
 
 export function createReview({ name, base, publish, openEvents, lost = [], request = fetch }: {
 	name: string; base: string; publish: (state: ReviewState) => void; openEvents: OpenEvents;
@@ -76,9 +89,17 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 	let unsure = false;
 	let left = lost.length ? doubt(lost) : null;
 
+	const confirmation = () => state.asking ?? state.warning;
+	function ready() {
+		const { changes, doing, stale, landed, failure, reading } = state;
+		return changes && !doing && !stale && !landed && !failure && !reading && approvable(changes) ? changes : null;
+	}
+
 	function put(next: Partial<ReviewState>) {
 		if (over.signal.aborted) return;
 		state = { ...state, ...next };
+		// 승인을 막는 변경이나 조회 실패는 범위 확인과 누락 확인을 모두 무효로 한다.
+		if (confirmation() && !ready()) state = { ...state, asking: null, warning: null };
 		publish(state);
 	}
 
@@ -121,7 +142,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 	async function readOnce(show: boolean) {
 		const skip = () => !show && (needsRefresh || state.stale || state.landed);
 		if (skip()) return;
-		if (show) put({ reading: true, warning: null });
+		if (show) put({ reading: true });
 		const found = await load();
 		if (skip()) return;
 		if (!show && state.doing) {
@@ -129,7 +150,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			return;
 		}
 		if ('missing' in found) {
-			if (show || found.missing || state.warning) put({ reading: false, failure: found, warning: null });
+			if (show || found.missing || confirmation()) put({ reading: false, failure: found });
 			return;
 		}
 		const before = state.changes;
@@ -146,15 +167,15 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 		// 실험의 수정을 모두 되돌려도 바뀐 것이 없다. 합쳤으면 라이브가 실험의 커밋을 품고 있다.
 		if (unsure && empty && found.base === found.head) return put({ landed: true, problem: null });
 		const problem = remaining(state.problem, before, found);
-		const stale = reason(before, found, !!state.warning && found.tag !== state.warning.tag);
+		const pending = confirmation();
+		const stale = reason(before, found, !!pending && found.tag !== pending.tag);
 		if (stale) {
 			// 보던 목록은 남기고, 막힌 까닭은 지금의 것만 보인다.
-			return put({ stale, warning: null, problem, changes: { ...before, blocks: found.blocks } });
+			return put({ stale, problem, changes: { ...before, blocks: found.blocks } });
 		}
 		seen ||= approvable(found);
 		const { now, next } = before.built;
-		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } },
-			warning: approvable(found) ? state.warning : null, failure: null, problem });
+		put({ changes: { ...found, built: { now: found.built.now || now, next: found.built.next || next } }, failure: null, problem });
 	}
 
 	/** 답을 잃었거나 거절당했으면 목록부터 다시 확인한다. */
@@ -203,7 +224,7 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			}
 			source.addEventListener('error', () => {
 				// 실험을 보관하면 알림도 끊겨 다시 이어질 때까지 기다려서는 알 수 없다.
-				if (state.warning) check();
+				if (confirmation()) check();
 				if (source?.readyState !== CLOSED || clock) return;
 				source.close();
 				clock = setTimeout(() => { clock = undefined; open(); }, 3000);
@@ -215,9 +236,11 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 
 	/** 여러 덱에 적은 글이면 어느 글이 갈 곳을 잃었는지 목록에서 찾기 어렵다. */
 	function placesOf(gone: readonly Gone[], notes: readonly NoteInput[]) {
-		const places = notes.filter(({ deck, segment }) => gone.some((place) => place.deck === deck && place.segment === segment))
+		const places = notes.filter(({ deck, segment }, index) => gone.some((place) => place.deck === deck && place.segment === segment &&
+			(place.index === undefined || place.index === index)))
 			.map(({ deck, number, title }) => `「${state.changes?.decks.find(({ id }) => id === deck)?.title ?? deck}」 ${number}번 「${title}」`);
-		return places.length ? ['찾지 못한 슬라이드: ' + [...new Set(places)].join(', ')] : [];
+		const title = gone.some(({ index }) => index !== undefined) ? '표시를 확인할 슬라이드: ' : '찾지 못한 슬라이드: ';
+		return places.length ? [title + [...new Set(places)].join(', ')] : [];
 	}
 
 	return {
@@ -227,17 +250,25 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			void read('show');
 		},
 		refresh: () => read('show'),
+		setAsking(open: boolean) {
+			if (!open) {
+				if (state.asking) put({ asking: null });
+				return;
+			}
+			const changes = ready();
+			if (changes && !confirmation()) put({ asking: { tag: changes.tag } });
+		},
 		cancelWarning: () => put({ warning: null }),
 		/** 화면을 연 때의 태그로 한 번만 보낸다. 거절당해도 저절로 다시 보내지 않는다. */
 		async land(confirmMissing?: string): Promise<void> {
-			// 확인을 누르는 동안 시작한 비교가 끝나야 이전 확인값을 써도 되는지 안다.
-			if (confirmMissing && reading) await reading;
-			const { changes, doing, stale, landed, failure } = state;
-			if (over.signal.aborted || !changes || doing || stale || landed || failure || state.reading || !approvable(changes)) return;
-			const confirmed = confirmMissing ? state.warning : null;
-			if (confirmMissing && (confirmed?.token !== confirmMissing || confirmed.tag !== changes.tag)) return;
+			// 확인 중에 시작한 비교를 기다린다. 그사이 취소했거나 다시 연 창의 승인은 보내지 않는다.
+			const confirmed = confirmation();
+			if (confirmed && reading) await reading;
+			const changes = ready();
+			if (over.signal.aborted || !changes || confirmed !== confirmation() || state.warning?.token !== confirmMissing) return;
 			const tag = confirmed?.tag ?? changes.tag;
-			put({ doing: 'land', problem: null, warning: null });
+			if (tag !== changes.tag) return;
+			put({ doing: 'land', problem: null });
 			const command = { action: 'land', name, ...(confirmMissing && { confirmMissing }) };
 			const reply = await post('/api/experiments', command, { headers: { 'if-match': tag }, limit: LAND_LIMIT });
 			const looks = reply?.status === 200 ? readLanded(reply.body) : null;
@@ -265,7 +296,10 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			if (!notes.length || state.doing || state.landed) return null;
 			put({ doing: 'return', problem: null });
 			const reply = await post(workspacePath('/api', name) + '/changes/return', {
-				notes: notes.map(({ deck, segment, beat, text }) => ({ deck, segment, beat, text }))
+				notes: notes.map(({ deck, segment, beat, text, focus }) => ({
+					deck, segment, beat: focus ? focus.beat : beat, text,
+					...(focus && { revision: focus.revision, generation: focus.generation, marks: focus.marks, reference: focus.reference && referenceOf(focus.reference) })
+				}))
 			});
 			const made = reply?.status === 201 && readReturned(reply.body);
 			if (made) {

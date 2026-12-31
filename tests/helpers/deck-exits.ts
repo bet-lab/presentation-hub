@@ -37,6 +37,7 @@ export const HUB_ANSWERS = {
 	stage: { without: '장면과 테마' }, workspaceStage: { without: '장면과 테마' },
 	editorStage: { without: '장면과 테마' }, workspaceEditorStage: { without: '장면과 테마' },
 	lacksDeck: { without: '덱이 있는지' }, workspaceLacksDeck: { without: '덱이 있는지' },
+	update: { without: '이 기기의 업데이트 상태' },
 	summary: { without: '세대의 요약' }, workspaceShell: { without: '이름과 세대의 요약' },
 	events: { without: '세대와 구운 판이 바뀐 알림' }, workspaceEvents: { without: '세대가 바뀐 알림' },
 	file: { without: '세대의 파일' }, media: { without: '매체의 바이트' },
@@ -75,5 +76,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	],
 	// 미리 찍을 그림을 고르려고 읽는다. 그림은 썸네일과 편집 화면의 그림을 청할 때와 같은 길로 찍는다
 	'src/apps/hub-server/listed-pictures.server.ts': ['listDecks', 'openDeck'],
-	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck']
+	'src/apps/hub-server/validate-write.server.ts': ['listDecksToCheck'],
+	// 비교 화면에서 고른 판을 열고, 편집기와 같은 미리보기로 쓰는 버전만 틀에 보낸다.
+	'src/routes/(hub)/w/[name]/changes/+page.svelte': ['openDeckText']
 };

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, realpath, rename, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { volume } from '../../platform/volume.server.ts';
 
 /** 그림과 정리 기록을 함께 새로 만들 때만 관리 대상으로 인정한다. 기존 PNG를 읽을 때 소유권을 얻지 않는다. */
 async function home(root: string) {
@@ -44,7 +45,7 @@ export async function publishThumbnail(root: string, key: string, tmp: string, p
 	const hash = createHash('sha256').update(png);
 	for (const path of [root, parent, dir, tmp]) {
 		const stat = await lstat(path, { bigint: true });
-		hash.update([stat.dev, stat.ino, stat.birthtimeNs].join('-'));
+		hash.update([volume(stat.dev), stat.ino, stat.birthtimeNs].join('-'));
 	}
 	if (!await current()) return false;
 	await rename(tmp, join(parent, key + '.png'));

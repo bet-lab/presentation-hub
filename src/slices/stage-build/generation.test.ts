@@ -532,6 +532,17 @@ describe('id 를 열쇠로 둔 표', () => {
 		expectAllIds(reply !== null && reply.ok ? reply.manifest : null);
 	});
 
+	it('장면 뿌리의 glob 사용자가 없는 세대와 기록하지 않은 세대를 캐시와 빌더 응답에서 구분한다', () => {
+		const manifest = JSON.parse(manifestText(['title']));
+		expect(readManifestJson(manifest)).not.toHaveProperty('sceneRootGlobs');
+		const sceneRootGlobs = { 'hub-src': ['title'], content: [] };
+		const saved = { ...manifest, sceneRootGlobs };
+		expect(readManifestJson(saved)?.sceneRootGlobs).toEqual(sceneRootGlobs);
+		expect(readBuildJson({ ok: true, dir: '/generation', themeErrors: [], manifest: saved }))
+			.toMatchObject({ manifest: { sceneRootGlobs } });
+		expect(readManifestJson({ ...manifest, sceneRootGlobs: { content: [] } })).toBeNull();
+	});
+
 	it('렌더링 서명을 실은 빌더 응답은 소문자 64자리 굽기 서명을 요구한다', () => {
 		const manifest = JSON.parse(manifestText(['title']));
 		const signatures = { player: 'a'.repeat(64), scenes: [], themes: [] };

@@ -22,16 +22,21 @@ export function fold(text: string) {
 }
 
 /** 장면이 글이라고 선언한 칸의 값. 매체, 색, 글꼴과 고르는 값은 사람이 쓴 글이 아니다. */
-function written(value: unknown, field: FieldJson): string[] {
-	if (field.kind === 'text') return typeof value === 'string' ? [value] : [];
-	if (field.kind === 'list') return Array.isArray(value) ? value.flatMap((item) => written(item, field.item)) : [];
+type Path = (string | number)[];
+type Written = { text: string; label: string; path: Path; lengths: number[] };
+
+function written(value: unknown, field: FieldJson, path: Path, lengths: number[]): Written[] {
+	if (field.kind === 'text') return typeof value === 'string' ? [{ text: value, label: field.label, path, lengths }] : [];
+	if (field.kind === 'list') return Array.isArray(value)
+		? value.flatMap((item, i) => written(item, field.item, [...path, i], [...lengths, value.length])) : [];
 	if (field.kind !== 'variant' || typeof value !== 'object' || value === null) return [];
 	const props = Object.fromEntries(Object.entries(value));
-	return declared(props, field.cases[String(props[field.tag])] ?? {});
+	const tag = String(props[field.tag]);
+	return Object.hasOwn(field.cases, tag) ? declared(props, field.cases[tag], path, lengths) : [];
 }
 
-const declared = (props: Record<string, unknown>, fields: Fields) =>
-	Object.entries(fields).flatMap(([name, field]) => written(props[name], field));
+export const declared = (props: Record<string, unknown>, fields: Fields, path: Path = [], lengths: number[] = []): Written[] =>
+	Object.entries(fields).flatMap(([name, field]) => Object.hasOwn(props, name) ? written(props[name], field, [...path, name], lengths) : []);
 
 const coded = /^(media:|--|#[0-9a-f]{3,8}$)/i;
 
@@ -42,7 +47,7 @@ function loose(value: unknown): string[] {
 }
 
 /** 사람이 쓴 본문. fields를 모르면 값의 꼴로 가린다 */
-export const bodyTexts = (props: Record<string, unknown>, fields: Fields | undefined): string[] => fields ? declared(props, fields) : loose(props);
+export const bodyTexts = (props: Record<string, unknown>, fields: Fields | undefined): string[] => fields ? declared(props, fields).map(({ text }) => text) : loose(props);
 
 /** 맞은 낱말이 한 줄의 앞쪽에 보이게 앞을 낱말 사이에서 줄인다. */
 export function excerpt(text: string, folded: string, words: readonly string[]): Excerpt['parts'] {

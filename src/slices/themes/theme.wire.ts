@@ -32,6 +32,11 @@ const metadata = v.strictObject({
 	id, name: nonBlank, status: state,
 	set: v.exactOptional(v.pipe(text, v.check((s) => SetId.parse(s) !== null, '묶음 id를 확인한다'))),
 	derivedFrom: v.exactOptional(id),
+	languages: v.exactOptional(v.pipe(
+		v.array(v.picklist(['ko', 'en'], '테마 언어는 ko 또는 en이다')),
+		v.minLength(1, '언어를 하나 이상 적는다'),
+		v.check((values) => new Set(values).size === values.length, '같은 언어를 두 번 적지 않는다')
+	)),
 	...origin,
 	marks: v.exactOptional(marks)
 });
@@ -45,12 +50,13 @@ type Marks = NonNullable<ThemeMeta['marks']>;
 type Result<T> = { ok: true; value: T } | { ok: false; issues: ThemeIssue[] };
 
 /** 13.1절의 파일과 허브 토큰에 같은 출처·재해석 규칙을 쓴다. */
-function parse<S extends v.GenericSchema>(file: string, schema: S, raw: unknown): Result<v.InferOutput<S>> {
+function parse<S extends v.GenericSchema>(file: string, schema: S, raw: unknown, unknownKey = '허용하지 않는 칸이다'): Result<v.InferOutput<S>> {
 	const result = v.safeParse(schema, raw, { abortPipeEarly: true, message: '이 칸의 형식을 확인한다' });
 	if (result.success) return { ok: true, value: result.output };
 	const issues = result.issues.map((error) => {
 		const path = error.path?.map(({ key }) => '/' + String(key).replaceAll('~', '~0').replaceAll('/', '~1')).join('') ?? '';
-		return issue(file, path, 'theme-format', error.expected === 'never' ? '허용하지 않는 칸이다' : error.message);
+		const unknown = error.type === 'strict_object' && error.expected === 'never';
+		return issue(file, path, 'theme-format', unknown ? unknownKey : error.message);
 	});
 	return { ok: false, issues };
 }
@@ -93,7 +99,7 @@ function checkReasons(file: string, reasons: ThemeReasons, value?: Marks, previo
 }
 
 export function readMeta(file: string, raw: unknown, reasons: ThemeReasons): Result<ThemeMeta> {
-	const result = parse(file, metadata, raw);
+	const result = parse(file, metadata, raw, '지원하지 않는 항목입니다. 허브를 업데이트한 뒤 다시 여세요.');
 	if (!result.ok) return result;
 	const meta = result.value;
 	const issues = checkReasons(file, reasons, meta.marks);

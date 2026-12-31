@@ -5,6 +5,7 @@ import { devNull } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import * as v from 'valibot';
 import { gitText } from '../../platform/git.server.ts';
+import { previousDevice, rememberLocation, restoredStamp, sameLocation } from './record-location.server.ts';
 import { bindCheckout, readHead, type Checkout } from './checkout.server.ts';
 import { blobName, difference, readIndex, treeOf, type Tree } from './objects.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
@@ -47,13 +48,16 @@ export function readCreation(live: Checkout, name: string): Creation | null {
 	if (!file) return null;
 	try {
 		const found = v.parse(schema, JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(file.bytes)));
-		return found.source === live.identity && found.name === name && ObjectName.parse(found.commit, live.format) ? found : null;
+		if (!sameLocation(live, found.source) || found.name !== name || !ObjectName.parse(found.commit, live.format)) return null;
+		if (found.folder) found.folder = restoredStamp(found.folder, previousDevice(live.identity, found.source));
+		return found;
 	} catch {
 		return null;
 	}
 }
 
 export function recordCreation(live: Checkout, name: string, { commit, kind, folder }: Creation): void {
+	rememberLocation(live);
 	managedFolder(home(live), true);
 	const text = JSON.stringify({ version: 1, source: live.identity, name, commit, kind, folder });
 	publishFile(live, join(home(live), name), Buffer.from(text), 0o600, () => true);

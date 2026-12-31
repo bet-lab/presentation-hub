@@ -46,7 +46,7 @@ function pointer(path: string): string {
 }
 
 /** .git과 연결된 관리 디렉터리가 서로 가리키는지 양방향으로 확인한다. */
-function identity(root: string, gitDir: string, commonDir: string): string {
+export function checkoutIdentity(root: string, gitDir: string, commonDir: string): string {
 	const key = [root, gitDir, commonDir].map(directory).join('/');
 	const marker = join(root, '.git');
 	if (gitDir === commonDir) {
@@ -65,7 +65,7 @@ function identity(root: string, gitDir: string, commonDir: string): string {
 
 /** 파일을 놓는 마지막 순간에도 동기적으로 확인한다. Git 명령 뒤의 await 틈을 줄인다. */
 export function checkAnchor(site: Omit<Checkout, 'format'>): void {
-	if (identity(site.root, site.gitDir, site.commonDir) !== site.identity ||
+	if (checkoutIdentity(site.root, site.gitDir, site.commonDir) !== site.identity ||
 		pointer(join(site.gitDir, 'HEAD')) !== 'ref: ' + site.ref) throw new Error('쓰기 대상이 달라졌습니다.');
 	const index = statNamed(join(site.gitDir, 'index'));
 	if (index && (!index.isFile() || index.nlink !== 1n)) throw new Error('워크트리 인덱스가 일반 파일이 아닙니다.');
@@ -101,6 +101,6 @@ export async function readHead(site: Checkout): Promise<ObjectName> {
  */
 export async function bindCheckout({ root, commonDir, branch, gitDir }: WriteTarget): Promise<Checkout> {
 	const admin = gitDir ?? await gitText(root, ['rev-parse', '--absolute-git-dir']);
-	const site = { root, commonDir, gitDir: admin, ref: 'refs/heads/' + branch, identity: identity(root, admin, commonDir) };
+	const site = { root, commonDir, gitDir: admin, ref: 'refs/heads/' + branch, identity: checkoutIdentity(root, admin, commonDir) };
 	return { ...site, format: (await readSite(site)).format };
 }

@@ -22,6 +22,7 @@
 | `shared/common.sh` | 이름과 포트의 규칙, 잠금, 설치 기록과 Serve 상태 읽기 |
 | `shared/render-definition.mjs` | 받은 값을 plist 나 유닛에 맞게 옮겨 틀의 자리를 채우기 |
 | `shared/storage-root.mjs` | 허브와 내용의 실제 경로 쌍으로 캐시와 데이터 위치 선택 |
+| `shared/update-status.mjs` | 스스로 하는 업데이트의 마지막 결과를 서비스의 데이터 폴더에 남긴다([마지막 결과](#업데이트의-마지막-결과)) |
 
 `macos/` 와 `linux/` 에는 운영체제마다 다른 것만 둔다. 안전 규칙은 `shared/` 에서만 고친다.
 
@@ -124,6 +125,41 @@ node ops/macos/auto-update.mjs run --now   # 화면이 열려 있어도 지금 �
 - **로그와 기록.** 로그는 `~/Library/Logs/presentation-hub/auto-update.log`, 서비스마다 도는 커밋과 하던 일은 `~/Library/Application Support/presentation-hub/.auto-update/state.json` 에 있다. 바꿔 끼우는 동안에는 이 파일에 훅 진단값이 든 서비스 정의도 적히므로 출력하거나 공유하지 않는다. 켜 둔 채로 `install.sh` 를 손으로 돌려도 된다. `off` 는 도는 갱신이 끝나기를 기다린 뒤 끄고 기록을 지운다.
 
 Node 판을 올리거나 체크아웃을 옮겼으면 서비스를 다시 설치한 뒤 `on` 도 다시 돌린다.
+
+### 업데이트의 마지막 결과
+
+두 업데이트 명령은 회차가 끝날 때마다 서비스의 데이터 폴더(`HUB_DATA_DIR`)에 `update.json` 을 새로 쓴다. 허브의 「허브 정보」가 이 파일을 읽어 새 판이 있는지와 왜 아직 올리지 못했는지를 보인다. 기기에 로그인하지 않고 `curl -fsS <허브 주소>/api/hub/update` 로도 읽는다.
+
+| 칸 | 값 |
+| --- | --- |
+| `checkedAt` | 마지막으로 확인한 시각 |
+| `target` | 받을 커밋. `current` 와 `updated` 에서는 올라가 있는 커밋이다. 원격에 닿지 못했으면 `null` |
+| `result` | `current`(받을 것이 없음), `updated`(이번에 올림), `waiting`(다음 회차에 다시 봄), `failed`(그 커밋을 올리지 못했거나 사람이 고쳐야 함) |
+| `reason` | 아래 낱말 가운데 하나. `current` 와 `updated` 에서는 `null` |
+| `since` | 밀리기 시작한 시각. 까닭이나 받을 커밋이 바뀌어도 올릴 때까지 이어 간다 |
+| `failure` | 마지막으로 올리지 못한 커밋과 까닭. 같은 커밋을 다시 시도하지 않는 회차가 이것을 보고 까닭을 적는다. 화면은 읽지 않는다 |
+
+| `result` | `reason` | 뜻 |
+| --- | --- | --- |
+| `waiting` | `in-use` | 허브를 쓰는 중이다 |
+| | `no-answer` | 허브가 답하지 않아 쓰는 중인지 알 수 없다(macOS) |
+| | `editing` | 내용을 방금 저장했다 |
+| | `checks` | 새 판의 CI 가 끝나지 않았다(macOS) |
+| | `checks-failed` | 새 판의 CI 가 실패했다(macOS) |
+| | `checks-unread` | 새 판의 CI 결과를 GitHub 에서 읽지 못했다(macOS) |
+| | `offline` | Git 원격에 닿지 못했다 |
+| | `packages` | 새 판의 의존성을 내려받지 못했다(Linux) |
+| | `stopped` | 사람이 서비스를 내려 두었다 |
+| | `busy` | 다른 설치나 업데이트가 도는 중이다 |
+| | `retry` | 끝내지 못해 다음 회차에 다시 해 본다 |
+| `failed` | `build` | 새 판을 빌드하거나 띄워 보지 못했다 |
+| | `rolled-back` | 올렸다가 이전 판으로 되돌렸다 |
+| | `node` | 새 판이 다른 Node 를 요구한다 |
+| | `checkout` | 체크아웃이 올릴 수 있는 상태가 아니다 |
+| | `install` | 기기의 설치 조건이 맞지 않는다 |
+| | `unknown` | 그 밖의 까닭 |
+
+기기의 경로와 오류 원문은 적지 않는다. 그것은 업데이트의 로그에서 본다. 타이머나 LaunchAgent 가 걸려 있을 때만 쓰고, 끄면 지운다. 남겨 두면 하루 뒤부터 확인이 멈췄다고 보인다. 타이머를 걷은 뒤 손으로 다시 설치해도 지운다. 손으로 새 판을 설치했으면 기록이 실패로 남아 있어도 「허브 정보」는 도는 커밋을 보고 「최신 버전」이라고 적는다.
 
 ### Linux 에서 먼저 할 일
 

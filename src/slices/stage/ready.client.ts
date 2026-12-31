@@ -9,7 +9,7 @@ import { SettleCancelled, SettleFailed, SettleTimedOut, Settled, type SettleResu
 /** 준비됨의 시간 한도(ms). settle 을 부른 때부터 센다. 테마 글꼴의 한도는 그리기 앞에서 따로 끝나므로 겹쳐 세지 않는다 */
 export const SETTLE_TIMEOUT_MS = 15_000;
 
-export type PendingScene = { segment: string; promise: Promise<unknown> };
+export type PendingScene = { segment: string; segmentId?: string; promise: Promise<unknown> };
 
 export type Readiness = {
 	/** 이동 move 가 시작했다. 더 작은 번호로 기다리는 settle 은 바로 취소로 끝난다 */
@@ -67,13 +67,14 @@ export function createReadiness(effects: StageEffects): Readiness {
 			let phase = '문서의 글꼴';
 			cancelTimer = effects.after(SETTLE_TIMEOUT_MS, () => {
 				const labels = new Set([...remaining].map((item) => item.segment));
-				finish(new SettleTimedOut(Detail.of(labels.size > 0 ? [...labels].join(', ') : phase)));
+				const ids = new Set([...remaining].map((item) => item.segmentId));
+				finish(new SettleTimedOut(Detail.of(labels.size > 0 ? [...labels].join(', ') : phase, ids.size === 1 ? [...ids][0] : undefined)));
 			});
 			// 글꼴 준비는 장면 약속이 다 끝난 뒤에 묻는다. 다 그린 화면이 쓰는 글꼴을 보게 하기 위해서다
 			Promise.all(pending.map((item) => item.promise.then(
 				() => remaining.delete(item),
 				(error: unknown) => {
-					finish(new SettleFailed(Detail.of(errorMessage(error)), Detail.of(`${item.segment}: ${errorMessage(error)}`)));
+					finish(new SettleFailed(Detail.of(errorMessage(error)), Detail.of(`${item.segment}: ${errorMessage(error)}`, item.segmentId)));
 				}
 			)))
 				.then(() => (finished ? undefined : effects.fontsReady()))

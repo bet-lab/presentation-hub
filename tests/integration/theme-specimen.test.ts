@@ -21,7 +21,7 @@ it('빈 내용 폴더에서 기본 테마로만 견본을 열어도 덱 목록·
 	const before = await (await get('/decks.json')).json();
 	expect(before).toMatchObject({ decks: [], unreadable: [] });
 	const meta = await (await get('/themes/specimen/stops')).json();
-	expect(meta).toMatchObject({ generation: before.generation, stops: 8 });
+	expect(meta).toMatchObject({ title: '테마 견본 덱', generation: before.generation, stops: 8, slideStops: [1, 1, 1, 1, 1, 3] });
 	const html = await (await get('/themes/specimen/capture')).text();
 	expect(html).toContain('"theme":"default"');
 	const sha = createHash('sha256').update(specimenDiagram).digest('hex');
@@ -61,6 +61,7 @@ it('내용 매체 없이 그릴 견본의 캔버스·테마·프레임과 멈춤
 	const current = { generation, lastBuild: null };
 	const ports = specimenPorts(current);
 	const meta = await (await comparisonResponse(current, null, new URLSearchParams(), 'stops', ports)).json();
+	expect(meta).toMatchObject({ title: '테마 견본 덱', stops: 8, slideStops: [1, 1, 1, 1, 1, 3] });
 	const pin = new URLSearchParams({ generation: meta.generation, comparison: meta.input });
 	const source = async (stop: string, query: URLSearchParams, frame?: { page: number; source: string }) => {
 		const result = await thumbnailSource(current, { deck: null, stop }, query, true, {

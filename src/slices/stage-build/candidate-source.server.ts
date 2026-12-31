@@ -1,7 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { readBlobs } from '../../platform/git-blobs.server.ts';
-import { GIT_BUFFER_LIMIT, gitText } from '../../platform/git.server.ts';
+import { GIT_BUFFER_LIMIT, gitBytes, gitText } from '../../platform/git.server.ts';
 import { runSeveral } from '../../platform/run-several.server.ts';
 import { ContentPackageFile } from './generation.values.ts';
 import type { CommittedMediaJson } from './ports.ts';
@@ -52,7 +52,14 @@ export async function listCandidate(
 	if (!oid.test(commit)) return null;
 	// 다른 형식 저장소의 짧은 id나 커밋을 가리키는 태그를 통과시키지 않는다.
 	if (await gitText(root, ['rev-parse', '--verify', commit + '^{commit}']) !== commit) return null;
-	const entries = (await gitText(root, ['ls-tree', '--full-tree', '--long', '-rz', commit])).split('\0');
+	const tree = await gitBytes(root, ['ls-tree', '--full-tree', '--long', '-rz', commit]);
+	let entries: string[];
+	try {
+		entries = utf8.decode(tree).split('\0');
+	} catch {
+		// Git은 UTF-8이 아닌 이름도 저장한다. 목록을 가져온 뒤 이름만 읽지 못한 경우다.
+		return null;
+	}
 	if (entries.pop() !== '') return null;
 	const files: CandidateFile[] = [];
 	for (const entry of entries) {

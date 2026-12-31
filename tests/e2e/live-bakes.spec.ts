@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, readlink, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { unzipSync } from 'fflate';
 import { expect, test } from '@playwright/test';
 import type { LiveListJson } from '../../src/slices/stage-build/index.server.ts';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
@@ -165,8 +166,11 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await writeFile(scene, source.replace('{title}</h2>', "{location.protocol === 'file:' ? '다른 그림' : title}</h2>"));
 		await until(first).toBe('failed');
 		expect((await status(first)).different).toEqual([2]);
+		for (const query of ['', '?format=zip']) {
+			expect((await fetch(first.url + '/decks/live/offline' + query)).status).toBe(409);
+		}
 		await expect(ready).toHaveCount(0);
-		await expect(page.locator('[data-bake="failed"]')).toContainText('다르게 그려진 장면 2번');
+		await expect(page.locator('[data-bake="failed"]')).toContainText('다르게 그려진 곳 2번 슬라이드');
 		expect(await realpath(join(dir, 'last-passed'))).toBe(good);
 		const record = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
 		expect(record.verdict.comparison.version.engine).toBe(browserName);
@@ -208,5 +212,61 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		await hub?.close();
 		await tmp.cleanup();
 		await content.cleanup();
+	}
+});
+
+test('HTML 크기 한도를 넘은 덱은 ZIP만 검사하고 직접 ZIP을 고르면 받을 수 있다', async ({ page }, info) => {
+	info.setTimeout(150_000);
+	const content = await copyExampleContent();
+	const tmp = await tempDir('ph-live-zip-');
+	const data = join(tmp.dir, 'data');
+	const dir = join(data, 'bakes/demo');
+	const latest = join(dir, 'latest');
+	const start = () => startHub({
+		content: content.root, cacheDir: join(tmp.dir, 'cache'),
+		env: { HUB_DATA_DIR: data, HUB_TEST_SKIP_BAKE: '', HUB_TEST_INLINE_LIMIT: '1' }
+	});
+	let hub: Hub | undefined;
+	try {
+		await rename(join(content.root, 'decks'), join(content.root, 'unused'));
+		await mkdir(join(content.root, 'decks'));
+		await rename(join(content.root, 'unused/demo'), join(content.root, 'decks/demo'));
+		const ready = (site: Hub) => expect.poll(async () => (await list(site)).decks[0]?.bake, { timeout: 60_000 })
+			.toMatchObject({ state: 'ready', html: 'too-large' });
+		hub = await start();
+		await ready(hub);
+		expect((await readdir(latest)).sort()).toEqual(['completion.json', 'deck.zip']);
+		const record = JSON.parse(await readFile(join(latest, 'completion.json'), 'utf8'));
+		expect(record).toMatchObject({ schema: 2, htmlHash: null, verdict: { comparison: { ok: true, failures: [] } } });
+		expect(record.verdict.comparison.checks).toHaveLength(9 * 3);
+		expect((await fetch(hub.url + '/decks/demo/offline')).status).toBe(409);
+		await page.goto(hub.url + '/decks');
+		const offer = page.getByRole('dialog', { name: '내보내기' });
+		const show = async () => {
+			await (await deckMenuItem(page, '작은 규칙이 만드는 무늬', '내보내기…')).click();
+			await expect(offer.getByRole('radio', { name: 'HTML' })).toBeChecked();
+			await expect(offer.getByRole('button', { name: '받기', exact: true })).toBeDisabled();
+			await expect(offer.getByTestId('export-state')).toHaveText(/HTML 크기 한도.*ZIP.*받을 수 있습니다/);
+		};
+		await show();
+		await offer.getByRole('radio', { name: 'ZIP' }).check();
+		const [download] = await Promise.all([page.waitForEvent('download'), offer.getByRole('link', { name: '받기', exact: true }).click()]);
+		expect(download.suggestedFilename()).toBe('demo.zip');
+		const bytes = await readFile(await download.path());
+		expect(bytes.equals(await readFile(join(latest, 'deck.zip')))).toBe(true);
+		const zip = unzipSync(bytes);
+		expect(Object.keys(zip)).toContain('index.html');
+		expect(Object.keys(zip).some((file) => file.endsWith('.mp4'))).toBe(true);
+		await show();
+		await page.close();
+		const pointer = await readlink(join(dir, '.current'));
+		await hub.close();
+		hub = await start();
+		await ready(hub);
+		expect(await readlink(join(dir, '.current'))).toBe(pointer);
+	} finally {
+		await hub?.close();
+		await content.cleanup();
+		await tmp.cleanup();
 	}
 });

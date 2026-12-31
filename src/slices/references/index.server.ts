@@ -9,6 +9,7 @@ export { collectCanvas, checkCanvases, serveCanvas } from './canvas.server.ts';
 export { planReferenceImport, type ReferenceImportOptions } from './import.server.ts';
 export { extractAsset } from './asset.server.ts';
 export { uploadAsset } from './asset-upload.server.ts';
+export { adoptExample } from './example.server.ts';
 export { assetMedia, readAssetRequest, readUploadRequest } from './asset.wire.ts';
 export { missingUses, planRemoval } from './removal.server.ts';
 export { sceneSources } from './scene-sources.server.ts';

@@ -4,13 +4,14 @@ import { open, realpath } from 'node:fs/promises';
 import type { EncodingJson } from './derive.server.ts';
 import { isDocument } from './document.server.ts';
 import { verifyExperimentMedia } from './experiment.server.ts';
-import { deviceMediaDir, metaFile } from './homes.server.ts';
+import { contentMediaDir, deviceMediaDir, metaFile, objectFile, objectsDir, realExamplePath } from './homes.server.ts';
 import { stageReferences, type AddMediaJson, type ReferenceMediaInput } from './ingest.server.ts';
 import { mediaTypeOf } from './media-format.wire.ts';
 import { holdMedia } from './open-media.server.ts';
 import type { ReadCheckout } from './ports.ts';
 import { openDeviceMediaStore } from './store-folder.server.ts';
 import { storeHash, type MediaObjectJson } from './store.server.ts';
+import { MEDIA_FILE_LIMIT } from './store.values.ts';
 import { mediaTransferPlan } from './transfer-plan.server.ts';
 import { verifyMedia } from './transfer.server.ts';
 
@@ -68,6 +69,21 @@ export async function keepEditorOriginals(
 		if (!await store.has(hash)) await store.put({ sha256: hash, size: bytes.length, type }, (async function* () { yield bytes; })());
 	}
 	return originals;
+}
+
+/** 허브가 함께 싣는 예제 매체의 원본이다. 해시가 맞는지는 들이는 쪽이 바이트로 확인한다. */
+export async function readExampleMedia(hubRoot: string, ref: string): Promise<Uint8Array> {
+	const file = await realExamplePath(hubRoot, objectFile(objectsDir(contentMediaDir('')), storeHash(ref.slice('media:'.length))));
+	if (!file) throw new Error('예제의 매체 파일이 없습니다.');
+	// 가져오기는 저장 차례 안에서 읽으므로, 열거나 읽다가 멈출 수 있는 특수 파일과 한도를 넘는 파일은 읽기 전에 거절한다.
+	const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	try {
+		const info = await handle.stat();
+		if (!info.isFile() || info.size > MEDIA_FILE_LIMIT) throw new Error('예제의 매체 파일을 확인하세요.');
+		return await handle.readFile();
+	} finally {
+		await handle.close();
+	}
 }
 
 /** 수집 CLI의 문서·그림·영상은 실험에서만 받는다. */

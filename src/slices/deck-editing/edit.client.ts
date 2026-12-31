@@ -6,9 +6,10 @@ import { Changed } from './edit.model.ts';
 import { readEdit, refusalJson } from './edit.wire.ts';
 import { formatDeck, type AdjustJson, type BeatJson, type DeckJson, type DeckTypeJson, type JsonObject, type SegmentJson, type TransitionJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { replaceText, type ReplaceText } from './replace-text.client.ts';
 import { applyTakeEdit, applyTakeMove, type TakeEditJson, type TakeMoveJson } from './take-edit.client.ts';
 import { followed, type Followers } from './take-follow.client.ts';
-import { withoutTakes } from './takes.client.ts';
+import { withoutTakes, written } from './takes.client.ts';
 
 /** 요소를 가리키는 부분 */
 export type AdjustPlace = Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>;
@@ -17,8 +18,8 @@ export type AdjustValues = Omit<AdjustJson, keyof AdjustPlace>;
 
 /** canvas는 복사한 덱의 비율이다. 없으면 붙이는 덱과 같다고 본다 */
 export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; segments: SegmentJson[] };
-/** 목록에서 끼우거나 빼거나 옮긴 항목. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
-export type ItemShift = { insert: number } | { remove: number } | { move: [number, number] };
+/** 목록에서 끼우거나 빼거나 옮긴 항목. count는 끼우는 개수로, 생략하면 하나다. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
+export type ItemShift = { insert: number; count?: number } | { remove: number } | { move: [number, number] };
 /** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)다 */
 export type ListShift = { at: string } & ItemShift;
 export type EditJson =
@@ -49,7 +50,7 @@ export type EditJson =
 	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
 	| { kind: 'restoreDeck'; deck: DeckJson }
 	| { kind: 'restoreSegment'; deck: DeckJson; id: string }
-	| TakeEditJson | TakeMoveJson;
+	| TakeEditJson | TakeMoveJson | ReplaceText;
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
 type Failure = { ok: false; errors: DeckIssueJson[] };
@@ -69,13 +70,34 @@ export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true
 /** 연산이 만든 덱과, 되돌릴 때 되살릴 덱 */
 type Candidate = { ok: true; next: unknown; original: unknown };
 
+/** 받는 덱에서 같은 id는 다른 슬라이드일 수 있다. 함께 온 구간에만 새 id로 잇는다. */
+export function transferredLinks(links: SegmentJson['links'], target: (id: string) => string | undefined) {
+	return links?.map(({ to, ...place }) => {
+		if (!to) return place;
+		if ('url' in to) return { ...place, to };
+		const segment = target(to.segment);
+		return segment === undefined ? place : { ...place, to: { segment } };
+	});
+}
+
+function transferred(deck: DeckJson, rows: SegmentJson[], ids: string[]): SegmentJson[] {
+	const sections = new Set(deck.sections?.map(({ id }) => id));
+	const targets = new Map(rows.map(({ id }, index) => [id, ids[index]]));
+	return rows.map((row) => written({
+		...row, section: row.section && sections.has(row.section) ? row.section : undefined,
+		links: transferredLinks(row.links, (id) => targets.get(id))
+	}));
+}
+
 /** 버전을 다루지 않는 연산. 복사 원본은 id와 part 교체 전에 한 번 더 본다. */
-function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMoveJson> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
+function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMoveJson | ReplaceText> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
 	const command = readEdit(op, metas, (clip) => {
 		const copied = parseDeck({
 			...deck, id: clip.deckId, canvas: clip.canvas ?? deck.canvas, segments: clip.segments
 		}, { id: clip.deckId, scenes: metas });
-		return copied.ok ? revision(copied.deck) : copied;
+		if (!copied.ok) return copied;
+		if (op.kind !== 'duplicate' || clip.deckId === deck.id) return revision(copied.deck);
+		return revision({ ...copied.deck, segments: transferred(deck, copied.deck.segments, op.ids) });
 	}, (version) => {
 		const past = parseDeck(version, { id: deck.id, scenes: metas });
 		return past.ok ? revision(past.deck) : past;
@@ -94,12 +116,10 @@ function propsEdit(deck: DeckJson, { follow, ...op }: Extract<EditJson, { kind: 
 	if (!made.ok || !follow || !before?.takes) return made;
 	const next = parseDeck(made.next, { id: deck.id, scenes: metas });
 	if (!next.ok) return next;
-	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, before.props, follow, (look, props) => {
-		const alone: DeckJson = { ...deck, segments: [look] };
-		const kept: EditJson = { kind: 'setProps', id: op.id, props };
-		// 목록이 그 버전에서는 다르면 끼우거나 뺀 자리를 옮길 수 없다. 그때는 바뀐 글만 적는다
-		const done = [op.list ? { ...kept, list: op.list } : kept, kept].map((edit) => applyEdit(alone, edit, scenes)).find(({ ok }) => ok);
-		return done?.ok ? done.deck.segments[0] : null;
+	const change = { before: before.props, followers: follow, list: op.list };
+	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, change, (look, props, list) => {
+		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(list && { list }) }, scenes);
+		return done.ok ? done.deck.segments[0] : null;
 	}));
 	return { ...made, next: { ...next.deck, segments } };
 }
@@ -116,6 +136,7 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 			made = changed.ok ? { ok: true, next: changed.deck, original: source.deck } : changed;
 			break;
 		}
+		case 'replaceText': made = { ok: true, next: replaceText(source.deck, scenes, op), original: source.deck }; break;
 		case 'setProps': made = propsEdit(source.deck, op, scenes); break;
 		case 'mergeTakes': case 'splitTake': {
 			const changed = applyTakeMove(source.deck, op);

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyEdit } from './edit.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
-import { changedCount, commitSpread, elementLine, itemName, lackOf, spreadEdit, twinsOf, valueTexts } from './element-summary.client.ts';
+import { changedCount, commitSpread, elementLine, elementPoint, itemName, lackOf, spreadEdit, twinsOf, valueTexts } from './element-summary.client.ts';
 import type { PickedJson } from './element-tool.wire.ts';
 import type { AdjustJson } from './format.wire.ts';
 import type { SceneMetaJson } from './ports.ts';
@@ -133,5 +133,35 @@ describe('같은 장면에 적용', () => {
 		expect(full.first).toContain('100개까지');
 		// 까닭은 속성 칸이 적는다. 알림으로 한 번 더 내지 않는다
 		expect(full.notify).not.toHaveBeenCalled();
+	});
+});
+
+describe('요소에서 바로 가리킨 요청', () => {
+	it('줄인 장면의 실제 둘레를 덱 좌표로 바꾸고 원본의 같은 글을 찾는 칸을 남긴다', () => {
+		const view = open();
+		if (!view.segment) throw new Error('구간이 필요합니다.');
+		view.segment.canvas = { w: 1280, h: 800 };
+		const box = { x: 100, y: 40, w: 200, h: 60 };
+		expect(elementPoint(view, { ...picked, box })).toEqual({
+			region: { x: 154, y: 36, w: 180, h: 54 }, object: { name: '목록 항목', data: { text: '가' }, from: '/points/0' }
+		});
+	});
+
+	it('무대 밖까지 차지한 요소는 보이는 만큼 잘라 적고 DOM 순서를 원본 위치로 쓰지 않는다', () => {
+		const view = open();
+		const element = { ...picked, place: { at: '1/2' }, box: { x: -12, y: 690, w: 1300, h: 44 } };
+		expect(elementPoint(view, element)).toEqual({
+			region: { x: 0, y: 690, w: 1280, h: 30 }, object: { name: '목록 항목', data: { text: '가' } }
+		});
+		expect(elementPoint(view, { ...element, box: { ...element.box, y: 722 } })).toBeNull();
+	});
+
+	it('긴 글은 무대와 같은 길이로 요약해 서버에서 원본이 바뀌었다고 판단하지 않게 한다', () => {
+		const view = open();
+		if (!view.segment) throw new Error('고른 슬라이드가 없습니다.');
+		const title = '긴\u200b    글\n' + '가'.repeat(300);
+		const segment = { ...view.segment, props: { title } };
+		const found = elementPoint({ ...view, segment }, { ...picked, name: '글', place: { at: '/title' } });
+		expect(found?.object.data?.text).toBe('긴 글 ' + '가'.repeat(196) + '…');
 	});
 });

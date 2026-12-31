@@ -16,7 +16,7 @@
 
 	let { theme, reasons, editor, writable, boxed, settled, open = $bindable() }: {
 		theme: ThemeMeta; reasons: ThemeReasons; editor?: ThemeEditor; writable: boolean;
-		/** 다른 내용 사이에 놓일 때 테두리로 묶는다 */
+		/** 좁은 평가 상자에서는 접힌 안내를 숨긴다 */
 		boxed: boolean;
 		/** 누른 저장이 끝났을 때 부른다. 그사이 다른 테마로 넘어갔을 수 있다 */
 		settled: (theme: ThemeMeta) => void;
@@ -83,8 +83,7 @@
 	{/if}
 {/snippet}
 
-<section aria-label={theme.name + ' 평가와 상태'} data-review={theme.id}
-	class={['review min-w-0', boxed && 'border border-border bg-muted px-3 py-2']}>
+<div class="review min-w-0">
 	<div class="flex flex-wrap items-center gap-x-4 gap-y-2">
 		<h2 class="min-w-0 max-w-full text-sm font-semibold">
 			<button type="button" aria-expanded={open} data-fold
@@ -92,7 +91,7 @@
 				onclick={() => open = !open}>
 				<ChevronDown class={['size-3.5 shrink-0 text-muted-foreground', open && 'rotate-180']} aria-hidden="true" />
 				<span class="min-w-0 truncate">{theme.name} 평가</span>
-				{#if !open}<span class="inside shrink-0 text-2xs font-normal text-muted-foreground">이유 · 상태 · 메모 · 요청</span>{/if}
+				{#if !open}<span class={['inside shrink-0 text-2xs font-normal text-muted-foreground', boxed && 'hidden']}>이유 · 상태 · 메모 · 요청</span>{/if}
 			</button>
 		</h2>
 		<div class="flex gap-1">
@@ -166,7 +165,7 @@
 			{@render unlock()}
 		</p>
 	{/if}
-</section>
+</div>
 <style>
 	.review { container-type: inline-size; }
 	.review-fields {
@@ -175,8 +174,10 @@
 		align-items: start;
 		gap: 1.25rem;
 	}
-	@container (max-width: 51rem) {
+	@container (max-width: 46rem) {
 		.inside { display: none; }
+	}
+	@container (max-width: 51rem) {
 		.review-fields { grid-template-columns: 1fr auto; gap: 0.75rem; }
 		.note, .save { grid-column: 1 / -1; }
 		.save { flex-direction: row; align-items: center; justify-content: space-between; }

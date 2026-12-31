@@ -25,6 +25,7 @@ type FakeWindow = {
 	location: { href: string; hash: string };
 	history: { replaceState(data: null, unused: string, url: string): void };
 	offers: number;
+	callFrom(source: FakeWindow, data: string): void;
 	open(url: string, name: string): unknown;
 	postMessage(data: unknown, targetOrigin: string, transfer: MessagePort[]): void;
 	addEventListener: LinkWindow['addEventListener'];
@@ -55,6 +56,9 @@ function fakeWindow(hash = ''): FakeWindow {
 			}
 		},
 		offers: 0,
+		callFrom: (source, data) => {
+			for (const l of listenersOf('message')) l({ source, data, ports: [] });
+		},
 		open: () => ({}),
 		postMessage: (data, _targetOrigin, transfer) => {
 			win.offers += 1;
@@ -156,6 +160,25 @@ function rig(options: { stageHash?: string } = {}) {
 }
 
 describe('포트 운반', () => {
+	it('다시 연 청중 창의 이름을 모르면 토큰이 있는 주소를 복사해도 포트를 받지 못한다', async () => {
+		const name = 'ph-stage-' + 'b'.repeat(32);
+		const original = fakeWindow();
+		const copy = fakeWindow(`#s=${TOKEN}&at=0`);
+		const stage = fakeWindow(copy.location.hash);
+		const presenter = Object.assign(fakeWindow(`#presenter&s=${TOKEN}`), {
+			opener: original,
+			sessionStorage: { getItem: (key: string) => key === 'ph-reopened-' + TOKEN ? name : null, setItem: () => {} }
+		});
+		const desk = startPresenterLink(presenter, { onState() {} });
+		teardown.push(desk.close);
+		presenter.callFrom(copy, 'ph-stage-' + TOKEN);
+		await vi.advanceTimersByTimeAsync(LINK_TIMING.retryMs);
+		expect([original.offers, copy.offers]).toEqual([0, 0]);
+		presenter.callFrom(stage, name);
+		await vi.advanceTimersByTimeAsync(LINK_TIMING.retryMs);
+		expect([original.offers, copy.offers, stage.offers]).toEqual([0, 0, 1]);
+	});
+
 	it('토큰이 다른 제안은 포트를 받지 않고 닫는다', async () => {
 		const stage = fakeWindow();
 		const linked: unknown[] = [];

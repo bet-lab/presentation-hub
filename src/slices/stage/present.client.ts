@@ -13,7 +13,7 @@ import { PLAYER_KEYS } from './message.wire.ts';
 import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
-import type { OpenDesk, RequestDesk } from './request-desk.client.ts';
+import type { OpenDesk, RequestDesk, Room } from './request-desk.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
@@ -58,7 +58,9 @@ export type DeckDocumentOptions = {
 	/** 허브에 요청을 남기는 칸을 만드는 길. 없으면 요청을 남기지 못한다 */
 	openDesk: OpenDesk | undefined;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
-	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'standing' | 'cover' | 'halt'>;
+	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'slide' | 'standing' | 'cover' | 'halt'>;
+	/** 요청 탭이 차지한 자리만큼 무대를 비켜 세우는 길 */
+	room(taken: Room): void;
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
 	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
@@ -88,7 +90,7 @@ export type DeckDocument = {
 const FULLSCREEN_KEY = 'KeyF';
 /** 발표자 보기를 여는 물리 키(P). 한글 자판에서도 KeyP 다 */
 const PRESENTER_KEY = 'KeyP';
-/** 청중이 보는 슬라이드에 요청을 남기는 칸을 여닫는 물리 키(R) */
+/** 청중이 보는 슬라이드에 요청을 적게 하는 물리 키(R) */
 const REQUEST_KEY = 'KeyR';
 /** 다 고친 요청이 있을 때 새 내용을 여는 물리 키(U) */
 const RENEW_KEY = 'KeyU';
@@ -100,6 +102,32 @@ const BLACK_KEYS = ['KeyB', 'Period'];
 const WHITE_KEY = 'KeyW';
 /** 처음과 끝으로 가는 키. 화면을 가렸을 때 다음·이전과 달리 걷고 그 자리로 간다 */
 const EDGE_KEYS = ['Home', 'End'];
+
+// 빈 면으로 바꾸지 않고 매체 요소를 남긴 사용자 장면도 살핀다.
+function unread(item: Element): boolean {
+	if (item.hasAttribute('data-media-unread')) return true;
+	if (item instanceof HTMLImageElement) return !!(item.currentSrc || item.getAttribute('src')?.trim()) && item.complete && item.naturalWidth === 0;
+	if (!(item instanceof HTMLVideoElement)) return false;
+	const address = item.getAttribute('src');
+	if (address !== null) return address.trim() !== '' && item.error !== null;
+	// source를 하나도 읽지 못한 영상에는 오류가 남지 않는다.
+	return item.networkState === item.NETWORK_NO_SOURCE && item.querySelector('source') !== null;
+}
+
+function hasUnreadMedia(root: HTMLElement): boolean {
+	const stage = root.querySelector(':scope > .ph-stage:not([inert])');
+	if (!stage) return false;
+	for (const item of stage.querySelectorAll('[data-media-unread], img, video')) {
+		if (!unread(item) || item.closest('[hidden]') || item.checkVisibility?.({ checkOpacity: true, checkVisibilityCSS: true }) === false) continue;
+		// 이동하는 장면에서는 같은 무대 안의 빈자리도 아직 화면 밖에 있을 수 있다.
+		const a = stage.getBoundingClientRect();
+		const b = item.getBoundingClientRect();
+		// 크기를 주지 않은 그림은 읽지 못하면 0×0이 된다. 그 자리가 무대 안이면 센다.
+		const [right, bottom] = [Math.max(b.right, b.left + 1), Math.max(b.bottom, b.top + 1)];
+		if (Math.min(a.right, right) > Math.max(a.left, b.left) && Math.min(a.bottom, bottom) > Math.max(a.top, b.top)) return true;
+	}
+	return false;
+}
 
 /** 연 덱이 없을 때의 자리. 정지 자리가 0 개라 어느 자리도 덱 안이 아니다 */
 const NOWHERE: LinkSnapshotJson = { at: 0, total: 0, time: 0, elapsedMs: 0 };
@@ -173,6 +201,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				id: position.seenId, progress: position.seenProgress,
 				...(position.transitionFrom !== undefined && { from: position.transitionFrom })
 			},
+			...(color === null && hasUnreadMedia(o.root) && { mediaUnread: true }),
 			...(position.unseen === null ? {} : { unseen: position.unseen }),
 			total: position.total,
 			...(elapsedMs === null ? { clockWaiting: true } : {}),
@@ -194,6 +223,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let controls: ScreenControls | null = null;
 	/** 요청을 남기는 칸. 요청을 받을 곳이 있는 발표 문서가 덱을 연 동안만 있다 */
 	let desk: RequestDesk | null = null;
+	/** 요청 탭이 옆에서 차지한 폭(px) */
+	let side = 0;
 	/** 남은 구간의 파일을 미리 받는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let warmUp: WarmUp | null = null;
 	/** 발표 도중에 닫히기 전에 묻는 일. 발표 문서가 덱을 연 동안만 있다 */
@@ -323,7 +354,13 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						leaving = null;
 					});
 				}
-				const sheet = createScreenCover(o.root, { hold: (on) => hold('cover', on), changed: () => remember?.() });
+				const sheet = createScreenCover(o.root, {
+					hold: (on) => hold('cover', on),
+					changed: () => {
+						remember?.();
+						desk?.moved();
+					}
+				});
 				cover = sheet;
 				for (const code of BLACK_KEYS) ownKeys.set(code, () => sheet.toggle('black'));
 				ownKeys.set(WHITE_KEY, () => sheet.toggle('white'));
@@ -335,7 +372,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), copyText: o.copyText,
+						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), room: (taken) => { side = taken.right; o.room(taken); },
+						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {
 							leaving?.close();
 							doc.defaultView?.location.reload();
@@ -343,7 +381,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					});
 					desk = opened;
 					({ place } = opened);
-					ownKeys.set(REQUEST_KEY, opened.toggle);
+					ownKeys.set(REQUEST_KEY, opened.write);
 					ownKeys.set(RENEW_KEY, opened.renew);
 					held.push(() => {
 						opened.close();
@@ -368,6 +406,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const slideNumber = createSlideNumber(() => o.effects.now());
 				held.push(
 					listenPresentKeys(doc, {
+						enterFullscreen: () => {
+							if (o.fullscreen.supported() && !o.fullscreen.active()) o.fullscreen.enter();
+						},
 						handles: (code) => PLAYER_KEYS.includes(code) || ownKeys.has(code) || slideNumber.handles(code),
 						press: (code) => {
 							const typed = slideNumber.handles(code);
@@ -390,7 +431,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						}
 					})
 				);
-				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped }));
+				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped, width: () => doc.documentElement.clientWidth - side }));
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first', place);
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다

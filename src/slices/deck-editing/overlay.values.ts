@@ -6,7 +6,7 @@ import { bareOf, holdersOf, shapesOf, writtenAs, type Holder, type Holders, type
 
 /** 읽은 항목. 덧씌울 값은 여기서 보지 않고 그대로 옮긴다 */
 type Item = { at: string; text?: string | undefined; tag?: string | undefined; of?: number | undefined };
-type Path = readonly string[];
+export type Path = readonly string[];
 
 const POINTER = /^(?:\/(?:[^~/]|~[01])*)+$/;
 const INDEX = /^(?:0|[1-9]\d*)$/;
@@ -98,17 +98,17 @@ const withText = (item: Item, text: string): Item => {
 const lost = (item: Item): Item => ({ ...item, of: 0 });
 export const isLost = ({ of }: { readonly of?: number | undefined }): boolean => of === 0;
 
-type Step = { readonly insert: number } | { readonly remove: number } | { readonly move: readonly [number, number] };
+type Step = { readonly insert: number; readonly count: number } | { readonly remove: number } | { readonly move: readonly [number, number] };
 const isIndex = (raw: unknown): raw is number => typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0;
-const stepOf = ({ insert, remove, move }: Readonly<Record<string, unknown>>): Step | null => {
-	if (isIndex(insert)) return { insert };
+const stepOf = ({ insert, count = 1, remove, move }: Readonly<Record<string, unknown>>): Step | null => {
+	if (isIndex(insert)) return isIndex(count) && count > 0 ? { insert, count } : null;
 	if (isIndex(remove)) return { remove };
 	if (!Array.isArray(move) || move.length !== 2) return null;
 	const [from, to]: unknown[] = move;
 	return isIndex(from) && isIndex(to) ? { move: [from, to] } : null;
 };
 
-/** 목록 하나에서 끼우거나 빼거나 옮긴 항목 하나 */
+/** 목록 하나에서 끼우거나 빼거나 옮긴 항목 */
 export class ListShift {
 	declare private readonly nominal: void;
 	private constructor(
@@ -117,7 +117,9 @@ export class ListShift {
 	) {}
 
 	static parse(raw: unknown): ListShift | InvalidValue {
-		if (!isJsonObject(raw) || Object.keys(raw).length !== 2) return new InvalidValue();
+		if (!isJsonObject(raw)) return new InvalidValue();
+		const many = Object.hasOwn(raw, 'insert') && Object.hasOwn(raw, 'count');
+		if (Object.keys(raw).length !== (many ? 3 : 2)) return new InvalidValue();
 		const { at } = raw;
 		const path = typeof at === 'string' && POINTER.test(at) ? pathOf(at) : null;
 		const step = stepOf(raw);
@@ -128,7 +130,7 @@ export class ListShift {
 	fits(before: Props, after: Props): boolean {
 		const count = countAt(before, this.at);
 		const next = countAt(after, this.at);
-		if ('insert' in this.step) return next === count + 1 && this.step.insert <= count;
+		if ('insert' in this.step) return next === count + this.step.count && this.step.insert <= count;
 		if ('remove' in this.step) return next === count - 1 && this.step.remove < count;
 		return next === count && this.step.move.every((index) => index < count);
 	}
@@ -147,7 +149,7 @@ export class ListShift {
 	}
 
 	private indexAfter(index: number): number | null {
-		if ('insert' in this.step) return index >= this.step.insert ? index + 1 : index;
+		if ('insert' in this.step) return index >= this.step.insert ? index + this.step.count : index;
 		if ('remove' in this.step) {
 			if (index === this.step.remove) return null;
 			return index > this.step.remove ? index - 1 : index;
@@ -310,6 +312,45 @@ export class Spread {
 	}
 }
 
+/** 한 차례에 선 두 요소의 글이 같아지면 어느 쪽의 값인지 가릴 수 없다. 글이 바뀐 쪽을 옛 글로 되돌려 잃은 값으로 둔다 */
+function settled(items: readonly Item[], nexts: readonly (Item | null | undefined)[]): readonly (Item | null | undefined)[] {
+	const isTwin = (index: number): boolean => {
+		const [one, was] = [nexts[index], items[index]];
+		return !!one && !!was && pathOf(one.at) === null && one.text !== was.text &&
+			nexts.some((other, at) => at !== index && other?.at === one.at && other.text === one.text);
+	};
+	const index = nexts.findIndex((_, at) => isTwin(at));
+	const was = items[index];
+	return was ? settled(items, nexts.with(index, lost(was))) : nexts;
+}
+
+function followPlaces(items: readonly Item[], change: PropsChange) {
+	const nexts = items.map((item) => {
+		const path = pathOf(item.at);
+		const alone = items.every((other) => other === item || other.at !== item.at);
+		return path === null ? followOrder(item, change, alone) : followField(item, path, change);
+	});
+	return settled(items, nexts);
+}
+
+/** 링크는 요소 조정과 같은 단서로 찾되, 서로 다른 링크의 대상을 합치지 않는다. 강조할 글은 단서가 아니다. */
+export class Annotations {
+	declare private readonly nominal: void;
+	constructor(readonly links: readonly Item[], readonly marks: readonly { at: string }[]) {}
+
+	follow(before: Props, after: Props, list: ListShift | null): Annotations {
+		const change = new PropsChange(before, after, list);
+		const moved = followPlaces(this.links, change);
+		const links = this.links.flatMap((item, index) => moved[index] === null ? [] : [moved[index] ?? item]);
+		const marks = !list ? this.marks : this.marks.flatMap((mark) => {
+			const path = pathOf(mark.at);
+			const next = path && list.after(path);
+			return next ? [{ ...mark, at: pointerOf(next) }] : [];
+		});
+		return new Annotations(links, marks);
+	}
+}
+
 /** 요소마다 덧씌운 값. 적지 않은 구간은 빈 목록이다 */
 export class Adjustments {
 	declare private readonly nominal: void;
@@ -338,12 +379,7 @@ export class Adjustments {
 	/** 내용이 바뀐 뒤의 값. 어느 항목의 값인지 가릴 수 없으면 적힌 그대로 둔다 */
 	follow(before: Props, after: Props, list: ListShift | null): Adjustments {
 		const change = new PropsChange(before, after, list);
-		const nexts = this.items.map((item) => {
-			const path = pathOf(item.at);
-			const alone = this.items.every((other) => other === item || other.at !== item.at);
-			return path === null ? followOrder(item, change, alone) : followField(item, path, change);
-		});
-		const settled = this.settled(nexts);
+		const settled = followPlaces(this.items, change);
 		const followed = new Map<string, Item>();
 		const asWritten = new Set<string>();
 		for (const [index, item] of this.items.entries()) {
@@ -361,18 +397,6 @@ export class Adjustments {
 			}
 		}
 		return new Adjustments([...followed.values()]);
-	}
-
-	/** 한 차례에 선 두 요소의 글이 같아지면 어느 쪽의 값인지 가릴 수 없다. 글이 바뀐 쪽을 옛 글로 되돌려 잃은 값으로 둔다 */
-	private settled(nexts: readonly (Item | null | undefined)[]): readonly (Item | null | undefined)[] {
-		const isTwin = (index: number): boolean => {
-			const [one, was] = [nexts[index], this.items[index]];
-			return !!one && !!was && pathOf(one.at) === null && one.text !== was.text &&
-				nexts.some((other, at) => at !== index && other?.at === one.at && other.text === one.text);
-		};
-		const index = nexts.findIndex((_, at) => isTwin(at));
-		const was = this.items[index];
-		return was ? this.settled(nexts.with(index, lost(was))) : nexts;
 	}
 
 	/** 장면을 바꾼 뒤에도 남는 값. 내용에 있는 칸의 값만이다. 새 장면에 없는 칸이 내용에 있으면 덱 검사가 거절한다 */

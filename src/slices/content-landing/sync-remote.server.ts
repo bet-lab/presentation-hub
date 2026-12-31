@@ -1,10 +1,10 @@
 /** 이름을 따라가지 않고 원격이 알린 커밋을 가져오고, 전송 응답을 잃으면 해당 ref를 다시 읽는다. */
 import { gitText } from '../../platform/git.server.ts';
 import { openGitRemote } from '../../platform/git-remote.server.ts';
-import { checkAnchor, type Checkout } from './checkout.server.ts';
+import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
 import { bindSync, experimentName, tracking, updateTracking, type SyncSite, type SyncTarget, type Tips } from './sync-refs.server.ts';
-import type { RemoteAnswer } from './sync-schedule.server.ts';
+import type { RemoteAnswer, ScheduledReport } from './sync-schedule.server.ts';
 import { ObjectName } from './write.values.ts';
 import { recheckWriter } from './writer-guard.server.ts';
 
@@ -12,10 +12,10 @@ type Remote = Awaited<ReturnType<typeof openGitRemote>>;
 export type Delivery = { remote: string | null; problem: null | 'unknown' | 'push' | 'ahead' };
 
 /** 이 저장소의 전체 OID만 허용한다. 임의의 ref 이름을 후속 Git 명령에 넘기지 않는다. */
-async function advertised(site: SyncSite, git: Remote): Promise<Tips> {
+async function advertised(site: SyncSite, git: Remote, signal?: AbortSignal): Promise<Tips> {
 	checkAnchor(site);
 	const tips: Tips = new Map();
-	const lines = (await git.heads()).split('\n');
+	const lines = (await git.heads(signal)).split('\n');
 	if (lines.pop() !== '') throw new Error('원격 목록이 잘렸습니다.');
 	for (const line of lines) {
 		const [oid, ref, ...other] = line.split('\t');
@@ -115,4 +115,15 @@ export async function askRemote(target: SyncTarget, site: Checkout, signal: Abor
 	} catch (error) {
 		return error instanceof Error && 'code' in error && refusals.includes(error.code) ? 'refused' : 'silent';
 	}
+}
+
+/** 대기 중에는 객체나 추적 ref를 가져오지 않는다. 검사 거절은 원격이 고쳐졌을 때, 중단은 어느 한쪽이 달라져도 다시 본다. */
+export async function changedTips(target: SyncTarget, site: Checkout, last: ScheduledReport, signal: AbortSignal) {
+	const bound = await bindSync(target);
+	const git = await openGitRemote(bound.root, bound.remote);
+	await recheckWriter(site);
+	if (signal.aborted) return false;
+	if (last.problem === 'prepare' && (await readHead(site)).text !== last.head) return true;
+	const remote = (await advertised(bound, git, signal)).get('main');
+	return !!remote && remote !== last.remote;
 }

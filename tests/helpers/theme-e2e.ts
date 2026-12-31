@@ -25,7 +25,7 @@ export async function firstGrid(page: Page) {
 	const columns = page.viewportSize()?.width === 1100 ? 4 : 5;
 	for (const id of [PAPER, NIGHT]) {
 		await loaded(row(page, id).locator('[data-stop] img'), columns);
-		await expect(unfold(page, id)).toContainText('출처 ' + (id === PAPER ? 3 : 4) + ' ', { timeout: WAIT });
+		await expect(unfold(page, id)).toContainText('출처 ' + (id === PAPER ? 5 : 4) + ' ', { timeout: WAIT });
 	}
 	await expect(cell(page, PAPER, 0)).toHaveAttribute('aria-current', 'true');
 	await expect(page.locator('[data-stop][aria-current="true"]')).toHaveCount(1);

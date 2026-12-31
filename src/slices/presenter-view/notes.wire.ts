@@ -16,6 +16,10 @@ export function withNotes(stop: StopNotes, change: NoteChange): StopNotes {
 const record = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
+/** 허브가 검사를 끝내지 못해 바꾸지 않은 까닭. 읽지 못하면 null이다 */
+export const readReason = (raw: unknown): string | null =>
+	record(raw) && typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason : null;
+
 export type NoteFile = { segments: Record<string, unknown>[] };
 
 /** GET 으로 받은 원문에서 쓰는 버전의 두 칸만 찾는다. 저장할 덱의 검사는 PUT 쪽이 맡는다. */

@@ -1,7 +1,7 @@
 /** 대상이 하나로 해석된 뒤 현재 판에서 유효한지 판정한다. */
 import { ItemTarget, SetTarget, ThemeTarget, type ReferenceTarget } from './reference.values.ts';
 import {
-	MarkOutsideCanvas, MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
+	ChangedObject, MarkOutsideCanvas, MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
 	OutsideCanvas, type DeckTargetError, type ReferenceTargetError
 } from './target.model.ts';
 import { SceneTarget, SegmentTarget, type DeckTargets, type ReferenceList } from './target.values.ts';
@@ -19,7 +19,7 @@ export function checkLibraryTarget(target: ReferenceTarget, list: ReferenceList)
 	return unreachable;
 }
 
-/** 구간의 도착은 허용하고, 명시한 진행도는 실제 멈춤점과 정확히 일치해야 한다. */
+/** 멈춤점과 영역을 확인하고, 수정할 물체의 자료가 달라졌으면 그 표시를 돌려준다. */
 export function checkDeckTarget(target: SegmentTarget | SceneTarget, deck: DeckTargets): DeckTargetError | null {
 	if (target instanceof SceneTarget) return deck.hasScene(target) ? null : new MissingScene();
 	if (target instanceof SegmentTarget) {
@@ -29,7 +29,12 @@ export function checkDeckTarget(target: SegmentTarget | SceneTarget, deck: DeckT
 		if (beat && !beats.some(({ at }) => at === beat.value)) return new MissingBeat();
 		if (region && !deck.contains(region)) return new OutsideCanvas();
 		const outside = marks?.rows.find((mark) => !deck.contains(mark.region));
-		return outside ? new MarkOutsideCanvas(outside) : null;
+		if (outside) return new MarkOutsideCanvas(outside);
+		if (target.object && deck.changed(target, target.object)) return new ChangedObject(target, target.object);
+		for (const mark of marks?.rows ?? []) {
+			if (mark.object && deck.changed(target, mark.object)) return new ChangedObject(target, mark.object, mark);
+		}
+		return null;
 	}
 	const unreachable: never = target;
 	return unreachable;

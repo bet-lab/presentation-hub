@@ -1,5 +1,7 @@
-import { expect, it } from 'vitest';
-import { deckPlace, labelData, paragraph, readText, textPlace } from './object.client.ts';
+import { afterEach, expect, it, vi } from 'vitest';
+import { LogicalCanvas } from './canvas.values.ts';
+import { deckPlace, findObjects, labelData, paragraph, readText, textPlace, type Canvases } from './object.client.ts';
+import { standingPicture } from './request-desk-harness.client.ts';
 
 // 화면에서 물체를 찾는 일은 실제 브라우저의 시험(tests/e2e/request-objects.spec.ts)이 본다.
 
@@ -55,4 +57,84 @@ it('나눠 담아 빈칸이 끼거나 빠진 글은 덱에 적힌 대로 읽고,
 	expect(readText({ a: '한 줄', b: '한 줄' }, '한줄')).toBe('한 줄');
 	expect(readText({ a: '다른 글' }, ' 2 0 . 9 ')).toBe('2 0 . 9');
 	expect(readText({ a: '' }, null)).toBe('');
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+	document.body.replaceChildren();
+});
+
+it('겹친 차트 두 계열의 점을 앞에서 뒤 차례로 모두 찾고, 안 겹친 점에서는 뒤의 선을 후보로 섞지 않는다', async () => {
+	const canvas = LogicalCanvas.parse(1280, 720);
+	if (!(canvas instanceof LogicalCanvas)) throw new Error('캔버스가 아니다');
+	const picture = await standingPicture();
+	const { stage, target } = picture.segment.placed.frame;
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+	const circle = (id: string, from: string, series: string, category: string, value: string, rect: DOMRect): SVGCircleElement => {
+		const el = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+		el.setAttribute('data-object', '점');
+		el.setAttribute('data-object-id', id);
+		el.setAttribute('data-object-from', from);
+		el.setAttribute('data-object-범주', category);
+		el.setAttribute('data-object-계열', series);
+		el.setAttribute('data-object-값', value);
+		el.setAttribute('data-code', 'hub/src/scenes/chart/Scene.svelte:153:9');
+		vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(rect);
+		return el;
+	};
+	const lineEl = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+	lineEl.style.stroke = '#2b7a78';
+	lineEl.style.strokeOpacity = '1';
+	lineEl.style.strokeWidth = '3px';
+	vi.spyOn(lineEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, 120, 4));
+	const p11 = circle('1-1', '/values/0/0', '규칙 30', '0세대', '49.4', new DOMRect(100, 200, 5, 5));
+	const p21 = circle('2-1', '/values/1/0', '규칙 110', '0세대', '49.4', new DOMRect(100, 200, 5, 5));
+	const p12 = circle('1-2', '/values/0/1', '규칙 30', '20세대', '52.7', new DOMRect(200, 180, 5, 5));
+	svg.append(lineEl, p11, p21, p12);
+	target.append(svg);
+	vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 360));
+	vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 360));
+	const prevVisible = Object.getOwnPropertyDescriptor(Element.prototype, 'checkVisibility');
+	const prevElementsFromPoint = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint');
+	Object.defineProperty(Element.prototype, 'checkVisibility', { configurable: true, value: () => true });
+	const hit = (x: number, y: number): Element[] => {
+		if (Math.hypot(x - 102, y - 202) <= 3) return [p21, lineEl, p11, svg, target];
+		if (Math.hypot(x - 202, y - 182) <= 3) return [p12, lineEl, svg, target];
+		return [svg, target];
+	};
+	Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: hit });
+	const props = { values: [[49.4, 52.7], [49.4, 57.7]] };
+	const on = { ...picture, id: 'density', scene: 'chart', props, canvas };
+	const canvases: Canvases = { ask: () => 'clear', drawing: () => 'none' };
+
+	try {
+		// 0세대: 겹친 두 점(2-1 규칙 110, 1-1 규칙 30)을 차례로 모두 찾는다
+		const stacked = findObjects(on, canvases, 102, 202);
+		expect(stacked).not.toBe('later');
+		if (stacked !== 'later') {
+			expect(stacked.map(({ object }) => [object.id, object.data.계열, object.from])).toEqual([
+				['2-1', '규칙 110', '/values/1/0'],
+				['1-1', '규칙 30', '/values/0/0']
+			]);
+		}
+
+		// 20세대: 겹치지 않은 점은 1개만 돌려주고 뒤의 선은 후보로 섞지 않는다
+		const single = findObjects(on, canvases, 202, 182);
+		expect(single).not.toBe('later');
+		if (single !== 'later') {
+			expect(single.map(({ object }) => object.id)).toEqual(['1-2']);
+		}
+
+		// 터치 반경(18px): 3px 점에서 10px 떨어진 곳을 눌러도 겹친 두 후보를 찾아낸다
+		const touched = findObjects(on, canvases, 112, 202, 18);
+		expect(touched).not.toBe('later');
+		if (touched !== 'later') {
+			expect(touched.map(({ object }) => object.id)).toEqual(['2-1', '1-1']);
+		}
+	} finally {
+		if (prevVisible) Object.defineProperty(Element.prototype, 'checkVisibility', prevVisible);
+		else Reflect.deleteProperty(Element.prototype, 'checkVisibility');
+		if (prevElementsFromPoint) Object.defineProperty(document, 'elementsFromPoint', prevElementsFromPoint);
+		else Reflect.deleteProperty(document, 'elementsFromPoint');
+	}
 });

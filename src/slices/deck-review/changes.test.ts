@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { readChanges, readGone, readMessage, type ChangesJson } from './changes.wire.ts';
+import { needsConfirmation, readChanges, readGone, readMessage, type ChangesJson } from './changes.wire.ts';
 import { placeSearch, readPlace } from './place.client.ts';
 import { askText, causeText, quiet, returnedText, stopName, summaryText, type AskNote } from './change-list.client.ts';
 
@@ -10,7 +10,7 @@ const deck = {
 	id: 'talk', title: '발표', kind: 'changed', canvas: { now: { w: 1280, h: 720 }, next: { w: 1280, h: 720 } },
 	settings: [], theme: false, both: false, segments: [row]
 };
-const body = { live: 'a', head: 'b', base: 'c', tag: '"t"', owner: 'files', blocks: [], built: { now: 'g1', next: '' }, decks: [deck], outside: [] };
+const body = { live: 'a', head: 'b', base: 'c', tag: '"t"', owner: 'files', blocks: [], built: { now: 'g1', next: '' }, decks: [deck], outside: [], files: ['decks/talk/deck.json'], setup: [] };
 const changesOf = (raw: unknown): ChangesJson => {
 	const changes = readChanges(raw);
 	if (!changes) throw new Error('비교의 꼴이 맞지 않다');
@@ -18,6 +18,19 @@ const changesOf = (raw: unknown): ChangesJson => {
 };
 
 describe('서버의 답', () => {
+	it('한 덱의 슬라이드 외에 같이 반영할 것이 있거나 삭제·화면에 안 보이는 변경이 있으면 확인한다', () => {
+		expect(needsConfirmation(changesOf(body))).toBe(false);
+		for (const more of [
+			{ files: ['tsconfig.json'], decks: [] },
+			{ files: [...body.files, '.gitignore'], setup: ['.gitignore'] },
+			{ files: ['scenes/card/Scene.svelte'] },
+			{ decks: [deck, { ...deck, id: 'book' }] },
+			...[{ kind: 'removed' }, { settings: ['title'] }, { segments: [] },
+				...[{ next: null }, { behind: true }, { causes: ['takes'] }].map((item) => ({ segments: [{ ...row, ...item }] }))
+			].map((change) => ({ decks: [{ ...deck, ...change }] }))
+		]) expect(needsConfirmation(changesOf({ ...body, ...more }))).toBe(true);
+	});
+
 	it('화면이 쓰는 칸을 확인하고 구간의 나머지 칸은 그대로 둔다', () => {
 		const kept = { ...segment, adjust: [{ at: '/title', size: 52 }], enter: { kind: 'morph', params: { side: 'left' } } };
 		const changes = changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, now: null, next: { ...side, segment: kept } }] }] });
@@ -60,7 +73,7 @@ describe('목록의 말', () => {
 	it('구간의 종류와 까닭을 적는다', () => {
 		const of = (more: object) => causeText(changesOf({ ...body, decks: [{ ...deck, segments: [{ ...row, ...more }] }] }).decks[0].segments[0]);
 		expect(of({})).toBe('바뀐 슬라이드 · 컴포넌트');
-		expect(of({ moved: true, causes: ['props', 'adjust'] })).toBe('바뀐 슬라이드 · 순서 바뀜 · 내용·글자·위치');
+		expect(of({ moved: true, causes: ['props', 'adjust'] })).toBe('바뀐 슬라이드 · 순서 바뀜 · 내용, 글자·위치');
 		expect(of({ kind: 'moved', moved: true, causes: [] })).toBe('옮긴 슬라이드');
 		expect(of({ kind: 'added', now: null, causes: [] })).toBe('새 슬라이드');
 		expect(of({ kind: 'removed', next: null, causes: [] })).toBe('삭제한 슬라이드');

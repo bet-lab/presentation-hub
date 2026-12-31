@@ -1542,7 +1542,7 @@ test.describe('본문과 노트에서 찾기', () => {
 	});
 });
 
-test('메뉴 잘라내기가 늦게 끝나면 그사이 고른 구간과 초점을 두고, 기다렸으면 다음 구간으로 간다', async ({ page, site }) => {
+test('메뉴 잘라내기가 늦게 끝나면 그사이 다른 구간을 골랐을 때는 지우지 않고, 기다렸으면 지우고 다음 구간으로 간다', async ({ page, site }) => {
 	await open(page, site, outline);
 	// 클립보드 쓰기를 붙잡아 둔다
 	await page.evaluate(() => {
@@ -1558,7 +1558,8 @@ test('메뉴 잘라내기가 늦게 끝나면 그사이 고른 구간과 초점�
 	await heading(page, 'u').click();
 	await heading(page, 'u').focus();
 	await release();
-	await order(page, [q, r, s, t, u]);
+	await expect(page.getByText('슬라이드 1장을 복사했습니다. 그사이 다른 작업을 해서 삭제하지는 않았습니다.')).toBeVisible();
+	await order(page, [p, q, r, s, t, u]);
 	await chosen(page, ['u'], 'u');
 	await expect(heading(page, 'u')).toBeFocused();
 
@@ -1567,7 +1568,7 @@ test('메뉴 잘라내기가 늦게 끝나면 그사이 고른 구간과 초점�
 	await heading(page, 's').click({ modifiers: ['ControlOrMeta'] });
 	await cut('s');
 	await release();
-	await order(page, [r, t, u]);
+	await order(page, [p, r, t, u]);
 	await chosen(page, ['t'], 't');
 	await expect(heading(page, 't')).toBeFocused();
 });

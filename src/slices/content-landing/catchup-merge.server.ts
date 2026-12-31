@@ -32,12 +32,34 @@ export function overlay(tree: Tree, changes: CatchupImage[]): Tree {
 /** 자동 병합분과 해결한 항목을 합한 정확한 트리로 두 부모 커밋을 만든다. 실제 인덱스는 그대로 둔다. */
 export async function mergeResolution(site: Checkout, tree: Tree, ours: string, theirs: string): Promise<string> {
 	checkAnchor(site);
-	return withTemporaryIndex(site.gitDir, async (index) => {
+	return commitTree(site.root, site.gitDir, tree, [ours, theirs]);
+}
+
+async function commitTree(root: string, gitDir: string, tree: Tree, parents: string[]) {
+	return withTemporaryIndex(gitDir, async (index) => {
 		const input = [...tree].map(([name, entry]) => entry.mode + ' ' + entry.oid + '\t' + name + '\0').join('');
-		await gitBytes(site.root, ['update-index', '-z', '--index-info'], { index, input });
-		const id = await gitText(site.root, ['write-tree'], { index });
-		return gitText(site.root, ['commit-tree', id, '-p', ours, '-p', theirs, '-m', 'Merge live into experiment']);
+		await gitBytes(root, ['update-index', '-z', '--index-info'], { index, input });
+		const id = await gitText(root, ['write-tree'], { index });
+		return gitText(root, ['commit-tree', id, ...parents.flatMap((oid) => ['-p', oid]), '-m', 'Merge live into experiment']);
 	});
+}
+
+/** 삭제와 수정이 겹친 테마만 세 판에서 빼고 합친다. 다른 덱과 매체는 Git의 이름 변경 추정을 그대로 쓴다. */
+async function apartThemes(dir: string, trees: Sides<Tree>, removed: string[]) {
+	const folders = new Set(removed);
+	const paths = new Set<string>();
+	const commit = (tree: Tree, ...parents: string[]) => {
+		const kept = new Map(tree);
+		for (const path of tree.keys()) {
+			if (!path.startsWith('themes/') || !folders.has(path.split('/')[1])) continue;
+			kept.delete(path);
+			if (trees.ours.has(path) || trees.theirs.has(path)) paths.add(path);
+		}
+		return commitTree(dir, join(dir, '.git'), kept, parents);
+	};
+	const base = await commit(trees.base);
+	const [ours, theirs] = await Promise.all([commit(trees.ours, base), commit(trees.theirs, base)]);
+	return { commits: { base, ours, theirs }, paths };
 }
 
 /** Git이 병합한 원문을 저장한다. 필터나 경로별 변환은 거치지 않는다. */
@@ -192,7 +214,7 @@ const markedFiles = (dir: string, merged: string, name: string) => (path: string
 
 /** 임시 저장소에서 끝낸 병합이다. moves는 이름이 바뀐 파일이고, name은 충돌 표시에 적는 상대 커밋이다. */
 type Merging = {
-	dir: string; name: string; moves: [string, string][]; apart: Apart | null; markedFile: ReturnType<typeof markedFiles>;
+	dir: string; name: string; deleted?: Set<string>; moves: [string, string][]; apart: Apart | null; markedFile: ReturnType<typeof markedFiles>;
 };
 
 /** Git이 어긋나게 합쳤거나 충돌로 낸 덱을 다시 합친다. 표시가 남지 않은 덱은 자동 병합분이 되고, 나머지는 충돌로 옮겨 그 글을 돌려준다. */
@@ -252,6 +274,8 @@ async function conflicts(
 ): Promise<{ changes: CatchupImage[]; items: Conflict[] }> {
 	const { dir, moves, apart, markedFile } = merging;
 	const { clean, unmerged } = await staged(site, dir, ours, theirs);
+	// 삭제 쪽을 고르기 전에는 실험의 원본과 메타·글꼴을 모두 남긴다.
+	for (const path of merging.deleted ?? []) unmerged.add(path);
 	const repaired = await repairDecks(site, merging, { base, ours, theirs }, clean, unmerged);
 	for (const [from, to] of leftFiles({ base, ours, theirs, merged: clean }, unmerged, moves)) {
 		const entry = clean.get(from);
@@ -301,7 +325,9 @@ async function conflicts(
  * merge-tree가 없는 Git에서도 같은 방식으로 충돌 표시와 stage 0의 자동 병합 결과를 얻는다.
  * from은 충돌을 알린 병합이 기준으로 삼은 공통 조상이다. 어긋난 덱을 다시 합쳐 충돌이 모두 풀렸으면 items가 비어 있다.
  */
-export async function planConflicts(site: Checkout, from: string, first: ObjectName, second: ObjectName, ours: Tree, theirs: Tree) {
+export async function planConflicts(
+	site: Checkout, from: string, first: ObjectName, second: ObjectName, ours: Tree, theirs: Tree, removedThemes: string[] = []
+) {
 	const dir = await mkdtemp(join(await realpath(tmpdir()), 'hub-catchup-'));
 	try {
 		await gitBytes(dir, ['init', '-q', '--template=', '--object-format=' + site.format]);
@@ -313,7 +339,9 @@ export async function planConflicts(site: Checkout, from: string, first: ObjectN
 		if (!base) throw new Error('공통 조상을 확인할 수 없습니다.');
 		const ancestor = await treeOf(site, base);
 		if (!distinctPaths(new Set([...ours.keys(), ...theirs.keys()]))) throw new Error('병합 경로가 겹칩니다.');
-		const whole = { base: base.text, ours: first.text, theirs: second.text };
+		const trees = { base: ancestor, ours, theirs };
+		const themes = removedThemes.length ? await apartThemes(dir, trees, removedThemes) : null;
+		const whole = themes?.commits ?? { base: base.text, ours: first.text, theirs: second.text };
 		const apart = await apartFinals(async (args, input) =>
 			(await gitBytes(dir, args, { input: Buffer.from(input ?? '', 'latin1') })).toString('latin1').replace(/\n$/, ''), whole);
 		const sides = apart?.commits ?? whole;
@@ -328,7 +356,7 @@ export async function planConflicts(site: Checkout, from: string, first: ObjectN
 			...withDeckFiles(await renames(dir, sides.base, sides.theirs), theirs, [ancestor, ours])
 		];
 		const markedFile = markedFiles(dir, sides.theirs, second.text);
-		return await conflicts(site, { dir, name: second.text, moves, apart, markedFile }, { base: ancestor, ours, theirs });
+		return await conflicts(site, { dir, name: second.text, moves, apart, markedFile, deleted: themes?.paths }, trees);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}

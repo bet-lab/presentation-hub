@@ -1,6 +1,6 @@
 /** 같은 두 테마의 배치, 편집할 판과 바뀐 칸, 비교 입력의 경계를 고정한다. */
 import { expect, it } from 'vitest';
-import { catalogOf, changed, comparison, confirmed, judgement, readTheme, themeSubmission } from './comparison.client.ts';
+import { applyRefusal, catalogOf, changed, comparison, confirmed, judgement, readTheme, shelved, themeSubmission } from './comparison.client.ts';
 import { built, readPositions } from './comparison.wire.ts';
 import { editMeta, legacyTheme, themePath, type ThemeMeta } from './theme.wire.ts';
 
@@ -76,6 +76,30 @@ it('자동 선택의 앞에 후보가 끼면 주소에 원래 대상을 남기�
 	expect(comparison([], back).replaceTheme).toBeUndefined();
 });
 
+it('사용하지 않는 테마는 뒤에 두고 먼저 고르지 않지만, 직접 고르거나 덱이 쓰면 비교한다', () => {
+	const retired: ThemeMeta = { ...paper, id: 'retired', status: 'retired' };
+	const listed = shelved([retired, paper, night, plain], new Set(['retired']));
+	expect(listed.map(({ id }) => id)).toEqual(['paper', 'night', 'default', 'retired']);
+	// 연 뒤에 상태를 바꿔도 자리는 그대로다. 처음 고르는 테마는 지금 상태로 정한다.
+	expect(shelved([{ ...night, status: 'retired' }, paper], new Set())[0].id).toBe('night');
+	expect(comparison([{ ...night, status: 'retired' }, paper, plain], new URLSearchParams()).selected).toBe(paper);
+
+	const first = comparison(listed, new URLSearchParams());
+	expect([first.selected, first.other]).toEqual([paper, night]);
+	expect(first.rows.at(-1)).toBe(retired);
+	expect(comparison([retired, plain], new URLSearchParams()).selected).toBe(plain);
+	expect(comparison([retired, plain], new URLSearchParams('theme=default&view=pair')).other).toBe(retired);
+	expect(comparison([retired, paper, plain], new URLSearchParams('theme=paper&view=pair')).other).toBe(plain);
+	expect(comparison([retired], new URLSearchParams()).selected).toBe(retired);
+	expect(comparison(listed, new URLSearchParams('theme=retired')).selected).toBe(retired);
+	expect(comparison(listed, new URLSearchParams(), undefined, 'retired').rows[0]).toBe(retired);
+});
+
+it('사용하지 않는 테마만 적용을 막고 까닭을 준다', () => {
+	expect(applyRefusal({ ...paper, status: 'retired' })).toContain('사용 안 함');
+	expect([applyRefusal(paper), applyRefusal(plain)]).toEqual(['', '']);
+});
+
 it('저장 대상의 이름, 까닭, 중복과 쓰기 권한을 읽은 판으로 확인한다', () => {
 	const data = { themes, reasons: vocabulary, issues: [], decks: [], writable: true };
 	expect(catalogOf(data).writable).toBe(true);
@@ -111,7 +135,15 @@ it('판정 전이별로 파일 편집기와 같은 까닭을 보이고 반전하
 it('빌드 실패·잘못된 세대·자리 수는 화면의 현재 판을 대체할 수 없다', () => {
 	const input = { generation: 'a', input: 'x', stops: 8, canvas: { w: 1280, h: 720 } };
 	expect(readPositions(input)).toEqual(input);
+	expect(readPositions({ ...input, title: '견본', slideStops: [1, 1, 1, 1, 1, 3] })).toEqual({
+		...input, title: '견본', slideStops: [1, 1, 1, 1, 1, 3]
+	});
+	expect(readPositions({ ...input, slideStops: [] })).toEqual({ ...input, slideStops: [] });
+	expect(readPositions({ ...input, slideStops: null })).toEqual({ ...input, slideStops: null });
 	for (const stops of [-1, 1.2, '4', null]) expect(() => readPositions({ ...input, stops })).toThrow();
+	for (const slideStops of [[0, 8], [-1, 9], [1.5, 6.5], 'bad', {}]) {
+		expect(() => readPositions({ ...input, slideStops })).toThrow();
+	}
 	expect(built('{"ok":true,"generation":"a"}')).toBe('a');
 	for (const signal of ['{"ok":false,"generation":"a"}', '{', 'null']) expect(built(signal)).toBeNull();
 });

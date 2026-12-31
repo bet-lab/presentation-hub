@@ -18,6 +18,14 @@
 			"item": "taste-rule-30",
 			"piece": "generations",
 			"took": "기준을 고정한 채 한 줄씩 다음 상태를 읽는 순서"
+		},
+		{
+			"item": "asset-two-rules-colors",
+			"took": "글자색은 본문, 파랑은 차트의 첫째 계열, 주황은 둘째 계열. 미색 종이에 맞춰 먹색 #212019, 청록 #235d67, 황토 #a95c2d로 바꿨다."
+		},
+		{
+			"item": "asset-pretendard",
+			"took": "제목은 Bold, 본문과 눈금은 Medium"
 		}
 	],
 	"reinterpret": [

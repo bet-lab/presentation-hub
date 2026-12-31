@@ -154,6 +154,21 @@ describe('찾는 중', () => {
 		expect(t.tell).toHaveBeenCalledExactlyOnceWith(UNREAD);
 	});
 
+	it('저장이 90초를 넘겨도 기다렸다가 찾고, 그림은 그때부터 90초를 센다', async () => {
+		const t = open();
+		const { promise, resolve } = Promise.withResolvers<boolean>();
+		t.saved.mockReturnValueOnce(promise);
+		t.ratio.change('16:10');
+		await vi.advanceTimersByTimeAsync(200_000);
+		expect(t.commit).not.toHaveBeenCalled();
+		resolve(true);
+		await vi.advanceTimersByTimeAsync(89_000);
+		expect(t.find).toHaveBeenCalledOnce();
+		expect(t.commit).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1000);
+		expect(t.tell).toHaveBeenCalledExactlyOnceWith(UNREAD);
+	});
+
 	it('그림이 이어서 오면 90초를 넘겨도 끝까지 찾고, 끊기면 그때부터 90초를 센다', async () => {
 		const [slow, stuck] = [open(), open()];
 		for (const t of [slow, stuck]) t.ratio.change('16:10');

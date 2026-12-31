@@ -67,7 +67,7 @@
 		{/if}
 	</div>
 	{#if caption !== '' || !whole}
-		<figcaption>{caption}</figcaption>
+		<figcaption data-object-from={caption.trim() ? '/caption' : undefined}>{caption}</figcaption>
 	{/if}
 </figure>
 

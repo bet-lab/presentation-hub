@@ -89,6 +89,34 @@ const source = (at = 0) => ({
 });
 
 describe('발표자 보기 열기', () => {
+	it('처음 연 두 창은 확인한 태그만 소진하고 저장본 선택과 세션·자리·나머지 주소를 지킨다', () => {
+		const base = 'https://hub.test/w/test/decks/talk/';
+		const first = '?view=talk&saved=' + 'a'.repeat(64);
+		const later = '?view=talk&source=saved';
+		const stageHash = '#s=' + TOKEN + '&at=2';
+		const presenterHash = '#presenter&s=' + TOKEN;
+		const stage = fakeWindow(stageHash, base + 'present' + first);
+		const presenter = fakeWindow(presenterHash, base + 'presenter' + first);
+		const link = startStageLink(stage, source(2), '/w/test/decks/talk/presenter?source=saved');
+		const desk = startPresenterLink(presenter, { onState() {} });
+		teardown.push(link.close, desk.close);
+		expect(stage.location.href).toBe(base + 'present' + later + stageHash);
+		expect(presenter.location.href).toBe(base + 'presenter' + later + presenterHash);
+		expect(link.initialAt).toBe(2);
+		expect(link.token).toBe(TOKEN);
+	});
+
+	it.each(['', '?copy=' + 'b'.repeat(64), '?source=saved'])('이미 열린 저장본과 일반 발표·사본의 조건은 건드리지 않는다 (%s)', (query) => {
+		const base = 'https://hub.test/decks/talk/';
+		const stage = fakeWindow('#s=' + TOKEN + '&at=0', base + 'present' + query);
+		const presenter = fakeWindow('#presenter&s=' + TOKEN, base + 'presenter' + query);
+		const link = startStageLink(stage, source(), '/decks/talk/presenter' + query);
+		const desk = startPresenterLink(presenter, { onState() {} });
+		teardown.push(link.close, desk.close);
+		expect(new URL(stage.location.href).search).toBe(query);
+		expect(new URL(presenter.location.href).search).toBe(query);
+	});
+
 	it('openPresenter 를 두 번 불러도 window.open 의 이름이 같다(ph-presenter-<토큰>)', () => {
 		const win = fakeWindow();
 		const link = startStageLink(win, source());

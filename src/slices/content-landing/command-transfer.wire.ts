@@ -23,8 +23,13 @@ const Command = v.variant('action', [
 	v.strictObject({ action: v.literal('media-cancel'), ...Media })
 ]);
 
-// sync-flow가 반환하는 일곱 필드만 허용한다. Git의 원문 오류, 경로와 URL은 보고서에 없다.
+// 동기화의 검사 진단은 최종본과 테마의 식별자만 받는다. Git의 원문 오류와 경로를 전하지 않는다.
+export const FinalTheme = v.strictObject({
+	id: v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/)),
+	theme: v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/))
+});
 const Report = v.strictObject({
+	finalTheme: v.optional(FinalTheme),
 	state: v.picklist(['disabled', 'synced', 'stopped', 'unpublished']),
 	stage: v.picklist(['disabled', 'fetch', 'download', 'land', 'conflict', 'upload', 'push', 'share', 'open', 'delete', 'done']),
 	problem: v.nullable(v.picklist([
@@ -59,6 +64,7 @@ export function readTransferCommand(value: unknown): TransferCommandJson | null 
 function consistent(action: 'sync' | 'share', report: TransferReportJson): boolean {
 	const { state, stage, problem, retry, head, remote, experiment } = report;
 	if (head && remote && head.length !== remote.length) return false;
+	if (report.finalTheme && (action !== 'sync' || stage !== 'land' || problem !== 'validation')) return false;
 	if (state === 'disabled') {
 		return stage === 'disabled' && problem === null && retry === 'none' && !head && !remote && !experiment;
 	}

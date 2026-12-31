@@ -14,6 +14,8 @@ const labels = new Map(Object.entries({
 	title: '제목', body: '본문', text: '글', index: '번호', subtitle: '부제', boxes: '상자', items: '항목',
 	notes: '발표자 노트', source: '출처', scene: '장면', sceneVersion: '장면 버전', seed: '시드',
 	range: '범위', enter: '전환', beats: '멈춤점', pageFrame: '쪽 번호와 출처 표시', canvas: '화면 비율',
+	links: '링크', marks: '글 강조', nth: '차례', bold: '굵게', accent: '강조색',
+	to: '대상', segment: '슬라이드', url: '주소', tag: '태그', of: '같은 태그 수',
 	adjust: '요소 조정', part: '연결', at: '위치', kind: '종류', dur: '시간(ms)', ease: '움직임',
 	auto: '자동 넘김(ms)', font: '글꼴', size: '크기', weight: '굵기', name: '이름', made: '만든 날', pair: '짝', why: '메모'
 }));
@@ -69,6 +71,7 @@ export function slideDifferences(a: SegmentJson, b: SegmentJson, scenes: SceneMe
 	const rows: Row[] = [];
 	compareLooks(rows, '', a, b, scenes);
 	compare(rows, '연결', a.part, b.part);
+	compare(rows, '구역', a.section, b.section);
 	const list = (slide: SegmentJson) => slide.takes?.map(({ id }) => id);
 	if (canonical(list(a)) !== canonical(list(b))) {
 		const names = (slide: SegmentJson, other: SegmentJson) => slide.takes?.map((take) => {

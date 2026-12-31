@@ -26,14 +26,16 @@ export function usageFor({ links, items }: Pick<Catalog, 'links' | 'items'>, tar
 
 	const titles = new Map(items.map(({ id, title }) => [id, title]));
 	const themes = new Map(links.themes.map((theme) => [theme.id, theme]));
-	const rows = new Map<string, { id: string; name: string; status: string; routes: string[]; decks: string[] }>();
+	const rows = new Map<string, { id: string; name: string; status: string; routes: string[]; took: string[]; decks: string[] }>();
 	for (const [id, { direct, via }] of paths) {
 		const theme = themes.get(id);
 		if (!theme) return null;
 		const status = { candidate: '후보', adopted: '채택', retired: '사용 안 함' }[theme.status];
 		// 바로 쓴 테마에는 덧붙일 말이 없다. 거쳐서만 쓴 테마에 그 길을 적는다.
 		const routes = direct ? [] : [...via].map((item) => (titles.get(item) ?? item) + ' 경유');
-		rows.set(id, { id, name: theme.name, status, routes, decks: [] });
+		// 여러 조각에서 가져온 것도 한 줄씩 적는다. 다른 항목을 거친 것은 그 항목에서 본다.
+		const took = theme.sources.flatMap((source) => 'item' in target && source.item === target.item ? [source.took] : []);
+		rows.set(id, { id, name: theme.name, status, routes, took, decks: [] });
 	}
 	const counted = new Set<string>();
 	for (const { id, theme } of links.decks) {

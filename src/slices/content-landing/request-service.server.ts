@@ -16,7 +16,7 @@ import type { DeckSavePorts, JsonValue, LibraryFile, RequestChange, RequestPorts
 import { inboxTrailer, requestInbox } from './request-inbox.server.ts';
 import { requestCommand, requestInput, type RequestCommandJson } from './request-input.wire.ts';
 import { createRequestWithdrawal } from './request-withdrawal.server.ts';
-import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
+import { readOnly, type ResourceAccess } from './resource-access.server.ts';
 import { openWriteTransaction, type WriteTransaction } from './transaction.server.ts';
 import type { WriteReport } from './write.wire.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
@@ -30,7 +30,7 @@ type Place = { writer: WriterCheckout; head: string; save(change: LibraryFile, m
 /** 파일로 고치는 실험에 저장하는 길이다. */
 type Experiments = Pick<ReturnType<typeof createExperimentService>, 'byName' | 'recover' | 'settle' | 'put'>;
 /** 서버가 번호를 발급하는 최초 등록에만 보낸 사람의 헤더가 있다. */
-type Destination = { name?: string; deck: string | null; id: string; registration?: Headers };
+type Destination = { name?: string; deck: string | null; id: string; picture?: string; registration?: Headers };
 /** 라이브에서만 Git을 열고, 수동 작업 사본도 그 저장소의 등록된 판을 읽는다. */
 type Inbox = { live: string; commonDir(): Promise<string | undefined>; difference?: DeckSavePorts['difference'] };
 type InboxPlace = HistoryPlace & { commonDir: string };
@@ -41,7 +41,15 @@ const missing = () => refused(404, '요청을 찾지 못했습니다.');
 const badInput = () => refused(400, '요청의 형식과 칸을 확인하세요.');
 const unavailable = () => refused(503, '요청의 저장 결과를 확인할 수 없습니다.');
 const paused = () => refused(409, '작업 사본의 변경과 중단 기록을 먼저 확인하세요.');
-const invalid = (issues: SourceIssue[]) => Response.json({ message: '요청과 대상을 확인하세요.', issues }, {
+/** 일반 충돌과 달리 열려 있는 발표를 새로 불러야 한다. 발표 화면은 이 규칙을 보고 초안 안내를 붙인다. */
+const pictureConflict = (file: string, message: string) => Response.json({
+	message: message + ' 발표를 다시 열고 대상을 다시 가리켜 주세요.',
+	issues: [{ file, path: '/picture', rule: 'request-picture', message }]
+}, { status: 409, headers: responseHeaders() });
+/** 요청을 그대로 둔 채 다시 고를 수 있도록 가리킨 물체가 달라진 까닭을 첫 문장에도 남긴다. */
+const invalid = (issues: SourceIssue[]) => Response.json({
+	message: issues.find(({ rule, path }) => rule === 'request-target' && path.endsWith('/object/from'))?.message ?? '요청과 대상을 확인하세요.', issues
+}, {
 	status: 422, headers: responseHeaders()
 });
 
@@ -51,9 +59,12 @@ function condition(request: Request) {
 	return /^"[0-9a-f]{64}"$/.test(tag) && !request.headers.has('if-none-match') ? tag : stale();
 }
 
+/** 새 요청만 받는 사본에서는 기존 요청을 고칠 권한과 구별해 canCreate를 보낸다. */
+type RequestAccess = { writable: boolean; held: boolean; canCreate?: boolean };
+
 /** 개별 파일은 항상 원본 바이트로, 목록은 조회할 때의 권한과 이벤트 판으로 보낸다. */
 function show(
-	workspace: string | null, { writable, held }: Access, path: string | null, files: readonly LibraryFile[], rows: RequestRow[],
+	workspace: string | null, state: RequestAccess, path: string | null, files: readonly LibraryFile[], rows: RequestRow[],
 	personal?: Personal, headers = responseHeaders()
 ) {
 	if (path) {
@@ -64,7 +75,7 @@ function show(
 		const { bytes } = files[i];
 		return { ...row, ...personal?.details[i], etag: fileTag(bytes), raw: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) };
 	});
-	return Response.json({ workspace, writable, held: held !== null, requests, ...(personal && { viewer: personal.viewer }) }, { headers });
+	return Response.json({ workspace, ...state, requests, ...(personal && { viewer: personal.viewer }) }, { headers });
 }
 
 const place = ({ writer, tx, head }: Site, { validate }: ResourceAccess): Place => ({
@@ -75,7 +86,7 @@ const filesPlace = (tree: ManagedExperiment, head: string, { put }: Experiments)
 	writer: tree, head, save: (change, message) => put(tree, head, [change], message)
 });
 
-/** 요청 하나를 읽거나 저장한다. patch가 없으면 읽기만 한다. */
+/** 요청 하나를 읽거나 저장한다. 대상 자체의 오류를 먼저 알리고, 그 뒤 표시와 그림을 저장할 판에서 대조한다. */
 async function processFile(
 	access: ResourceAccess, ports: RequestPorts, site: Place, target: Destination, patch: RequestChange | null,
 	tag: string | null, command?: RequestCommandJson
@@ -99,9 +110,18 @@ async function processFile(
 	}
 	const next = await ports.change(name ?? null, files, path, patch);
 	if (!next.ok) return invalid(next.issues);
+	if (target.picture !== undefined) {
+		const at = next.request.target;
+		if (!deck || !at || typeof at !== 'object' || !('segment' in at) || typeof at.segment !== 'string'
+			|| !('marks' in at) || !Array.isArray(at.marks) || !at.marks.length) return badInput();
+		const file = files.decks.find(({ path }) => path === `decks/${deck}/deck.json`);
+		const current = file && await ports.picture?.(name ?? null, deck, new TextDecoder().decode(file.bytes), at.segment).catch(() => null);
+		if (!current) return pictureConflict(path, '저장된 그림을 확인할 수 없습니다.');
+		if (current !== target.picture) return pictureConflict(path, '발표를 연 뒤 그림이 바뀌었습니다.');
+	}
 	let saved = head;
 	if (next.bytes) {
-		const title = (creating ? '요청 등록 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id;
+		const title = (creating ? '요청 등록 ' : 'text' in patch ? '요청 글 수정 ' : patch.more === undefined ? '요청 상태와 답 저장 ' : '요청 다시 열기 ') + id;
 		const trailer = creating && target.registration ? inboxTrailer('request', target.registration, writer.commonDir) : '';
 		const report = await site.save({ path, bytes: next.bytes }, title + trailer);
 		if (report.problem === 'journal' || (report.problem && report.head !== head)) return unavailable();
@@ -179,14 +199,16 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 		if (id !== undefined && !path) return missing();
 		const workspace = name ?? null;
 		if (request.method === 'GET' || request.method === 'HEAD') {
-			const personal = !path && request.method === 'GET' && new URL(request.url).searchParams.get('inbox') === '1';
+			const { sameRequest } = ports;
+			const accessOnly = !path && new URL(request.url).searchParams.get('access') === '1';
+			const personal = !accessOnly && !path && request.method === 'GET' && new URL(request.url).searchParams.get('inbox') === '1';
 			let finish: ((headers: Headers) => Promise<Response>) | undefined;
 			/** 큐 안에서는 원문과 이벤트 판을 확보하고 이력만 뒤로 미룬다. */
-			function snapshot(state: Access, files: readonly LibraryFile[], rows: RequestRow[], place: InboxPlace | null) {
+			function snapshot(state: RequestAccess, files: readonly LibraryFile[], rows: RequestRow[], place: InboxPlace | null) {
 				if (!personal || request.signal.aborted) return show(workspace, state, path, files, rows);
 				finish = async (headers) => {
 					const viewer = editorAccount(request.headers, place?.commonDir, state.writable ? 'create' : 'read');
-					const details = await requestInbox(place, rows, viewer, inbox.difference);
+					const details = await requestInbox(place, rows, viewer, sameRequest, inbox.difference);
 					return show(workspace, state, null, files, rows, { viewer, details }, headers);
 				};
 				return new Response(null, { headers: responseHeaders() });
@@ -194,15 +216,19 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 			const response = await access.read(request, name, {
 				kind: 'requests',
 				resource: 'requests',
-				revision: path ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
-				readOnly: async (root) => {
+				revision: path || accessOnly ? undefined : () => name === undefined ? ports.eventRevision?.() : ports.workspaceEventRevision?.(name),
+				readOnly: async (root, owner) => {
+					const state = { writable: false, held: false, ...(owner === 'files' && experiments && { canCreate: true }) };
+					if (accessOnly) return Response.json(state, { headers: responseHeaders() });
 					const place = personal ? await readOnlyPlace(root, inbox).catch(() => null) : null;
-					const { requests, rows } = await ports.folder(workspace, root);
-					return snapshot({ writable: false, held: null }, requests, rows, place);
+					const { requests, rows } = await ports.folder(workspace, root, path ? undefined : 'HEAD');
+					return snapshot(state, requests, rows, place);
 				},
-				committed: async ({ writer, head }, state) => {
+				committed: async ({ writer, head }, { writable, held }) => {
+					const state = { writable, held: held !== null };
+					if (accessOnly) return Response.json(state, { headers: responseHeaders() });
 					const files = await readTransferFiles(await bindCheckout(writer), head, 'requests');
-					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files);
+					const rows = path || !files.requests.length ? [] : await ports.read(workspace, files, { root: writer.root, head });
 					const result = snapshot(state, files.requests, rows, { root: writer.root, head, commonDir: writer.commonDir });
 					return path ? withdrawal.mark(name, path, result) : result;
 				}
@@ -228,7 +254,10 @@ export function createRequestService(access: ResourceAccess, inbox: Inbox, ports
 		if (!('deck' in input)) return access.write(name, ['requests'], async (site) => id === undefined ? badInput()
 			: processFile(access, ports, place(site, access), { name, deck, id }, input, tag));
 		if (!raw || typeof raw !== 'object' || !('target' in raw)) return badInput();
-		const created: Destination = { name, deck: input.deck, id: randomUUID(), registration: request.headers };
+		if (raw.target && typeof raw.target === 'object' && 'reference' in raw.target) {
+			return refused(422, '라이브 참고 표시는 비교 화면에서 실험과 라이브를 함께 확인한 뒤 남겨 주세요.');
+		}
+		const created: Destination = { name, deck: input.deck, id: randomUUID(), picture: input.picture, registration: request.headers };
 		const patch = { text: input.text, target: raw.target };
 		const create = (site: Place) => processFile(access, ports, site, created, patch, null);
 		return access.write(name, ['requests'], (site) => create(place(site, access)), experiments && (async (tree) => {

@@ -251,3 +251,23 @@ describe('삭제', () => {
 		expect(server.read('two')).toEqual(two);
 	});
 });
+
+it('목록에서 두 덱을 섞어 역순으로 골라도 링크는 같은 덱에서 함께 고른 대상을 따른다', async () => {
+	const source = deckOf('new-deck', [
+		row('a', { section: 'old', links: [{ at: '/title', to: { segment: 'b' } }] }),
+		row('b', { links: [{ at: '/title', to: { segment: 'a' } }, { at: '/body', to: { segment: 'x' } }] })
+	]);
+	const from = [source, two, to];
+	const slides = pick(from, 'new-deck/b', 'two/x', 'new-deck/a');
+	const server = hub(...from);
+	const made = await deckOfSlides(slides, never, server.space);
+	if (!made.ok) throw new Error(made.message);
+	const result = await addSlides({ slides, receiver: await targetOf(server), place: 'first', redraw: false }, never, server.space);
+	expect(result.state).toBe('added');
+	for (const value of [made.deck, server.read('to')]) {
+		const [b, , a] = value.segments;
+		expect(b.links).toEqual([{ at: '/title', to: { segment: a.id } }, { at: '/body' }]);
+		expect(a.links).toEqual([{ at: '/title', to: { segment: b.id } }]);
+		expect(a).not.toHaveProperty('section');
+	}
+});

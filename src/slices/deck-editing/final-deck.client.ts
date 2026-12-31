@@ -1,6 +1,6 @@
 // 최종본에 넣는 덱과, 최종본으로 새로 만드는 덱. 넣을 때는 장면을 그때의 커밋에 묶고, 다시 만들 때는 그 뒤로 코드가 그대로인 장면만 이름으로
 // 되돌린다. 커밋을 찾고 장면 코드를 견주는 일은 부르는 쪽이 답한다.
-import { readDeckShape, validateDeck, type DeckIssueJson } from './deck.wire.ts';
+import { UNSUPPORTED, readDeckShape, validateDeck, type DeckIssueJson } from './deck.wire.ts';
 import { reopenProblem } from './final-problems.client.ts';
 import { formatDeck } from './format.wire.ts';
 import type { SceneCodes } from './former-looks.client.ts';
@@ -14,7 +14,7 @@ export type KeptDeckJson = { ok: true; title: string; text: string } | { ok: fal
 /** 그때의 모습 그대로 다시 지을 수 있는 덱. 쓰지 않는 버전은 떼고, 이미 묶인 장면은 그 커밋을 지킨다 */
 export async function keptDeck({ id, text, head, scenes }: KeptInput, codes: Pick<SceneCodes, 'commitOf'>): Promise<KeptDeckJson> {
 	const read = readDeckShape(text, { id });
-	if (!read.ok) return { ok: false, message: '덱 파일을 읽을 수 없습니다. 편집기에서 덱의 잘못을 먼저 고치세요.' };
+	if (!read.ok) return { ok: false, message: read.unsupported ? UNSUPPORTED : '덱 파일을 읽을 수 없습니다. 편집기에서 덱의 잘못을 먼저 고치세요.' };
 	const deck = withoutTakes(read.deck);
 	const loose = (scene: string) => !isPinned(scene) && scenes.includes(scene);
 	if (!deck.segments.some(({ scene }) => loose(scene))) return { ok: true, title: deck.title, text: formatDeck(deck) };

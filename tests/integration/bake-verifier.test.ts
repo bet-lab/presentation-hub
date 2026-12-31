@@ -21,7 +21,7 @@ const input = {
 function tab() {
 	let url = '';
 	const events = new EventEmitter();
-	const settle = vi.fn<(stop: number | null) => Promise<number | string>>().mockResolvedValue(3);
+	const settle = vi.fn<(stop: number | null) => ReturnType<typeof settleInPage>>().mockResolvedValue(3);
 	return {
 		on: events.on.bind(events), emit: events.emit.bind(events), settle,
 		goto: vi.fn(async (target: string) => { url = target; }),
@@ -65,6 +65,28 @@ it('허브가 한 자리를 찍지 못하면 두 파일의 다시 그리기만 �
 		{ format: 'inline', phase: 'repaint' }, { format: 'folder', phase: 'repaint' }
 	]);
 	expect(report.checks).toHaveLength(12);
+});
+
+it('먼저 온 매체 오류와 뒤늦은 매체 오류는 준비에 실패한 이웃에만 적고 다른 요청은 그대로 둔다', async () => {
+	const { hub, run } = setup();
+	const early = failedRequest('image');
+	const late = failedRequest('media');
+	const other = failedRequest('script');
+	hub.settle.mockImplementation(async (stop) => {
+		if (stop === 0) {
+			for (const request of [early, late, other]) hub.emit('request', request);
+			hub.emit('requestfailed', early);
+			hub.emit('requestfailed', other);
+			return { message: 'ready-failed: 뒤 구간', segmentId: 'two' };
+		}
+		if (stop === 1) hub.emit('requestfailed', late);
+		return 3;
+	});
+	const report = await run();
+	expect(report.failures.map(({ phase, stop, segmentId }) => [phase, stop, segmentId])).toEqual([
+		['request', 1, 'two'], ['request', 0, 'one'], ['ready', 1, 'two'], ['request', 1, 'two']
+	]);
+	expect(report.checks.filter((c) => c.stop === 1)).toHaveLength(5);
 });
 
 it('늦은 요청 오류는 요청을 시작한 자리로 돌리고 응답이 온 자리의 촬영을 막지 않는다', async () => {
@@ -139,7 +161,7 @@ it('한도에서 대기 중인 호출을 남긴 채 다음 자리로 가지 않�
 
 it('무대가 먼저 준비 시간 초과를 알려도 그 자리에서 중단한다', async () => {
 	const { inline, run } = setup();
-	inline.settle.mockImplementation(async (stop) => stop === 0 ? 'ready-timeout: 장면 준비' : 3);
+	inline.settle.mockImplementation(async (stop) => stop === 0 ? { message: 'ready-timeout: 장면 준비' } : 3);
 	const report = await run();
 	expect(report.ok).toBe(false);
 	expect(report.failures).toMatchObject([{ format: 'inline', phase: 'ready', stop: 0 }]);

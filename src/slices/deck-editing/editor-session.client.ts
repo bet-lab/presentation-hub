@@ -6,14 +6,14 @@ import { applyEdit, edit, redo, startHistory, undo, type EditHistory, type EditJ
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView, Peek } from './editor.client.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
-import { mediaProblem, missingMedia } from './editor-clipboard.client.ts';
+import { mediaProblem, missingMedia, type AskedMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
 import { PRESENT_FAILED, sendPresentCopy } from './present-copy.client.ts';
 import { playRequest, restPlace } from './playback.client.ts';
 import { createSceneMedia } from './scene-media.client.ts';
-import { deckUrl } from './save-api.wire.ts';
-import { createDeckSave, UNKNOWN_BASE, type DeckSaveState, type SaveOperation } from './save.client.ts';
+import { deckUrl, fitsRequest } from './save-api.wire.ts';
+import { createDeckSave, TOO_LARGE, UNKNOWN_BASE, type DeckSaveState, type SaveOperation } from './save.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 import { followersOf } from './take-follow.client.ts';
 import { sceneIn } from './take-view.client.ts';
@@ -32,6 +32,7 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	publish(state: EditorSnapshot): void;
 	focus(segment: string | null): void;
 	notify: EditorActions['notify'];
+	tell?: EditorActions['tell'];
 	lost?: EditorActions['lost'];
 	keep?: EditorActions['keep'];
 	/** 마지막으로 이력의 판에서 되돌린 것을 더는 취소할 수 없다 */
@@ -322,7 +323,7 @@ export function createEditorSession(options: Options) {
 		else show(landed, focus, beside && sameTarget(landed, target));
 	}
 
-	function accept(result: ReturnType<typeof edit>, change: Change, next?: PreviewTargetJson | null, focus?: boolean) {
+	function accept(result: ReturnType<typeof edit>, change: Change, next?: PreviewTargetJson | null, focus?: boolean, insteadOf?: EditJson) {
 		const ready = changed(result);
 		if (!ready) return false;
 		// confirm은 publish를 동기로 부른다. 새 덱과 선택까지 모두 맞춘 뒤에 알린다.
@@ -335,6 +336,7 @@ export function createEditorSession(options: Options) {
 		} finally {
 			confirming = false;
 		}
+		if (insteadOf) past.pop();
 		record(ready, change, next, focus);
 		return true;
 	}
@@ -381,8 +383,13 @@ export function createEditorSession(options: Options) {
 		}
 	}
 
+	const unstored = (ref: string) => media.chosen(ref) || sceneMedia.unsure(ref);
+
 	const actions: EditorActions = {
 		current, notify, cancel,
+		tell(message, problem) {
+			if (!closed) (options.tell ?? options.notify)(message, problem);
+		},
 		followDesigns(enabled) {
 			followDesigns = enabled;
 			publish();
@@ -396,6 +403,13 @@ export function createEditorSession(options: Options) {
 			void asking.then((known) => { if (known && !closed) run(); });
 		},
 		unsent: media.unsent,
+		unstored,
+		saveProblem() {
+			if (save.error && saving.unsure) return { kind: 'unknown' };
+			const reason = save.error ?? save.hold;
+			if (reason) return { kind: 'refused', reason };
+			return save.conflict === null ? null : { kind: 'conflict', reason: '다른 곳에서 바뀐 내용을 먼저 확인하세요.' };
+		},
 		freshId: () => crypto.randomUUID(),
 		draft() {
 			const key = Symbol('draft');
@@ -417,8 +431,14 @@ export function createEditorSession(options: Options) {
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
 			return result;
 		},
-		saved(signal) {
-			return new Promise((resolve) => {
+		async saved(signal, recheck) {
+			if (recheck) {
+				if (!await actions.saved(signal)) return false;
+				const tag = saving.savedTag;
+				await saving.refresh();
+				return !signal.aborted && !closed && tag !== null && saving.savedTag === tag && save.writable;
+			}
+			return new Promise<boolean>((resolve) => {
 				const look = () => {
 					const done = saving.savedTag !== null;
 					// 저장할 수 없게 된 편집에는 늘 까닭이 붙는다. 까닭 없이 닫힌 것은 다시 읽거나 두 덱을 옮기는 동안이라 끝나기를 기다린다.
@@ -466,6 +486,23 @@ export function createEditorSession(options: Options) {
 			if (chosen.join() !== before) acts++;
 			publish();
 			if (focus) options.focus(next?.segment ?? null);
+		},
+		paste(op, insteadOf) {
+			if (!history || !save.writable || peeked || closed) return '지금은 붙여넣을 수 없습니다.';
+			const { sceneMetas } = generation;
+			let base = history;
+			if (insteadOf) {
+				// 중간에 되돌린 덱을 저장하거나 보여 주지 않는다. 새 값도 저장할 수 있을 때만 이력을 갈아 끼운다.
+				if (past.at(-1)?.op !== insteadOf) return '붙여넣은 뒤 내용이 바뀌었습니다.';
+				const prior = undo(history, sceneMetas);
+				if (!prior.ok) return '붙여넣기 전의 내용을 확인할 수 없습니다.';
+				base = prior.history;
+			}
+			const result = edit(base, following(op), sceneMetas);
+			if (!result.ok) return result.errors.map(({ message }) => message).join(' ');
+			// 이어진 구간과 다른 디자인에 따라간 값까지 센다.
+			if (!fitsRequest(formatDeck(result.history.deck))) return TOO_LARGE;
+			return accept(result, op, undefined, undefined, insteadOf) ? '' : '바뀐 내용이 없습니다.';
 		},
 		commit(op, wanted, focus) {
 			if (closed || !history || !save.writable) return false;
@@ -598,8 +635,8 @@ export function createEditorSession(options: Options) {
 		planConflict, resolveConflict,
 		/** 지난 판을 보는 동안에도 지금 판을 준다. */
 		now: () => current().peek?.now ?? current().deck,
-		mediaProblem: (hashes: readonly string[], signal: AbortSignal) =>
-			mediaProblem(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
+		mediaProblem: (asked: AskedMedia, signal: AbortSignal) =>
+			mediaProblem(deckUrl({ id, workspace }) ?? '', asked, request, signal),
 		missingMedia: (hashes: readonly string[], signal: AbortSignal) =>
 			missingMedia(deckUrl({ id, workspace }) ?? '', hashes, request, signal),
 		connect(frame: HTMLIFrameElement) {

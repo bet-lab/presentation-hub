@@ -1,8 +1,10 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 
-	let { src, stop, ratio, name, check }: { check: () => void; src: string; stop: number; ratio: string; name: string } = $props();
+	let { src, stop, ratio, name, check, overlay, onshow }: {
+		overlay?: Snippet<[HTMLIFrameElement]>; onshow?: (show: boolean) => void;
+		check: () => void; src: string; stop: number; ratio: string; name: string } = $props();
 	type Deck = { ready(): Promise<void>; seek(at: number): Promise<void> };
 	let frame = $state<HTMLIFrameElement>();
 	let container: HTMLDivElement;
@@ -14,12 +16,14 @@
 	let queued = Promise.resolve();
 
 	onMount(() => {
+		onshow?.(true);
 		const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; });
 		observer.observe(container);
 		const visibility = () => { hidden = document.hidden; };
 		visibility();
 		document.addEventListener('visibilitychange', visibility);
 		return () => {
+			onshow?.(false);
 			observer.disconnect();
 			document.removeEventListener('visibilitychange', visibility);
 		};
@@ -75,4 +79,7 @@
 		{#if failed}<p role="alert">슬라이드를 표시하지 못했습니다. <Button variant="outline" onclick={() => failed = false}>다시 시도</Button></p>
 		{:else if drawn !== stop}<p role="status">슬라이드를 준비하고 있습니다.</p>{/if}
 	</div>
+	{#if overlay && frame && drawn === stop && !failed && visible && !hidden}
+		{@render overlay(frame)}
+	{/if}
 </div>

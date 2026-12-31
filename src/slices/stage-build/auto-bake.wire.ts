@@ -34,7 +34,8 @@ const Success = v.strictObject({
 	stopSegmentIds: SegmentIds,
 	canvas: v.strictObject({ w: v.literal(1280), h: v.picklist([720, 800]) }),
 	hasPlaceholder: v.boolean(),
-	htmlHash: Hash,
+	// HTML 문자열 크기 한도를 넘겨 ZIP만 구웠을 때에만 null이다.
+	htmlHash: v.nullable(Hash),
 	zipHash: Hash
 });
 const Result = v.variant('ok', [

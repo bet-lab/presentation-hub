@@ -190,16 +190,18 @@ describe('보관', () => {
 			await refused({ state: 'too-large', size: 70 * 1024 * 1024 }, 'too-large', /70MB.*64MB/, more);
 		}
 		await refused(ready(html, { state: 'placeholder' }), 'placeholder', '비워 둔 칸이 남아 있습니다.');
-		const differs = ready(html, { state: 'differs', different: [4, 2], unchecked: [3] });
-		await refused(differs, 'differs', '다르게 그려진 장면 4, 2번 · 확인하지 못한 장면 3번', {}, [2, 3, 4]);
+		const differs = ready(html, { state: 'differs', different: [4, 2], unchecked: [3], places: [
+			{ reason: 'different', label: '2번 슬라이드의 1·3번째 장면' }, { reason: 'unchecked', label: '2번 슬라이드의 2번째 장면' }
+		] });
+		await refused(differs, 'differs', '다르게 그려진 곳 2번 슬라이드의 1·3번째 장면 · 확인하지 못한 곳 2번 슬라이드의 2번째 장면', {}, [2, 3, 4]);
 		await refused(ready(html, { state: 'differs' }), 'differs', '화면과 같은지 확인하지 못했습니다.');
 		// 까닭이 둘이면 둘 다 말한다.
-		const both = ready(html, { state: 'differs', different: [2], placeholder: true });
-		await refused(both, 'differs', /다르게 그려진 장면 2번\. 비워 둔 칸도 남아 있습니다\. 이대로/, {}, [2]);
+		const both = ready(html, { state: 'differs', different: [2], places: [{ reason: 'different', label: '2번 슬라이드의 1번째 장면' }], placeholder: true });
+		await refused(both, 'differs', /다르게 그려진 곳 2번 슬라이드의 1번째 장면\. 비워 둔 칸도 남아 있습니다\. 이대로/, {}, [2]);
 		// 까닭을 본 뒤에 다시 구워져 다른 파일이 되었으면 새 까닭으로 다시 묻는다.
 		const seen = { anyway: sha(html) };
 		const rebaked = page('덱', '다시 구움');
-		await refused(ready(rebaked, { state: 'differs', different: [1] }), 'differs', '다르게 그려진 장면 1번', seen, [1]);
+		await refused(ready(rebaked, { state: 'differs', different: [1], places: [{ reason: 'different', label: '1번 슬라이드' }] }), 'differs', '다르게 그려진 곳 1번 슬라이드', seen, [1]);
 		await refused(ready(rebaked, { state: 'placeholder', placeholder: true }), 'placeholder', '비워 둔 칸이 남아 있습니다.', seen);
 		expect(await f.head()).toBe(before);
 		expect(f.bake.covers).toBe(0);

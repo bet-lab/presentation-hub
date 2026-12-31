@@ -1,10 +1,11 @@
 <!--
-	덱 목록의 조작부 줄. 공용 도구 줄(Toolbar)의 왼쪽에 목록 이동과 검색 칸, 오른쪽에 덱 수와 꼴 바꾸기, 새 덱을 둔다.
+	덱 목록의 조작부 줄. 공용 도구 줄(Toolbar)의 왼쪽에 목록 이동과 검색 칸, 오른쪽에 덱 수와 최근 삭제한 덱, 꼴 바꾸기, 새 덱을 둔다.
 	검색의 글과 고른 꼴은 주소의 보기 상태이고, 이 부품은 받은 값을 그리고 바꾸려는 값을 알리기만 한다.
 	꼴 바꾸기는 붙어 있는 두 칸짜리 고르기 단추다. 하나는 늘 골라져 있다(고른 칸을 다시 눌러도 풀리지 않는다). 고른 칸은 칠과 아이콘으로 표시한다.
 -->
 <script lang="ts">
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import ArchiveRestoreIcon from '@lucide/svelte/icons/archive-restore';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
 	import TableIcon from '@lucide/svelte/icons/table';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
@@ -20,6 +21,7 @@
 		onquery,
 		onform,
 		oncreate,
+		onremoved,
 		element = $bindable(null)
 	}: {
 		query: DeckQuery;
@@ -29,6 +31,8 @@
 		onquery?: (text: string) => void;
 		oncreate?: (trigger: HTMLElement) => void;
 		onform?: (form: ListForm) => void;
+		/** 지운 덱을 되찾는 창을 연다 */
+		onremoved?: (trigger: HTMLElement) => void;
 		/** 조작부 줄의 요소. 목록이 이 줄에 가린 높이를 잰다 */
 		element?: HTMLElement | null;
 	} = $props();
@@ -56,6 +60,11 @@
 		{#if count !== null}
 			<p class="text-2xs text-muted-foreground tabular-nums max-sm:sr-only" data-testid="deck-count">{count}</p>
 		{/if}
+		<!-- 휴대폰에서는 이 묶음이 줄 하나를 따로 써서 글이 든다. 검색 칸과 한 줄에 서는 중간 폭에서만 글을 읽기 프로그램에 남긴다. -->
+		<Button variant="ghost" class="text-muted-foreground [@media(hover:none)]:min-w-11" title="최근 삭제한 덱" data-removed-decks
+			disabled={!onremoved} onclick={(e) => onremoved?.(e.currentTarget)}>
+			<ArchiveRestoreIcon aria-hidden="true" /><span class="@xl:@max-4xl:sr-only">최근 삭제한 덱</span>
+		</Button>
 		<ToggleGroup.Root type="single" variant="outline" aria-label="보기 방식" disabled={!onform} bind:value={() => form.name, pick}>
 			{#each FORMS as item (item.form.name)}
 				<Tooltip.Root>

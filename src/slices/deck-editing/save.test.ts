@@ -1622,6 +1622,10 @@ it('삭제와 되돌리기는 판과 커밋을 조건으로 한 번만 보내고
 		}
 	}
 	expect(calls).toHaveLength(12);
+	// 목록에서 고른 복원은 마지막 삭제일 때만 하라고 보내고, 아니라는 답을 다른 거절과 가른다.
+	responses.push(Response.json({ message: '바뀜', changed: true }, { status: 409 }));
+	expect(await restoreDeckFile({ ...target, commit, latest: true })).toEqual({ ok: false, message: '바뀜', changed: true });
+	expect(calls.pop()?.init.body).toBe(JSON.stringify({ undelete: commit, latest: true }));
 	expect((await deleteDeckFile({ ...target, etag: '*' })).ok).toBe(false);
 	expect((await deleteDeckFile({ ...target, id: '../demo', etag: tag('a') })).ok).toBe(false);
 	expect((await restoreDeckFile({ ...target, workspace: '..', commit })).ok).toBe(false);
@@ -1842,4 +1846,19 @@ it('요청이 도는 동안 저장기를 해제하면 늦은 답을 버리고 �
 	expect(tab.views).toHaveLength(count);
 	expect(tab.calls).toHaveLength(1);
 	expect(tab.save.savedTag).toBeNull();
+});
+
+it('검사를 끝내지 못한 저장은 까닭과 고친 내용이 남았음을 알리고 다시 시도한다', async () => {
+	const tab = await opened();
+	const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+	tab.responses.push(Response.json({ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }, { status: 424 }));
+	tab.save.confirm('setDeck', deck('수정'));
+	await tab.save.flush();
+	expect(tab.view).toMatchObject({ label: '저장 못 함', pending: 1, error: '고친 내용은 화면에 남아 있습니다. ' + reason });
+	expect(tab.calls).toHaveLength(2);
+	tab.responses.push(revision(), saved('b'));
+	await tab.save.retry();
+	await tab.save.flush();
+	expect(tab.view.pending).toBe(0);
+	expect(tab.writes).toHaveLength(2);
 });

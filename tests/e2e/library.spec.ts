@@ -19,9 +19,10 @@ const entries = (page: Page) => page.locator('button[data-entry]').evaluateAll((
 test('종류와 태그·즐겨찾기·id 검색은 해당 항목만 남기고 일치하지 않으면 빈 결과를 알린다', async ({ page }) => {
 	await page.goto('/library');
 	const kind = page.getByRole('group', { name: '종류' });
-	for (const [label, id] of [['사이트', SITE], ['발표 자료', DECK], ['효과', EFFECT], ['취향', TASTE], ['애셋', ASSET]]) {
+	const kinds = { 사이트: [SITE], '발표 자료': [DECK], 효과: ['effect-life-board', EFFECT], 취향: [TASTE], 애셋: ['asset-life-board', 'asset-pretendard', ASSET, 'asset-two-rules-colors'] };
+	for (const [label, ids] of Object.entries(kinds)) {
 		await button(kind, label).click();
-		await expect.poll(() => entries(page)).toEqual([id]);
+		await expect.poll(() => entries(page)).toEqual(ids);
 	}
 	await button(kind, '전체').click();
 	const tag = page.getByRole('combobox', { name: '태그' });
@@ -185,8 +186,10 @@ async function playing(video: Locator) {
 test('영상은 상세 한 곳에서만 무음으로 돌고 동작 줄이기에서는 키보드로 시작하고 멈춘다', async ({ page }) => {
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
 	await page.goto('/library');
-	const video = page.locator('video');
+	const video = detail(page).locator('video');
 	await expect(tile(page, EFFECT)).toBeVisible();
+	// 목록에 그림 대신 놓인 영상 애셋은 돌지 않는다.
+	await expect(page.locator('video')).toHaveJSProperty('paused', true);
 	await expect(video).toHaveCount(0);
 	await tile(page, EFFECT).click();
 	await expect(video).toHaveCount(1);

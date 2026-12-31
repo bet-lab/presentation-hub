@@ -353,3 +353,46 @@ describe('덱의 파일 이름 바꾸기', () => {
 		expect(response.status).toBe(404);
 	});
 });
+
+it('새 열쇠를 저장하고 복제·이름 변경·최종본 복원 뒤에도 커밋에 같은 값이 남는다', async () => {
+	const f = await open();
+	const added = {
+		language: 'mixed', sections: [{ id: 'intro', name: '시작' }], runs: [{ id: 'brief', name: '요약', segments: ['cover'] }],
+		footer: { text: '발표' }, firstPage: 2
+	};
+	const slide = { section: 'intro', links: [{ at: '/title', to: { segment: 'chart' } }], marks: [{ at: '/title', text: '앞', accent: true }] };
+	const first = { ...f.deck.segments[0], ...slide };
+	const next = { ...f.deck, ...added, segments: [first, ...f.deck.segments.slice(1)] };
+	await f.save(next);
+	const saved = async (id: string) => JSON.parse(await f.git('show', 'HEAD:' + fileOf(id)));
+	expect(await saved('talk')).toEqual(next);
+	expect((await f.create('copy', { from: 'talk', etag: await f.tag() })).status).toBe(201);
+	expect(await saved('copy')).toMatchObject({ ...next, id: 'copy', title: '발표 사본' });
+	const final = await f.kept();
+	expect((await f.rename('talk', 'later')).status).toBe(204);
+	expect(await saved('later')).toEqual({ ...next, id: 'later' });
+	expect((await f.create('again', { final: final.id, title: '다시' })).status).toBe(201);
+	const again = await saved('again');
+	expect(again).toMatchObject(added);
+	expect(again.segments[0]).toEqual(first);
+	await f.clean();
+});
+
+it('지원하지 않는 원본은 태그가 맞아도 덮어쓰거나 이름을 바꾸지 않는다', async () => {
+	const f = await open();
+	const text = format({ ...f.deck, segments: [{ ...f.deck.segments[0], skip: true }] });
+	const other = { ...f.deck, id: 'other' };
+	await f.restart({ [deckFile]: text, [fileOf('other')]: format(other) });
+	const head = await f.head();
+	const moved = await f.service.decks(f.send('POST', '/api/decks/talk/move', {
+		to: { id: 'other', etag: await f.tag(fileOf('other')) }, count: 1, undo: false,
+		from: f.deck, deck: { ...other, title: '바뀜' }
+	}, { 'if-match': await f.tag() }), { id: 'talk', move: true });
+	expect(await f.answer(moved)).toMatchObject({ status: 422, body: { issues: [{ deck: 'from', path: '/segments/0/skip' }] } });
+	const saved = await f.answer(await f.decks('PUT', 'talk', format(f.deck), { 'if-match': await f.tag() }));
+	expect(saved).toMatchObject({ status: 422, body: { issues: [{ path: '/segments/0/skip', message: expect.stringContaining('업데이트') }] } });
+	expect((await f.rename('talk', 'later')).status).toBe(422);
+	expect(await f.head()).toBe(head);
+	expect(await f.git('show', 'HEAD:' + deckFile)).toBe(text);
+	await f.clean();
+});

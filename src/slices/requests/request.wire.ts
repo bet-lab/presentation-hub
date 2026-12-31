@@ -6,20 +6,23 @@ import { DoingRequest, DoneRequest, OpenRequest, RequestBody, type RequestRecord
 import { RequestId, RequestedAt, RequestText, type RequestIssueJson } from './request.values.ts';
 import { checkDeckTarget, checkLibraryTarget } from './target.decide.ts';
 import {
-	MarkOutsideCanvas, MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
+	ChangedObject, MarkOutsideCanvas, MissingBeat, MissingItem, MissingPiece, MissingScene, MissingSegment, MissingSet, MissingTheme,
 	OutsideCanvas, type DeckTargetError, type ReferenceTargetError
 } from './target.model.ts';
 import {
-	BeatAt, DeckTargets, LibraryTarget, Mark, MarkNumber, Marks, PickedObject, ReferenceList, Region, SceneTarget, SegmentTarget, type CodeJson, type ReferenceCatalogJson, type RegionJson,
+	BeatAt, DeckTargets, Focus, LibraryTarget, LiveReference, Mark, MarkNumber, Marks, PickedObject, ReferenceList, Region, SceneTarget, SegmentTarget,
+	type CodeJson, type ReferenceCatalogJson, type RegionJson,
 	type RequestCatalogJson, type RequestScopeJson, type RequestTarget
 } from './target.values.ts';
 
 export type { RequestIssueJson, ReferenceCatalogJson, RequestCatalogJson, RequestScopeJson };
 
+const itemFields = { item: v.string(), piece: v.exactOptional(v.string()) };
+const themeFields = { theme: v.string() };
+const setSchema = v.pipe(v.strictObject({ set: v.string() }), v.transform(SetTarget.parse));
 const referenceSchema = v.union([
-	v.pipe(v.strictObject({ item: v.string(), piece: v.exactOptional(v.string()) }), v.transform(ItemTarget.parse)),
-	v.pipe(v.strictObject({ set: v.string() }), v.transform(SetTarget.parse)),
-	v.pipe(v.strictObject({ theme: v.string() }), v.transform(ThemeTarget.parse))
+	v.pipe(v.strictObject(itemFields), v.transform(ItemTarget.parse)), setSchema,
+	v.pipe(v.strictObject(themeFields), v.transform(ThemeTarget.parse))
 ]);
 
 /** 복사한 참조 글과 라이브러리 요청이 공유하는 대상이다. */
@@ -31,9 +34,17 @@ export type ObjectJson = { name: string; id?: string; data?: Record<string, stri
 /** 글의 번호(①)가 가리키는 자리다. 물체를 눌렀으면 object가 있고, 영역은 그 둘레다. */
 export type MarkJson = { n: number; region: RegionJson; object?: ObjectJson };
 
-/** 한 종류만 적는다. beat가 없으면 구간 도착을 뜻한다. marks를 적으면 region과 object는 적지 않는다. */
-export type RequestTargetJson = ReferenceTargetJson | { library: true } | { scene: string } |
-	{ segment: string; beat?: number; region?: RegionJson; object?: ObjectJson; marks?: MarkJson[] };
+/** 표시를 남긴 그림의 좌표계와 그 안의 표시다. */
+type MarkedPicture = { canvas: { w: number; h: number }; marks: MarkJson[] };
+/** 수정 범위는 바깥 대상이 정한다. 예시 장면이나 원본 그림은 같은 자리를 찾을 때만 쓴다. */
+export type FocusJson = MarkedPicture & { progress?: number; scene?: string; picture?: string };
+/** 실험과 같은 구간의 라이브 원본을 고정한다. */
+export type LiveReferenceJson = MarkedPicture & { segment: string; beat?: number; revision: string };
+
+/** 참조 글은 그대로 두고 요청에서만 표시를 더한다. 번호 표시는 단일 영역·물체와 섞지 않는다. */
+export type RequestTargetJson = { library: true } | { set: string } | { scene: string; focus?: FocusJson } |
+	{ item: string; piece?: string; focus?: FocusJson } | { theme: string; focus?: FocusJson } |
+	{ segment: string; beat?: number; region?: RegionJson; object?: ObjectJson; marks?: MarkJson[]; reference?: LiveReferenceJson };
 
 /** 파일에 작업 공간과 덱 이름은 중복 기록하지 않는다. */
 export type RequestJson = { id: string; at: string; target: RequestTargetJson; text: string } & (
@@ -96,9 +107,11 @@ export function parseReference(raw: unknown): ReferenceTargetJson | null {
 	return target && referenceJson(target);
 }
 
-/** 덱 대상에는 참조 글 문법을 부여하지 않는다. */
+/** 요청에서 가져온 표시도 전부 검사하되 참조 글에는 항목·조각·묶음·테마의 원래 주소만 쓴다. */
 export function formatReference(raw: unknown): string | null {
-	const target = readReference(raw);
+	if (!plainObject(raw)) return null;
+	const result = v.safeParse(requestReferenceSchema, raw, { abortPipeEarly: true });
+	const target = result.success && result.output;
 	if (!target) return null;
 	if (target instanceof ItemTarget) return `item:${target.item}${target.piece ? '/' + target.piece : ''}`;
 	if (target instanceof SetTarget) return `set:${target.set}`;
@@ -120,6 +133,15 @@ function diagnostic(error: ReferenceTargetError | DeckTargetError | null): Targe
 	if (error instanceof MissingSegment) return { path: '/segment', message: '가리키는 곳이 이 덱에 없다' };
 	if (error instanceof MissingBeat) return { path: '/beat', message: '가리키는 진행도에서 멈추지 않는다' };
 	if (error instanceof OutsideCanvas) return { path: '/region', message: '선택 영역이 이 덱의 캔버스를 벗어난다' };
+	if (error instanceof ChangedObject) {
+		const { target, object, mark } = error;
+		const at = mark ? '/marks/' + target.marks?.rows.indexOf(mark) : '';
+		const name = (mark ? markName(mark.number.value) + ' ' : '') + object.name;
+		return {
+			path: at + '/object/from',
+			message: `${name}의 원본 자료가 바뀌었거나 사라졌습니다. 위치만 보고 수정하지 마세요. 쓴 글은 두고 현재 그림에서 다시 선택해 주세요.`
+		};
+	}
 	if (error instanceof MarkOutsideCanvas) {
 		return { path: '/marks', message: `${markName(error.mark.number.value)} 표시가 이 덱의 캔버스를 벗어난다` };
 	}
@@ -187,14 +209,32 @@ const markSchema = v.pipe(
 );
 const marksSchema = v.pipe(v.array(markSchema), v.transform((rows: Mark[]) => Marks.parse(rows)),
 	v.custom<Marks>((value) => value instanceof Marks, '번호 표시는 하나 이상을 작은 번호부터, 번호마다 하나씩 적는다'));
+const pictureFields = { canvas: v.strictObject({ w: v.number(), h: v.number() }), marks: marksSchema };
+const positionFields = { segment: v.string(), beat: v.exactOptional(beatSchema) };
+const liveSchema = v.pipe(
+	v.strictObject({ ...positionFields, ...pictureFields, revision: v.string() }),
+	v.transform(LiveReference.parse),
+	v.custom<LiveReference>((value) => value instanceof LiveReference, '라이브 원본의 커밋과 표시 영역을 확인한다')
+);
+const focus = v.exactOptional(v.pipe(
+	v.strictObject({
+		...pictureFields, progress: v.exactOptional(v.number()), scene: v.exactOptional(v.string()), picture: v.exactOptional(v.string())
+	}),
+	v.transform(Focus.parse),
+	v.custom<Focus>((value) => value instanceof Focus, '가리킨 그림과 진행도, 표시 영역을 확인한다')
+));
+const requestReferenceSchema = v.union([
+	v.pipe(v.strictObject({ ...itemFields, focus }), v.transform(ItemTarget.parse)), setSchema,
+	v.pipe(v.strictObject({ ...themeFields, focus }), v.transform(ThemeTarget.parse))
+]);
 const segmentSchema = v.pipe(
 	v.strictObject({
-		segment: v.string(), beat: v.exactOptional(beatSchema), region: v.exactOptional(regionSchema), object: v.exactOptional(objectSchema),
-		marks: v.exactOptional(marksSchema)
+		...positionFields, region: v.exactOptional(regionSchema), object: v.exactOptional(objectSchema),
+		marks: v.exactOptional(marksSchema), reference: v.exactOptional(liveSchema)
 	}),
 	v.transform(SegmentTarget.parse)
 );
-const sceneSchema = v.pipe(v.strictObject({ scene: v.string() }), v.transform(SceneTarget.parse));
+const sceneSchema = v.pipe(v.strictObject({ scene: v.string(), focus }), v.transform(SceneTarget.parse));
 const librarySchema = v.pipe(v.strictObject({ library: v.literal(true) }), v.transform(() => new LibraryTarget()));
 
 /** 대상부터 스키마를 고르면 잘못된 진행도나 영역의 안쪽까지 위치가 남는다. */
@@ -204,7 +244,7 @@ const targetSchema = v.pipe(
 		if (Object.hasOwn(value, 'segment')) return segmentSchema;
 		if (Object.hasOwn(value, 'scene')) return sceneSchema;
 		if (Object.hasOwn(value, 'library')) return librarySchema;
-		return referenceSchema;
+		return requestReferenceSchema;
 	}),
 	v.custom<RequestTarget>((value) => value !== null, '요청 대상의 형식을 확인한다')
 );
@@ -220,20 +260,33 @@ const objectJson = ({ name, id, data, from, drawnBy }: PickedObject): ObjectJson
 	...(from !== undefined && { from }), ...(drawnBy && { code: drawnBy })
 });
 
-/** 대상 클래스와 영역을 일반 JSON으로 풀어 파일에 기록한다. */
+/** 번호의 사이가 비어 있어도 원래 번호와 차례를 유지한다. */
+const marksJson = (marks: Marks): MarkJson[] => marks.rows.map(({ number, region, object }) => ({
+	n: number.value, region: { ...region }, ...(object && { object: objectJson(object) })
+}));
+
+/** 진행도 0과 진행도를 모르는 경우를 구별한다. */
+function focusJson({ canvas, marks, progress, scene, picture }: Focus): FocusJson {
+	return { canvas, marks: marksJson(marks), ...(progress !== undefined && { progress }), ...(scene && { scene }), ...(picture && { picture }) };
+}
+
+/** 라이브의 표시와 예시 그림의 위치를 원래 요청 대상과 구별해 쓴다. */
 function targetJson(target: RequestTarget): RequestTargetJson {
 	if (target instanceof LibraryTarget) return { library: true };
-	if (target instanceof SceneTarget) return { scene: target.scene };
 	if (target instanceof SegmentTarget) {
-		const { segment, beat, region, object, marks } = target;
+		const { segment, beat, region, object, marks, reference } = target;
 		return {
 			segment, ...(beat && { beat: beat.value }), ...(region && { region: { ...region } }), ...(object && { object: objectJson(object) }),
-			...(marks && { marks: marks.rows.map(({ number, region, object }) => ({
-				n: number.value, region: { ...region }, ...(object && { object: objectJson(object) })
-			})) })
+			...(marks && { marks: marksJson(marks) }),
+			...(reference && { reference: {
+				segment: reference.segment, ...(reference.beat && { beat: reference.beat.value }),
+				canvas: reference.canvas, marks: marksJson(reference.marks), revision: reference.revision
+			} })
 		};
 	}
-	return referenceJson(target);
+	if (target instanceof SetTarget) return referenceJson(target);
+	const address = target instanceof SceneTarget ? { scene: target.scene } : referenceJson(target);
+	return { ...address, ...(target.focus && { focus: focusJson(target.focus) }) };
 }
 
 /** 파일을 읽는 단계에서도 대상과 폴더가 맞아야 한다. */
@@ -312,7 +365,8 @@ function parseFile(file: string, raw: unknown, current?: { workspace: string | n
 	if (!location) return { ok: false, issues: [{ file, path: '', rule: 'request-path', message: '요청 파일의 경로와 id를 확인한다' }] };
 	const result = v.safeParse(requestSchema(location), raw, { abortPipeEarly: true, message: '이 칸의 형식을 확인한다' });
 	if (!result.success) return { ok: false, issues: result.issues.map((issue) => ({
-		file, rule: 'request-shape', message: issue.message,
+		file, rule: 'request-shape', message: issue.type === 'strict_object' && issue.expected === 'never'
+			? '지원하지 않는 항목입니다. 허브를 업데이트한 뒤 다시 여세요.' : issue.message,
 		path: pointer(issue.path)
 	})) };
 	const request = record(result.output);

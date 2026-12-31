@@ -13,6 +13,7 @@ function audience(link: Link, state: LinkState | null): [string, string] {
 	if (link !== 'linked' || !state) return ['error', '청중 화면 확인 필요'];
 	if (state.cover) return ['covered', state.cover === 'black' ? '청중 화면 검게 가림' : '청중 화면 희게 가림'];
 	if (state.unseen) return state.unseen.failed ? ['error', '청중 화면 확인 필요'] : ['waiting', '청중 화면 불러오는 중'];
+	if (state.mediaUnread) return ['error', '청중 화면 확인 필요'];
 	return ['live', '청중 화면 표시 중'];
 }
 

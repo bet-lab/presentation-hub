@@ -12,7 +12,7 @@
 	import { UnusedScenes } from '../../../../slices/scene-catalog/index.ts';
 
 	/** 새 덱 만들기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
-	const CHECK_MS = 120_000;
+	const CHECK_MS = 5 * 60_000;
 	const view = createSlideView((search, options) => goto(resolve(`/(hub)/(live)/slides${search}`), options));
 	/** 위의 화면이 모든 덱을 보이는 중이다. 덱에 없는 슬라이드는 그때만 보인다. */
 	let whole = $state(false);

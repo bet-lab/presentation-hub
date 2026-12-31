@@ -68,15 +68,17 @@ describe('라이브 변경 검토 HTTP 경계', () => {
 		});
 	});
 
-	it('412와 422를 구분하고 결과를 모르면 쓰기를 반복하지 않는다', async () => {
+	it('바뀐 판과 거절, 끝내지 못한 검사를 구분하고 결과를 모르면 쓰기를 반복하지 않는다', async () => {
 		const url = '/api/hub/write-review';
 		const post = vi.fn<typeof fetch>()
 			.mockResolvedValueOnce(new Response(null, { status: 412 }))
 			.mockResolvedValueOnce(Response.json({ message: '제목이 비었습니다.' }, { status: 422 }))
+			.mockResolvedValueOnce(Response.json({ message: '적용하지 않았습니다.' }, { status: 424 }))
 			.mockResolvedValueOnce(new Response(null, { status: 503 }));
 		expect(await applyWriteReview(url, 'accept', '"v1"', post)).toEqual({ outcome: 'stale' });
 		expect(await applyWriteReview(url, 'accept', '"v1"', post)).toEqual({ outcome: 'rejected', message: '제목이 비었습니다.' });
+		expect(await applyWriteReview(url, 'accept', '"v1"', post)).toEqual({ outcome: 'rejected', message: '적용하지 않았습니다.' });
 		await expect(applyWriteReview(url, 'accept', '"v1"', post)).rejects.toThrow();
-		expect(post).toHaveBeenCalledTimes(3);
+		expect(post).toHaveBeenCalledTimes(4);
 	});
 });

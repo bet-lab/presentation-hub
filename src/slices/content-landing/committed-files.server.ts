@@ -32,7 +32,7 @@ export async function readBodies(site: Checkout, chosen: readonly ChosenFile[]):
 }
 
 /** 고정한 커밋의 파일 목록이다. 커밋이 아닌 이름은 거절한다. */
-async function treeAt(site: Checkout, commit: string) {
+export async function treeAt(site: Checkout, commit: string) {
 	const id = ObjectName.parse(commit, site.format);
 	checkAnchor(site);
 	if (!id || (!recallTree(site, id) && await gitText(site.root, ['cat-file', '-t', id.text]) !== 'commit')) {
@@ -103,8 +103,16 @@ export function readLibraryFiles(site: Checkout, commit: string): Promise<Source
 
 /** 쓰인 곳은 원문과 동일한 커밋에서만 계산한다. 글꼴과 다른 테마 자산은 읽지 않는다. */
 export async function readCatalogFiles(site: Checkout, commit: string, withDecks = false) {
-	const files = await readFiles(site, commit, (path) => libraryPath(path) || themePath(path) || (withDecks && deckPath(path)));
+	const { library, themes, decks } = await readCatalogTree(site, commit, withDecks);
+	return { library, themes, decks };
+}
+
+/** 테마 삭제의 판에는 본문을 읽지 않는 글꼴과 CSS도 들어간다. */
+export async function readCatalogTree(site: Checkout, commit: string, withDecks = false) {
+	const tree = await treeAt(site, commit);
+	const files = await readFrom(site, tree, (path) => libraryPath(path) || themePath(path) || (withDecks && deckPath(path)));
 	return {
+		tree,
 		library: files.filter(({ path }) => libraryPath(path)),
 		themes: files.filter(({ path }) => themePath(path)),
 		decks: files.filter(({ path }) => deckPath(path))
@@ -128,10 +136,28 @@ export async function readTransferFiles(site: Checkout, commit: string, scope: '
 	};
 }
 
+export async function readThemeFiles(site: Checkout, commit: string) {
+	const tree = await treeAt(site, commit);
+	const files = await readFrom(site, tree, (path) => deckPath(path) || /^themes\/[^/]+\/theme\.json$/.test(path));
+	return { tree, decks: files.filter(({ path }) => deckPath(path)), themes: files.filter(({ path }) => themePath(path)) };
+}
+
+export function readRemovalRequests(site: Checkout, commit: string) {
+	return readFiles(site, commit, (path) => requestPath(path) && !extraPath(path));
+}
+
+export async function readFinalNames(site: Checkout, commit: string) {
+	return readFiles(site, commit, (path) => finalPath(path)?.file === FINAL_FILES.record);
+}
+
+export async function readFinalDecks(site: Checkout, commit: string) {
+	return readFiles(site, commit, (path) => finalPath(path)?.file === FINAL_FILES.deck);
+}
+
 /** 장면을 쓰는 덱·최종본·요청과 장면 폴더의 파일을 한 커밋에서 읽는다. 장면 파일은 목록만 주고 바이트를 읽지 않는다. */
 export async function readSceneFiles(site: Checkout, commit: string) {
 	const [tree, files] = [await treeAt(site, commit), await readTransferFiles(site, commit, 'requests')];
-	const finals = await readFrom(site, tree, (path) => finalPath(path)?.file === FINAL_FILES.deck);
+	const finals = await readFinalDecks(site, commit);
 	return { files, finals, scenes: new Map([...tree].filter(([path]) => /^scenes\/[^/]+\//.test(path))) };
 }
 

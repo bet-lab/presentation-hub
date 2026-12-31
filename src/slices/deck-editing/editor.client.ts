@@ -84,7 +84,11 @@ export type UndoMove = { kind: 'undo'; to: DeckJson };
  */
 export type Transferred = 'done' | 'failed' | 'changed' | 'reset';
 
+export type PasteEdit = Extract<EditJson, { kind: 'setProps' }>;
+
 export type EditorActions = {
+	/** 한 칸에 다시 넣을 때는 방금 나눠 넣은 연산을 대신한다. */
+	paste?(op: PasteEdit, insteadOf?: PasteEdit): string;
 	followDesigns?(enabled: boolean): void;
 	/** 고른 구간 밖으로 가면 그 하나로 준다. 안에서 옮기면 고른 것을 둔다 */
 	select(target: PreviewTargetJson, focus?: boolean): void;
@@ -119,15 +123,24 @@ export type EditorActions = {
 	preview(op: EditJson | null, target?: PreviewTargetJson): boolean;
 	cancel(): void;
 	current(): EditorView;
-	/** 미룬 저장을 바로 보내고 끝나기를 기다린다. 저장하지 못하거나 기다리기를 거두면 false다. */
-	saved(signal: AbortSignal): Promise<boolean>;
+	/** 미룬 저장을 바로 보내고 끝나기를 기다린다. reread면 저장 뒤 서버 판도 다시 대조한다. 실패하거나 기다리기를 거두면 false다. */
+	saved(signal: AbortSignal, recheck?: 'reread'): Promise<boolean>;
 	/** 저장을 기다리지 않고 지금 화면의 덱을 발표할 사본으로 서버에 적는다. 저장 상태는 바뀌지 않는다. */
 	presentCopy(signal: AbortSignal): Promise<{ ok: true; copy: string } | { ok: false; message: string }>;
 	freshId(): string;
 	media(file: File, signal?: AbortSignal): Promise<{ ok: true; ref: string } | { ok: false; message: string }>;
 	/** 이 탭에서 골라 아직 저장하지 않은 파일. 저장했거나 이 탭에서 고르지 않았으면 false다 */
 	unsent(ref: string): File | false;
+	/** 이 탭에서 넣어 서버에 있는지 아직 확인하지 못한 매체. 고른 파일과, 템플릿을 넣으며 따라온 것이다 */
+	unstored?(ref: string): boolean;
+	/** 지금 저장하지 못하는 까닭. 없으면 null이다 */
+	saveProblem?(): SaveProblem | null;
 	notify(message: string): void;
+	/**
+	 * 휴대폰에서 슬라이드 목록만 보고 있어도 보이는 자리에 알린다. notify는 무대 위에 적는다.
+	 * 저장하지 못해 멈춘 일이면 problem을 주어 저장 실패 알림에 적는다.
+	 */
+	tell?(message: string, problem?: SaveProblem): void;
 	/** 아직 확정하지 않은 글이 있음을 알린다. 반환값을 부르면 거둔다. */
 	draft(): () => void;
 	/** 확정하지 않은 글을 이 브라우저에 적어 둔다. null이면 확정했거나 버린 것이라 지운다 */
@@ -135,6 +148,9 @@ export type EditorActions = {
 	/** 칸이 바깥 변경으로 사라져 저장할 수 없게 된 글을 사람이 옮겨 적을 수 있게 남긴다. */
 	lost(label: string, text: string, cell?: DraftCell): void;
 };
+
+/** unknown은 보낸 저장이 서버에 들어갔는지 모르는 것이고, conflict는 다른 곳에서 바뀐 내용과 견주어 사람이 골라야 하는 것이다 */
+export type SaveProblem = { kind: 'unknown' } | { kind: 'refused' | 'conflict'; reason: string };
 
 export type EditorPart = {
 	view: EditorView; actions: EditorActions;

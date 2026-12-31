@@ -4,6 +4,7 @@ import { devNull } from 'node:os';
 import { join } from 'node:path';
 import { gitText } from '../../platform/git.server.ts';
 import { writeInTurn } from '../../platform/write-queue.server.ts';
+import { rememberLocation, sameLocation } from './record-location.server.ts';
 import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import {
 	archiveCandidate, capture, publishArchive, readDropArchive, releaseBranch, tip, verifyAttempt, verifyObjects, type DropArchive
@@ -89,7 +90,7 @@ async function cancelMove(live: Checkout, record: DropRecord) {
 	};
 	const site = await bindCheckout(tree);
 	await registration(live, record.name, original, true);
-	if (record.step !== 'move' || site.identity !== record.identity || exists(moved) ||
+	if (record.step !== 'move' || !sameLocation(site, record.identity) || exists(moved) ||
 		confirmDropOwner(live, site, tree) !== record.registration) throw changed();
 	clearDrop(live, record);
 	return tree;
@@ -113,6 +114,8 @@ export async function dropExperiment(target: WriterCheckout, name: string, token
 			};
 			const { original, moved } = locations(live, record);
 			if (exists(moved)) throw changed();
+			rememberLocation(live);
+			rememberLocation(site);
 			saveDrop(live, null, record);
 			resume = false;
 			await ports.progress?.('recorded', moved, trashRef(record));

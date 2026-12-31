@@ -1,8 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import sharp from 'sharp';
 import { measurePdf } from '../../src/slices/references/measure.server.ts';
 import { extractPdf } from '../../src/slices/references/pdf.server.ts';
 import { chartTitle, colors, date, deckTitle, makeDeck } from './library/deck.ts';
@@ -15,6 +17,7 @@ const pdfPath = process.argv[3] ? resolve(process.argv[3]) :
 
 const RULE30 = '9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc';
 const RULE90 = 'fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de50946';
+const LIFE = 'bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449';
 const key = (hash: string) => join(hash.slice(0, 2), hash);
 const rule = (hash: string) => readFile(join(source, 'media/objects', key(hash)));
 const json = (value: unknown) => JSON.stringify(value, null, '\t') + '\n';
@@ -53,6 +56,12 @@ async function captureSite() {
 	}
 }
 
+/** 덱이 쓰는 생명 게임 영상의 첫 세대. 영상은 make-media.sh 가 만든 것을 그대로 쓴다. 칸의 색은 둘이라 압축 잡음을 색표로 덜어 낸다. */
+const firstFrame = () => sharp(execFileSync('ffmpeg', [
+	'-hide_banner', '-loglevel', 'error', '-nostdin', '-i', join(source, 'media/objects', key(LIFE)),
+	'-frames:v', '1', '-map_metadata', '-1', '-fflags', '+bitexact', '-flags:v', '+bitexact', '-c:v', 'png', '-f', 'image2pipe', 'pipe:1'
+])).png({ palette: true, colours: 8, dither: 0 }).toBuffer();
+
 const collected = (how: string) => ({ at: date, how });
 const rights = { note: '발표 허브에서 직접 만든 공개 자료' };
 const common = { v: 1, rights };
@@ -90,6 +99,11 @@ const site = await media(await captureSite(), 'image/png', '같은 시작, 다�
 const { video, poster } = await makeVideo();
 const recording = await media(video, 'video/mp4', '글라이더를 같은 좌표에서 3초 동안 관찰한 생명 게임 영상');
 const still = await media(poster, 'image/png', '글라이더의 첫 세대');
+const board = `media:${LIFE}`, boardStill = await media(await firstFrame(), 'image/png', '무작위로 시작한 생명 게임의 첫 세대');
+/** 두 계열을 나누는 파랑과 주황, 그 옆의 글자색. 발표 PDF에서 잰 값의 자리로 고른다. */
+const chosen = [colors.ink, colors.blue, colors.orange];
+const measuredColors = measured.measurements.palette?.map(({ color }) => color.value) ?? [];
+if (chosen.some((color) => !measuredColors.includes(color))) throw new Error('PDF에서 잰 색에 글자색과 두 계열의 색이 없습니다.');
 const picture30 = `media:${RULE30}`, picture90 = `media:${RULE90}`;
 const items = [
 	{
@@ -121,6 +135,29 @@ const items = [
 		...common, id: 'asset-rule-90', kind: 'asset', title: '규칙 90의 반복무늬', from: deckId,
 		collected: collected('발표 3쪽이 사용하는 규칙 90 원본 그림'), tags: ['이미지', '세포 자동자'],
 		media: [picture90], detail: { kind: 'image', value: picture90 }
+	},
+	{
+		...common, id: 'effect-life-board', kind: 'effect', title: '무작위로 시작한 생명 게임',
+		collected: collected('scripts/examples/make-media.sh로 계산해 만든 2초 영상'), tags: ['움직임', '세포 자동자'],
+		media: [boardStill, board],
+		detail: { captures: [boardStill], recording: board, clip: { from: 0, to: 2 },
+			action: '무작위로 켠 칸이 모이고 흩어진다.', use: '규칙이 되풀이되는 모습을 글 옆에서 보여 줄 때' }
+	},
+	{
+		...common, id: 'asset-life-board', kind: 'asset', title: '생명 게임 2초 영상', from: 'effect-life-board',
+		collected: collected('발표에서 재생하는 생명 게임 원본 영상'), tags: ['영상', '세포 자동자'],
+		media: [board], detail: { kind: 'video', value: board }
+	},
+	{
+		...common, id: 'asset-two-rules-colors', kind: 'asset', title: '두 규칙을 나누는 색', from: deckId,
+		collected: collected('발표 PDF에서 잰 글자색과 차트 두 계열의 색'), tags: ['색', '세포 자동자'],
+		media: [], detail: { kind: 'palette', value: chosen }
+	},
+	{
+		v: 1, rights: { note: '서체 이름만 적었다. 글꼴 파일은 SIL Open Font License 1.1을 따른다.', license: 'OFL-1.1' },
+		id: 'asset-pretendard', kind: 'asset', title: '한글과 숫자를 함께 쓰는 서체', from: siteId,
+		collected: collected('직접 제작한 웹 페이지에서 읽은 서체 이름'), tags: ['서체'],
+		media: [], detail: { kind: 'font', value: 'Pretendard' }
 	}
 ];
 for (const item of items) await library('items/' + item.id, item);

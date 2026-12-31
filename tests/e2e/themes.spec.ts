@@ -190,6 +190,25 @@ test('격자와 나란히가 선택을 공유하고 얕은 주소·새로고침�
 	expect(worktreeChanges(before, await worktreeSnapshot(repo.root))).toEqual([]);
 });
 
+test('접힌 판정 안내는 가리켜 적기 옆에 보이고 좁은 화면에서는 숨긴다', async ({ page }) => {
+	await page.setViewportSize({ width: 1100, height: 800 });
+	await page.goto('/themes');
+	const fold = review(page).locator('[data-fold]');
+	const summary = fold.getByText('이유 · 상태 · 메모 · 요청', { exact: true });
+	const point = button(page, '가리켜 적기');
+	await expect(point).toBeVisible({ timeout: WAIT });
+	await expect(fold).toHaveAttribute('aria-expanded', 'false');
+	await expect(summary).toBeVisible();
+
+	for (const width of [1040, 390]) {
+		await page.setViewportSize({ width, height: 844 });
+		await expect(page.locator('.docked')).toHaveCount(0);
+		await expect(fold).toBeVisible();
+		await expect(summary).toBeHidden();
+		await expect(point).toBeVisible();
+	}
+});
+
 test('판정 칸은 이름과 좋아요·싫어요만 한 줄로 접혀 있고, 판정을 고르거나 이름을 누르면 펴져 테마를 바꿔도 이어진다', async ({ page, library }) => {
 	test.setTimeout(90_000);
 	const hub = await library.start();
@@ -238,9 +257,13 @@ test('견본 덱을 보는 동안에는 덱을 고르면 테마를 쓸 수 있�
 	await expect(line).toHaveCount(0);
 	await expect(page.getByRole('link', { name: '덱 편집 열기' })).toHaveAttribute('href', '/decks/pages/edit');
 	const search = page.getByRole('searchbox', { name: '테마 검색' });
+	const beforeSearch = await page.getByRole('combobox', { name: '테마 선택' }).inputValue();
 	await search.fill('no-match-xyz');
-	await expect(page.locator('[data-use]')).toHaveCount(0);
 	await expect(page.getByText('검색에 맞는 테마가 없습니다.')).toBeVisible();
+	// 검색 중에도 비교 미리보기와 기존 적용 기준은 유지되고, 고르기 전까지 선택은 바뀌지 않는다.
+	await expect(page.locator('[data-board]')).toBeVisible();
+	await expect(page.locator('[data-use]').first()).toBeEnabled();
+	await expect(page.getByRole('combobox', { name: '테마 선택' })).toHaveValue(beforeSearch);
 	await search.fill(PAPER);
 	await search.press('Enter');
 	await expect(search).toHaveValue('');
@@ -268,11 +291,11 @@ test('확대 무대가 본문 폭을 다 쓰고, 접어 둔 근거 표를 펴고
 	const peak = await peakStages(page);
 	await page.goto('/themes?theme=' + PAPER);
 	const links = sourceLinks(page, PAPER);
-	await expect(unfold(page, PAPER)).toHaveText(/출처 3 .*4쪽/, { timeout: WAIT });
+	await expect(unfold(page, PAPER)).toHaveText(/출처 5 .*4쪽/, { timeout: WAIT });
 	await expect(links).toHaveCount(0);
 	await unfold(page, PAPER).click();
 	await expect(unfold(page, PAPER)).toHaveAttribute('aria-expanded', 'true');
-	await expect(links).toHaveCount(3);
+	await expect(links).toHaveCount(5);
 	const fourth = links.first();
 	await fourth.click();
 	const reference = page.getByRole('dialog', { name: TITLE });
@@ -407,7 +430,7 @@ for (const { width, touch } of [{ width: 1100, touch: false }, { width: 390, tou
 			await page.goto('/themes?theme=' + PAPER);
 			await unfold(page, PAPER).click();
 			const links = sourceLinks(page, PAPER);
-			await expect(links).toHaveText([/^한 칸에서 시작하는 무늬\s+4쪽$/, '같은 시작, 다른 규칙', /^규칙 30의 비대칭무늬\s+generations$/], { useInnerText: true });
+			await expect(links).toHaveText([/^한 칸에서 시작하는 무늬\s+4쪽$/, '같은 시작, 다른 규칙', /^규칙 30의 비대칭무늬\s+generations$/, '두 규칙을 나누는 색', '한글과 숫자를 함께 쓰는 서체'], { useInnerText: true });
 			for (const link of await links.all()) {
 				const box = await link.boundingBox();
 				if (!box) throw new Error('출처 단추의 자리를 읽지 못했습니다.');

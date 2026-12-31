@@ -16,11 +16,11 @@
 	<p class="figure">
 		<span class="value" data-object-from="/value">{value}</span>
 		{#if unit !== ''}
-			<span class="unit">{unit}</span>
+			<span class="unit" data-object-from={unit.trim() ? '/unit' : undefined}>{unit}</span>
 		{/if}
 	</p>
 	{#if description !== ''}
-		<p class="description">{description}</p>
+		<p class="description" data-object-from={description.trim() ? '/description' : undefined}>{description}</p>
 	{/if}
 </section>
 

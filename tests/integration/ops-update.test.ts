@@ -7,6 +7,7 @@ import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { installation, settings, TARGET, TIMER, UNIT, UPDATER } from '../helpers/ops-linux.ts';
 import { fakeCommands, serving, writeRecord, type Run } from '../helpers/ops.ts';
+import { readHubUpdate } from '../../src/slices/hub-shell/hub-update.wire.ts';
 
 // Linux 허브가 스스로 새 판으로 바뀌는 차례(ops/linux/update.sh)를 본다. 원격과 체크아웃은 진짜 Git 저장소이고, 거기 든 허브는
 // 덱 목록만 내는 작은 서버다. 업데이트는 타이머가 띄우는 유닛의 명령과 PATH 그대로 부른다. 실제 systemd 와 실제 빌드로 바뀌는
@@ -120,15 +121,23 @@ exec '${real('mv')}' "$@"`
 	};
 }
 
+/** 허브의 화면이 읽는 마지막 결과. 읽는 쪽의 꼴로 푼다. 기기의 경로와 오류 원문은 남기지 않는다 */
+function noted(state: string): Record<string, unknown> | null {
+	const text = readFileSync(join(state, 'data/update.json'), 'utf8');
+	expect(text).not.toMatch(/\/|오류|error/i);
+	return readHubUpdate(JSON.parse(text));
+}
+
 /** 폴더를 바꾸고 다시 띄울 때 systemd 에 하는 일 */
 const SWAPPED = [`stop ${UNIT}`, 'daemon-reload', `enable ${UNIT}`, `restart ${UNIT}`, 'daemon-reload', `enable --now ${TIMER}`];
 
 // 시험 하나가 설치와 업데이트를 여러 번 끝까지 돌린다
 describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 	it('원격이 그대로이거나 문서와 시험만 바뀌었으면 아무 말 없이 그대로 둔다', async () => {
-		const { hub, first, publish, head, tick, lines } = await updating();
+		const { state, hub, first, publish, head, tick, lines } = await updating();
 		const before = await lines('journal');
 		expect(tick()).toEqual({ status: 0, stdout: '', stderr: '' });
+		expect(noted(state)).toMatchObject({ result: 'current', target: first });
 		expect(await readdir(dirname(hub))).toEqual(['hub']);
 
 		await publish({ 'docs/guide.md': '', 'tests/a.test.ts': '', '.github/workflows/ci.yml': '', 'README.md': '새 문서' });
@@ -136,6 +145,17 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 		expect(await lines('pnpm')).toEqual([]);
 		expect(await lines('journal')).toEqual(before);
 		expect(await head(hub)).toBe(first);
+		// 원격은 앞섰지만 올라가 있는 커밋을 적어야 화면이 도는 판과 견준다
+		expect(noted(state)).toMatchObject({ result: 'current', target: first });
+
+		await gitIn(hub)('remote', 'set-url', 'origin', join(dirname(hub), 'gone'));
+		expect(tick().status).toBe(1);
+		const offline = noted(state);
+		expect(offline).toMatchObject({ result: 'waiting', reason: 'offline', target: null });
+		// 밀리기 시작한 때는 까닭이 바뀌어도 이어 간다
+		await writeFile(join(hub, 'README.md'), '고침');
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toMatchObject({ result: 'failed', reason: 'checkout', since: offline?.since });
 	});
 
 	it('새 판이 나오면 옆 폴더에서 빌드해 따로 띄워 본 뒤 폴더를 바꾸고, 설치할 때의 설정 그대로 다시 띄운다', async () => {
@@ -157,6 +177,7 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 		expect(await running()).toBe(definition);
 		expect(await head(hub)).toBe(second);
 		expect(await head(previous)).toBe(first);
+		expect(noted(state)).toMatchObject({ result: 'updated', target: second });
 		expect(await changes()).toEqual([`serve --bg --https=18002 ${TARGET}`]);
 
 		// 도는 허브의 포트와 내용이 아닌 자리에서 띄워 보고 끝냈다
@@ -185,16 +206,32 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 		['따로 띄웠을 때 장면을 빌드하지 못하면', { 'decks.json': decks({ generation: null }) }, '예제의 장면을 빌드하지 못했다'],
 		['그 판의 update.sh 를 읽지 못하면', { 'ops/linux/update.sh': 'if\n' }, '새 판의 update.sh 를 읽지 못한다']
 	])('새 판을 %s 도는 허브를 건드리지 않고, main 이 더 나아갈 때까지 다시 해 보지 않는다', async (_when, broken, reason) => {
-		const { hub, first, publish, head, tick, lines, running } = await updating();
+		const { state, hub, first, publish, head, tick, lines, running } = await updating();
 		const [before, definition] = [await lines('journal'), await running()];
-		await publish(broken);
+		const bad = await publish(broken);
 		const r = tick();
 		expect(r.status).toBe(1);
 		expect(r.stderr).toContain(reason);
+		const failed = noted(state);
+		expect(failed).toMatchObject({ result: 'failed', reason: 'build', target: bad });
 		const built = await lines('pnpm');
 		const again = tick();
 		expect(again.status).toBe(1);
 		expect(again.stderr).toContain('다시 시도하지 않는다');
+		expect(noted(state)).toEqual({ ...failed, checkedAt: expect.any(String) });
+		// 원격에 닿지 못한 회차가 끼어도 그 커밋이 왜 안 됐는지는 바뀌지 않는다
+		const origin = (await gitIn(hub)('remote', 'get-url', 'origin')).trim();
+		await gitIn(hub)('remote', 'set-url', 'origin', join(dirname(hub), 'gone'));
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toMatchObject({ result: 'waiting', reason: 'offline' });
+		await gitIn(hub)('remote', 'set-url', 'origin', origin);
+		// 받을 커밋을 알기 전에 멈춘 회차가 끼어도 같다
+		await writeFile(join(hub, 'left-over'), '');
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toMatchObject({ result: 'failed', reason: 'checkout', target: null });
+		await rm(join(hub, 'left-over'));
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toEqual({ ...failed, checkedAt: expect.any(String) });
 		expect(await lines('pnpm')).toEqual(built);
 		expect(await lines('journal')).toEqual(before);
 		expect(await running()).toBe(definition);
@@ -206,10 +243,11 @@ describe('스스로 하는 업데이트', { timeout: 180_000 }, () => {
 	});
 
 	it('의존성을 내려받지 못한 것은 새 판의 잘못이 아니므로 몇 번이든 다음 회차에 다시 해 본다', async () => {
-		const { ts, hub, publish, head, tick } = await updating();
+		const { ts, state, hub, publish, head, tick } = await updating();
 		const second = await publish({ 'src/a.ts': '' });
 		await writeFile(join(ts.home, 'offline'), '');
 		for (let i = 0; i < 4; i++) expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining('다음 회차에 다시 한다. 의존성을 설치하지 못했다') });
+		expect(noted(state)).toMatchObject({ result: 'waiting', reason: 'packages', target: second });
 		await rm(join(ts.home, 'offline'));
 		expect(tick().status).toBe(0);
 		expect(await head(hub)).toBe(second);
@@ -440,10 +478,11 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 	});
 
 	it('사람이 내려 둔 허브는 띄우지 않는다', async () => {
-		const { ts, hub, first, publish, head, tick, running } = await updating();
+		const { ts, state, hub, first, publish, head, tick, running } = await updating();
 		await publish({ 'src/a.ts': '' });
 		await rm(join(ts.home, 'running'));
 		expect(tick()).toMatchObject({ status: 0, stdout: expect.stringContaining('서비스가 내려가 있어') });
+		expect(noted(state)).toMatchObject({ result: 'waiting', reason: 'stopped' });
 		expect(await running()).toBeNull();
 		expect(await head(hub)).toBe(first);
 	});
@@ -466,7 +505,7 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 	});
 
 	it('내용이 방금 바뀌었으면 여섯 번까지 미룬 뒤 바꾸고, 그 판이 되돌려져도 다음 판은 처음부터 미룬다', async () => {
-		const { hub, content, first, publish, head, tick } = await updating();
+		const { state, hub, content, first, publish, head, tick } = await updating();
 		const broken = { 'no-answer': '' };
 		const second = await publish(broken);
 		// 느린 기기에서 일곱 회차를 도는 사이에 2분이 지나도 방금 고친 것으로 보이게 한 시간 뒤의 때를 적는다
@@ -475,7 +514,9 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		await save();
 		const deferred = { status: 0, stdout: expect.stringContaining('다음 회차로 미룬다') };
 		for (let i = 0; i < 6; i++) expect(tick()).toMatchObject(deferred);
+		expect(noted(state)).toMatchObject({ result: 'waiting', reason: 'editing', target: second });
 		expect(tick()).toMatchObject({ status: 1, stderr: expect.stringContaining(`새 판 ${second.slice(0, 9)} 이 제대로 뜨지 않아`) });
+		expect(noted(state)).toMatchObject({ result: 'failed', reason: 'rolled-back', target: second });
 
 		await publish(undo(broken));
 		await save();
@@ -591,8 +632,12 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		expect((await lines('journal')).slice(before.length)).toEqual(['daemon-reload', `enable ${UNIT}`, `restart ${UNIT}`, ...removed]);
 		expect(await readdir(units)).toEqual([UNIT]);
 		expect(timerOn()).toBe(false);
+		const result = join(state, 'data/update.json');
+		expect(existsSync(result)).toBe(false);
 
 		expect(reinstall('--auto-update').status).toBe(0);
+		expect(tick().status).toBe(1);
+		expect(noted(state)).toMatchObject({ result: 'failed' });
 		const started = (await lines('journal')).length;
 		const gone = uninstall();
 		expect(gone.status, gone.stderr).toBe(0);
@@ -602,6 +647,10 @@ kill -9 "$(readlink "${state}/.lock")" "$(ps -o ppid= -p "$PPID" | tr -d ' ')"`)
 		expect(timerOn()).toBe(false);
 		expect(await readdir(state)).not.toContain('update');
 		expect(existsSync(hub)).toBe(true);
+		// 걷으면 타이머의 흔적도 없다. 그 뒤에 손으로 설치한 허브에 앞 결과가 남지 않는다
+		expect(existsSync(result)).toBe(true);
+		expect(reinstall().status).toBe(0);
+		expect(existsSync(result)).toBe(false);
 	});
 
 	it('훅 진단값을 받는 서비스에는 --auto-update 를 받지 않고, 손으로 부른 업데이트도 바꾸지 않는다', async () => {

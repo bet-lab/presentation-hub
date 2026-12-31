@@ -11,7 +11,7 @@
 	값을 따른다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="title" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h1 data-anchor="heading">{title}</h1>
+	<h1 data-anchor="heading" data-object-from={title.trim() ? '/title' : undefined}>{title}</h1>
 </section>
 
 <style>

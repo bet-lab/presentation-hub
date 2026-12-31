@@ -210,7 +210,9 @@ test('목록은 다 펼친 모습을 보이고, 버전을 누르면 저장을 �
 	const deck = await savedDeck(page, () => site.raw('pick'), before);
 	await button(page, '발표 준비').click();
 	const prep = page.getByRole('dialog', { name: '발표 준비' });
-	await expect(prep).toContainText('이 탭의 마지막 저장');
+	await expect(prep.getByRole('radio')).toHaveCount(1);
+	await prep.getByRole('button', { name: '발표 단축키' }).click();
+	await expect(prep.getByText(/이 탭의 마지막 저장/)).toBeVisible();
 	await expect(prep).toContainText('첫 넘김에 시계가 시작됩니다.');
 	await page.keyboard.press('Escape');
 	expect(deck.segments.map(({ id }) => id)).toEqual(['open', 'body', 'end']);
@@ -567,8 +569,12 @@ test.describe('손가락', () => {
 		await expect(page.locator('[data-drop]')).toHaveCount(0);
 		expect(await ids()).toEqual(order);
 
-		await scroller.evaluate((node) => { node.scrollTop = 0; });
-		await expect.poll(top).toBe(0);
+		// 미끄러지던 끝자락이 남아 있으면 맨 위로 보낸 뒤에도 1px 밀린다. 멈출 때까지 다시 보낸다
+		await expect.poll(() => scroller.evaluate(async (node) => {
+			node.scrollTop = 0;
+			for (let frame = 0; frame < 5; frame++) await new Promise(requestAnimationFrame);
+			return node.scrollTop;
+		})).toBe(0);
 		const [from, to] = [await middle('n1'), await middle('n2')];
 		await touch(client, 'touchStart', from.x, from.y);
 		// 집은 뒤에야 움직임이 끌기가 된다. 집기 전에 움직이면 쓸기다

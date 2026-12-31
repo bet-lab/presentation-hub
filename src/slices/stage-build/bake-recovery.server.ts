@@ -7,6 +7,7 @@ import {
 import { open, readdir } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { basename, dirname, join } from 'node:path';
+import { volume } from '../../platform/volume.server.ts';
 import { withPublicationLock } from './bake-publish-lock.server.ts';
 
 /** prefix는 허브와 내용 뿌리 및 덱 id에 묶인 보관본 이름의 앞부분이다. */
@@ -21,7 +22,7 @@ function identity(info: BigIntStats): string {
 	if (!process.getuid || info.uid !== BigInt(process.getuid()) || (!info.isDirectory() && info.nlink !== 1n)) {
 		throw new Error('작업 파일의 소유자를 확인할 수 없다');
 	}
-	return [info.dev, info.ino, info.birthtimeNs, info.mode, info.uid].join(':');
+	return [volume(info.dev), info.ino, info.birthtimeNs, info.mode, info.uid].join(':');
 }
 
 /** 쓰기가 끝난 뒤에는 같은 파일에 같은 길이로 덮어쓴 경우도 구분한다. */
@@ -32,7 +33,7 @@ const maxMarkBytes = 10 + 2 * (1 + 64); // PID와 콜론으로 구분한 해시 
 /** 기기 이름과 로컬 실행 파일의 식별값을 함께 묶는다. 실행 환경이 바뀌어도 확인을 생략하지 않는다. */
 function machine(): string {
 	const node = statSync(process.execPath, { bigint: true });
-	return digest([hostname(), process.execPath, String(node.dev), String(node.ino), String(node.birthtimeNs)]);
+	return digest([hostname(), process.execPath, volume(node.dev), String(node.ino), String(node.birthtimeNs)]);
 }
 
 /** 권한 부족, PID 재사용, 아직 살아 있는 자식 그룹은 모두 보존한다. 신호는 보내지 않는다. */
@@ -148,7 +149,7 @@ export function finishBakeWriters(dir: string): void {
 	}
 }
 
-/** 완성된 판은 포인터와 두 파일·기록, 통과본 링크까지 게시 준비 때와 같아야 한다. */
+/** 완성된 판은 포인터와 출력·기록, 통과본 링크까지 게시 준비 때와 같아야 한다. */
 function sealed(root: string, pointer: string): string[] {
 	const info = stat(pointer);
 	if (!info.isSymbolicLink() || readlinkSync(pointer) !== basename(root)) throw new Error('다른 게시 링크');
@@ -160,7 +161,9 @@ function sealed(root: string, pointer: string): string[] {
 		links.push(identity(retained), readlinkSync(passed));
 	}
 	return [...links, ...[...pair, 'completion.json'].map((name) => {
-		const file = stat(join(root, 'latest', name));
+		const file = lstatSync(join(root, 'latest', name), { bigint: true, throwIfNoEntry: false });
+		if (!file && name === 'deck.html') return '';
+		if (!file) throw new Error('게시 파일이 없다');
 		if (!file.isFile()) throw new Error('게시 파일이 바뀌었다');
 		return stamp(file);
 	})];
@@ -227,7 +230,8 @@ export function beginBakeWork(home: Shelf, job: string, root: string) {
 /** 정확히 열거한 파일만 받는다. 작성자 표식이 하나라도 빠진 미완성 작업은 남긴다. */
 function interruptedFiles(dir: string, ready: boolean, interrupted: boolean) {
 	const names = readdirSync(dir);
-	const files = ready ? [...pair, 'completion.json'] : pair.filter((file) => names.includes(file));
+	const files = pair.filter((file) => names.includes(file));
+	if (ready) files.push('completion.json');
 	if (!files.length) throw new Error('작성자를 확인할 수 없다');
 	const targets = files.map((file) => join(dir, file));
 	const writers = ready ? [] : targets.map((target) => writer(target, interrupted));

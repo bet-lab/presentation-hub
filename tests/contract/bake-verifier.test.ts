@@ -8,7 +8,7 @@ import { expandDeck, type SegmentPlanJson, type TimelineJson } from '../../src/s
 
 /** 서버가 검증기로 넘기는 형식과 받는 기록을 독립적으로 고정한다. */
 type Input = {
-	url: string; htmlPath: string; zipPath: string; diagnosticsDir: string;
+	url: string; htmlPath: string | null; zipPath: string; diagnosticsDir: string;
 	canvas: { w: number; h: number }; segmentIds: SegmentPlanJson['id'][];
 };
 type Version = { engine: 'chromium' | 'webkit'; browser: string; comparator: string };
@@ -77,7 +77,10 @@ it('완료 기록에서 공개 판정만 추린다. 같은 실패 번호를 합�
 		});
 	}
 	const failed = result(true, [2, 0, 2, null]);
-	expect(failed).toEqual({ state: 'failed', different: [1, 3], input: 'source' });
+	expect(failed).toEqual({ state: 'failed', different: [1, 3], input: 'source', places: [
+		{ reason: 'different', segment: 'one', beat: 0, label: '1번 슬라이드' },
+		{ reason: 'different', segment: 'three', beat: 0, label: '3번 슬라이드' }
+	] });
 	expect(result(true, [])).toEqual({ state: 'placeholder', different: [], input: 'source' });
 	expect(result(false, [])).toEqual({ state: 'ready', different: [], input: 'source' });
 	const list = (different: number[]) => readDeckList({
@@ -89,7 +92,7 @@ it('완료 기록에서 공개 판정만 추린다. 같은 실패 번호를 합�
 });
 
 it('촬영 실패와 실제 차이를 나누고 같은 자리의 일부 형식에서만 차이를 확인해도 번호는 한 번만 보낸다', () => {
-	const segmentIds = ['one', 'two', 'three', 'four'];
+	const segmentIds = ['one', 'two', 'two', 'four'];
 	const failure = (phase: Failure['phase'], stop: number | null): Failure => ({
 		phase, stop, segmentId: stop === null ? null : segmentIds[stop] ?? null, format: 'inline', message: 'private',
 		pixels: null, channel: null, evidence: null
@@ -109,7 +112,11 @@ it('촬영 실패와 실제 차이를 나누고 같은 자리의 일부 형식�
 			}
 		}
 	});
-	expect(status).toEqual({ state: 'failed', different: [2, 3], unchecked: [1, 4], input: 'source' });
+	expect(status).toEqual({ state: 'failed', different: [2, 3], unchecked: [1, 4], input: 'source', places: [
+		{ reason: 'different', segment: 'two', beat: 0, label: '2번 슬라이드의 1·2번째 장면' },
+		{ reason: 'unchecked', segment: 'one', beat: 0, label: '1번 슬라이드' },
+		{ reason: 'unchecked', segment: 'four', beat: 0, label: '3번 슬라이드' }
+	] });
 	const deck = { id: 'demo', title: '덱', theme: 'ink', segmentCount: 4, warnings: [], canvas: { w: 1280, h: 720 }, bake: status };
 	expect(readDeckList({ decks: [deck], unreadable: [] })?.decks[0]?.bake).toEqual(status);
 });

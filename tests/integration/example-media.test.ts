@@ -105,7 +105,7 @@ describe('공개 예제의 매체', { timeout: 120_000 }, () => {
 		const catalog = await readLibraryAt(root);
 		if (!catalog.ok) throw new Error(JSON.stringify(catalog.issues));
 		const hashes = [...new Set(catalog.value.hashes)].sort();
-		expect(hashes).toHaveLength(13);
+		expect(hashes).toHaveLength(15);
 		const { ref, commit, restore } = await archive();
 		const objects = join(device, 'objects');
 		expect(await listFiles(objects)).toEqual([]);

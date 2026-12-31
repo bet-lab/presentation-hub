@@ -14,6 +14,7 @@ import {
 } from './final.wire.ts';
 import { beforeRemoval, filesBefore, removeFolders } from './folder-removal.server.ts';
 import type { BakedDeck, DeckSavePorts, FinalPorts } from './ports.ts';
+import { deckTheme, restoreThemeFirst } from './theme-check.server.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
 import {
 	checkOrigin, conditionalJson, decode, fileTag, jsonHeaders, limitedBody, refused, responseHeaders, writeTag
@@ -58,8 +59,11 @@ function usable(baked: BakedDeck, anyway: string | undefined): Usable | Response
 	const { sha256 } = baked;
 	if (baked.state === 'ready' || anyway === sha256) return baked;
 	if (baked.state === 'placeholder') return refuse('placeholder', '비워 둔 칸이 남아 있습니다. 내용을 채우거나 이대로 보관할 수 있습니다.', { sha256 });
-	const places = [['다르게 그려진 장면', baked.different], ['확인하지 못한 장면', baked.unchecked]] as const;
-	const found = places.flatMap(([name, stops]) => stops.length ? [name + ' ' + stops.join(', ') + '번'] : []);
+	const found = (['different', 'unchecked'] as const).flatMap((reason) => {
+		const labels = baked.places?.filter((place) => place.reason === reason).map(({ label }) => label);
+		const name = reason === 'different' ? '다르게 그려진 곳' : '확인하지 못한 곳';
+		return labels?.length ? [name + ' ' + labels.join(', ')] : [];
+	});
 	const stops = [...new Set([...baked.different, ...baked.unchecked])].sort((a, b) => a - b);
 	return refuse(
 		'differs', '구운 파일이 허브의 화면과 같은지 확인하지 못했습니다' + (found.length ? ': ' + found.join(' · ') : '') + '. ' +
@@ -224,6 +228,11 @@ export function createFinalService(access: ResourceAccess, ports?: FinalPorts, d
 			const final = await findFinal(await openStored(writer.root, [folder], parent.text), id);
 			if (!final || !('record' in final)) return refused(422, '기록을 읽을 수 없어 되돌리지 않았습니다. ' + (final?.message ?? ''));
 			const changes = await filesBefore(site, parent, [folder]);
+			const deck = changes.find(({ path }) => path === folder + '/' + FINAL_FILES.deck);
+			if (deck) {
+				const blocked = await restoreThemeFirst(site, head, deckTheme(deck));
+				if (blocked) return refused(409, blocked);
+			}
 			const report = await tx.save({ expected: head, changes, message: '최종본 ' + id + ' 삭제 되돌리기' });
 			const failed = saveProblem(access, head, report, undefined, REJECTED);
 			if (failed) return failed;

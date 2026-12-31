@@ -46,7 +46,7 @@ test.afterAll(async () => {
 });
 
 /** 구간이 여러 자리에 걸칠 때도 배열의 한 칸이 정지 자리 하나다. */
-function input(baseURL: string | undefined, id: keyof typeof examples, diagnosticsDir: string): BakeComparisonInput {
+function input(baseURL: string | undefined, id: keyof typeof examples, diagnosticsDir: string): BakeComparisonInput & { htmlPath: string } {
 	return {
 		url: baseURL + '/decks/' + id + '/capture',
 		htmlPath: join(work.dir, id + '.html'), zipPath: join(work.dir, id + '.zip'),
@@ -310,7 +310,13 @@ test('HTML 둘째 자리의 준비가 실패해도 ZIP과 이후 자리를 검�
 	for (const view of ['deck-card', 'deck-row']) {
 		if (view === 'deck-row') await page.getByRole('radio', { name: '표로 보기' }).click();
 		const item = page.getByTestId(view).and(page.locator('[data-deck-id="demo"]'));
-		await expect(item.getByTestId('deck-edit')).toHaveAccessibleDescription('검사 실패 다르게 그려진 장면 5번 확인하지 못한 장면 2번');
-		await expect(item.getByText('확인하지 못한 장면 2번', { exact: true })).toBeVisible();
+		await expect(item.getByTestId('deck-edit')).toHaveAccessibleDescription('검사 실패 다르게 그려진 곳 2번 슬라이드 확인하지 못한 곳 1번 슬라이드의 2번째 장면');
+		const place = item.getByRole('link', { name: '1번 슬라이드의 2번째 장면' });
+		await expect(place).toHaveAttribute('href', '/decks/demo/edit?segment=board-rules&beat=1');
+		if (view === 'deck-row') {
+			await place.click();
+			await expect(page.locator('[data-deck-editor="demo"]')).toBeVisible();
+			await expect(page).toHaveURL(/segment=board-rules&beat=1/);
+		}
 	}
 });

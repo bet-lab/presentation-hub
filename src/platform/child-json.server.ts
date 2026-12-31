@@ -22,6 +22,7 @@ export type ChildJsonResult =
 	| {
 			ok: false;
 			message: string;
+			timedOut?: true;
 			/** 그룹의 기한 안에 비지 않은 그룹. 그 밖의 실패는 null 이다 */
 			lingering: LingeringGroup | null;
 	  };
@@ -113,6 +114,7 @@ const lingeringGroup = (pid: number): LingeringGroup => ({
 export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 	return new Promise((resolve) => {
 		let settled = false;
+		let timedOut = false;
 		let stderr = '';
 		let stdout = '';
 		let grace: ReturnType<typeof setTimeout> | undefined;
@@ -122,7 +124,7 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			clearTimeout(timer);
 			clearTimeout(grace);
 			req.signal?.removeEventListener('abort', abort);
-			resolve(result);
+			resolve(!result.ok && timedOut ? { ...result, timedOut: true } : result);
 		};
 		const withStderr = (message: string): string => {
 			const tail = stderr.trim();
@@ -180,8 +182,9 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 			fail(stopped);
 		};
 
-		const stop = (reason: string): void => {
+		const stop = (reason: string, timeout = false): void => {
 			if (stopped !== null || settled) return;
+			timedOut = timeout;
 			if (cleaned === null) {
 				// 아직 도는 자식은 그룹째 끝낸다. 끝났다는 알림(exit)이 오고 그룹이 비면 이 까닭으로 돌려준다
 				stopped = `${reason}. 프로세스를 끝냈다`;
@@ -197,7 +200,7 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 				GROUP_DEADLINE_MS
 			);
 		};
-		const timer = setTimeout(() => stop(`제한 시간 ${req.timeoutMs}ms 를 넘겼다`), req.timeoutMs);
+		const timer = setTimeout(() => stop(`제한 시간 ${req.timeoutMs}ms 를 넘겼다`, true), req.timeoutMs);
 		const abort = (): void => stop('멈추라는 신호를 받았다');
 		if (req.signal?.aborted === true) abort();
 		else req.signal?.addEventListener('abort', abort, { once: true });

@@ -5,7 +5,7 @@ import { readDeckShape } from './deck.wire.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson } from './format.wire.ts';
 import {
-	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readHold, readRevision, savedAs, saveView, textOf,
+	confirmed, creationBody, deckUrl, fitsRequest, readFailure, readHold, readRevision, readSaveFailure, savedAs, saveView, textOf,
 	writeHeaders, type DeckAddress, type DeckCodec, type DeckHold, type DeckSaveState, type DeckSource
 } from './save-api.wire.ts';
 import { accepted, appendEdit, changedOutside, joined, reconcile, rejected } from './save-state.decide.ts';
@@ -120,24 +120,26 @@ export async function renameDeckFile(
 	}
 }
 
-/** 지운 커밋 하나를 되돌린다. 그 뒤의 다른 저장은 그대로 남는다. */
+/** 지운 커밋 하나를 되돌린다. 그 뒤의 다른 저장은 그대로 남는다. latest면 그 커밋이 아직 마지막 삭제일 때만 되돌리고, 아니면 changed를 준다. */
 export async function restoreDeckFile(
-	input: DeckAddress & { commit: string; signal: AbortSignal; request?: typeof fetch }
-): Promise<{ ok: true; etag: string } | { ok: false; message: string }> {
+	input: DeckAddress & { commit: string; latest?: true; signal: AbortSignal; request?: typeof fetch }
+): Promise<{ ok: true; etag: string } | { ok: false; message: string; changed?: true }> {
 	const url = deckUrl(input);
-	const { commit, signal, request = fetch } = input;
+	const { commit, latest, signal, request = fetch } = input;
 	const fallback = '덱을 되돌리지 못했습니다.';
 	const unknown = '덱을 되돌렸는지 확인하지 못했습니다. 목록을 확인해 주세요.';
 	if (!url || signal.aborted) return { ok: false, message: fallback };
 	try {
 		const response = await request(url, {
-			method: 'POST', redirect: 'error', signal, body: JSON.stringify({ undelete: commit }),
+			method: 'POST', redirect: 'error', signal, body: JSON.stringify({ undelete: commit, latest }),
 			headers: { 'Content-Type': 'application/json', 'If-None-Match': '*' }
 		});
 		const tag = SaveTag.parse(response.headers.get('etag'));
 		if (response.status === 201 && tag) return { ok: true, etag: tag.text };
 		if (response.ok || response.status >= 500) return { ok: false, message: unknown };
-		return { ok: false, message: readFailure(await response.json().catch(() => null), fallback) };
+		const raw: unknown = await response.json().catch(() => null);
+		const changed = typeof raw === 'object' && raw !== null && 'changed' in raw && raw.changed === true;
+		return { ok: false, message: readFailure(raw, fallback), ...(changed && { changed }) };
 	} catch {
 		return { ok: false, message: unknown };
 	}
@@ -603,10 +605,9 @@ export function createDeckSave(port: SavePort) {
 				return;
 			}
 			if (response.status >= 400 && response.status < 500 && response.status !== 412) {
-				const raw: unknown = await response.json().catch(() => null);
+				const message = readSaveFailure(await response.json().catch(() => null), '덱을 저장하지 못했습니다.');
 				if (signal.aborted) return;
 				current = rejected(current);
-				const message = readFailure(raw, '덱을 저장하지 못했습니다.');
 				if (response.status === 403) {
 					// 내용이 아니라 권한에 대한 거절이다. 더 고친 것이 있어도 보내지 않는다.
 					writable = false;
@@ -819,7 +820,7 @@ export function createDeckSave(port: SavePort) {
 				if (response.status === 404) missingMerge({ from, body });
 				else if (sent.size || otherAttempts(from, body).length) unconfirmed = { sent, number: null, notice: false, start, from, body, accept };
 				if (response.status === 412 || response.status === 409) readRequested = true;
-				else writeError = readFailure(reason, '합친 덱을 저장하지 못했습니다.');
+				else writeError = readSaveFailure(reason, '합친 덱을 저장하지 못했습니다.');
 			} else {
 				const merge = { start: mergeStart(from, deck), slides: new Set<string>(), settings: new Set<DeckSetting>() };
 				remember({ origin: from.base, base: from.remote, body, mine: from.draft.body, merge });
@@ -937,6 +938,11 @@ export function createDeckSave(port: SavePort) {
 		/** 복제할 때 사용하는 원본 태그다. 편집 중이거나 새 판을 확인할 수 없으면 내주지 않는다. */
 		get savedTag() {
 			return settled();
+		},
+		/** 보낸 저장이 서버에 들어갔는지 아직 모른다. 서버가 거절했거나 412를 받은 것은 들어가지 않은 것이 확실하다. */
+		get unsure() {
+			if (!readError) return writeError === UNKNOWN_WRITE;
+			return unread && (writeError === UNKNOWN_WRITE || !!unconfirmed?.notice || (current instanceof Sent && !stale));
 		}
 	};
 }

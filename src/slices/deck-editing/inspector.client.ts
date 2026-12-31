@@ -102,7 +102,7 @@ export function itemAt(at: string | undefined, list: FieldPath): number | undefi
 }
 
 // 임의의 칸 이름은 '.'이나 '/'로 나눌 수 없다. 바뀐 경로만 복사한다.
-function replace(value: JsonValue, [head, ...rest]: FieldPath, next: JsonValue): JsonValue {
+export function replace(value: JsonValue, [head, ...rest]: FieldPath, next: JsonValue): JsonValue {
 	if (head === undefined) return next;
 	if (typeof head === 'number' && Array.isArray(value)) return value.with(head, replace(value[head], rest, next));
 	if (typeof head === 'string' && isJsonObject(value)) return { ...value, [head]: replace(value[head], rest, next) };

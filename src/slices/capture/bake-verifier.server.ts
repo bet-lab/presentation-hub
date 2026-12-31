@@ -1,4 +1,4 @@
-/** 서버가 엔진별로 하나씩 소유하는 검증기. 덱마다 세 문맥을 열고 작업이 끝나면 브라우저만 남긴다. */
+/** 서버가 엔진별로 하나씩 소유하는 검증기. 덱마다 문서별 문맥을 열고 작업이 끝나면 브라우저만 남긴다. */
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +12,8 @@ import { bakeScreen, captureFailure, type BakeSource } from './bake-screen.serve
 /** 판정·해독·촬영 조건이 바뀌면 올린다. 엔진과 실제 브라우저 판은 별도로 대조한다. */
 // v2의 archive 기록만으로는 형식 오류와 일시적인 해제 실패를 구별할 수 없다.
 // v3의 화면 차이에는 Chrome이 그릴 때마다 다르게 그린 것이 섞여 있어 다시 대조한다.
-const COMPARATOR = 'bake-rgba-v4';
+// v4는 미리 띄운 구간의 실패도 촬영 중이던 자리에 기록한다.
+const COMPARATOR = 'bake-rgba-v5';
 
 /** 서버는 재시작 때 version을 대조하고 종료 때 close를 기다린다. 취소된 비교의 결과는 게시하지 않는다. */
 export type BakeVerifier = {
@@ -21,7 +22,7 @@ export type BakeVerifier = {
 	close(): Promise<void>;
 };
 
-/** 세 문서에 같은 화면 조건을 주고 구운 두 파일만 각각 오프라인 문맥에서 연다. */
+/** 문서마다 같은 화면 조건을 주고 구운 파일만 각각 오프라인 문맥에서 연다. */
 async function inspect(
 	browser: Browser, input: BakeComparisonInput, report: BakeComparison, sources: BakeSource[], signal: AbortSignal
 ): Promise<void> {
@@ -102,14 +103,15 @@ async function verify(
 			report.failures.push(captureFailure('folder', phase, unpackSignal.aborted ? unpackSignal.reason : error));
 			return report;
 		}
-		const html = pathToFileURL(input.htmlPath).href;
+		const sources: BakeSource[] = [{ format: 'hub', url: input.url, files: null }];
+		if (input.htmlPath !== null) {
+			const html = pathToFileURL(input.htmlPath).href;
+			sources.push({ format: 'inline', url: html + '#capture', files: new Set([html]) });
+		}
 		const folder = pathToFileURL(join(dir, 'index.html')).href;
-		await inspect(browser, input, report, [
-			{ format: 'hub', url: input.url, files: null },
-			{ format: 'inline', url: html + '#capture', files: new Set([html]) },
-			{ format: 'folder', url: folder + '#capture', files: new Set(files.map((name) => pathToFileURL(join(dir, name)).href)) }
-		], signal);
-		report.ok = !report.failures.length && report.checks.length === input.segmentIds.length * 5;
+		sources.push({ format: 'folder', url: folder + '#capture', files: new Set(files.map((name) => pathToFileURL(join(dir, name)).href)) });
+		await inspect(browser, input, report, sources, signal);
+		report.ok = !report.failures.length && report.checks.length === input.segmentIds.length * (2 * sources.length - 1);
 		return report;
 	} finally {
 		await rm(dir, { recursive: true, force: true });

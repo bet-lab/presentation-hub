@@ -38,7 +38,7 @@ export type StopFrame = {
 export type ConnectFrame = (frame: HTMLIFrameElement, src: string, connected: (deck: FrameDeck | null | 'expired') => void) => () => void;
 
 /** 허브에서는 같은 출처의 덱 카드 문서에 직접 닿는다. */
-const connectCard: ConnectFrame = (frame, src, connected) => {
+export const connectCard: ConnectFrame = (frame, src, connected) => {
 	const loaded = (): void => {
 		const expired = frame.contentDocument?.querySelector('meta[name="ph-card-expired"]');
 		connected(expired ? 'expired' : deckOf(frame.contentWindow));

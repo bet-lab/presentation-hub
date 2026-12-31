@@ -12,6 +12,10 @@ import {
 	HubInternalImport,
 	ImportOutsideSceneRoot,
 	InstallFailed,
+	InstallNetworkFailure,
+	MachineFailure,
+	SceneMetaProcessFailure,
+	SceneMetaTimeout,
 	SceneDefinitionInvalid,
 	SceneIdMismatch,
 	ThemeOutsideRoot,
@@ -58,8 +62,9 @@ type ScanNotes = { skipped?: SkippedJson[] };
 export type SourcePinJson = [base: 'hub-src' | 'content', path: string, stamp: string, digest?: string];
 /** 검사한 글꼴의 실제 폴더와 이곳의 고지를 함께 내보내는 테마. */
 export type FontNoticeFolderJson = [base: 'hub-src' | 'content', folder: string, theme: string];
+type FailedBuild = { ok: false; errors: BuildErrorJson[]; interrupted?: 'timeout' | 'process' | 'resources' | 'network' };
 /** drawing 은 방금 묶은 세대에만 있다. 캐시에서 찾은 세대는 묶기 전의 모듈을 모른다. */
-export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
+export type BuildJson = (({ ok: true; sourcePins?: SourcePinJson[]; fontNoticeFolders?: FontNoticeFolderJson[]; drawing?: DrawingSignaturesJson } & BuiltGenerationJson) | FailedBuild) & ScanNotes;
 /** pins 는 커밋에 묶은 장면의 목록이다. 주지 않으면 빌더가 contentRoot 의 덱과 라이브러리에서 읽는다 */
 export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir: string; isolatedInstall?: boolean; pins?: PinsJson };
 
@@ -200,6 +205,7 @@ const digest = v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/));
 const signatures = v.array(v.tuple([v.string(), digest]));
 const ManifestShape = v.object({
 	sceneInputs: v.optional(v.array(v.tuple([digest, v.array(v.string())]))),
+	sceneRootGlobs: v.optional(v.object({ 'hub-src': v.array(v.string()), content: v.array(v.string()) })),
 	signatures: v.optional(v.object({ player: digest, bake: digest, scenes: signatures, themes: signatures })),
 	id: v.string(),
 	player: v.object({ html: v.string(), js: v.string(), css: v.array(v.string()) }),
@@ -221,7 +227,9 @@ const BuildShape = v.variant('ok', [
 		drawing: v.exactOptional(v.object({ player: digest, scenes: signatures })),
 		fontNoticeFolders: v.optional(v.array(v.tuple([v.picklist(['hub-src', 'content']), v.string(), v.string()])))
 	}),
-	v.object({ skipped, ok: v.literal(false), errors: v.array(ErrorShape) })
+	v.object({
+		skipped, ok: v.literal(false), errors: v.array(ErrorShape), interrupted: v.exactOptional(v.picklist(['timeout', 'process', 'resources', 'network']))
+	})
 ]);
 
 /** 빌더 요청. 꼴이 맞지 않으면 null. */
@@ -272,6 +280,7 @@ const manifestOf = (out: v.InferOutput<typeof ManifestShape>): ManifestJson | nu
 		id: out.id, player: out.player, scenes, themes,
 		...(out.signatures && { signatures: out.signatures }),
 		...(out.sceneInputs && { sceneInputs: out.sceneInputs }),
+		...(out.sceneRootGlobs && { sceneRootGlobs: out.sceneRootGlobs }),
 		...(out.pins && { pins: out.pins }),
 		...(out.failedPins && { failedPins: out.failedPins }),
 		...(out.samePins && { samePins: out.samePins })
@@ -388,6 +397,7 @@ const errorJson = (rejection: Rejection, scope: PathScopeJson): BuildErrorJson =
 	if (rejection instanceof InstallFailed) {
 		return { rule: 'install-failed', scene: null, message: rejection.detail.text };
 	}
+	if (rejection instanceof MachineFailure) return { rule: 'compile-failed', scene: null, message: rejection.detail.text };
 	if (rejection instanceof CompileFailed) {
 		return { rule: 'compile-failed', scene: rejection.scene?.text ?? null, message: rejection.detail.text };
 	}
@@ -623,6 +633,13 @@ export function locationText(path: string, scope: PathScopeJson): string {
 }
 
 /** 거절마다 원래 규칙과 장면은 보존하고 경로를 뿌리 기준으로 표시한다. */
+export function rejectedBuild(outcome: BuildRejected, scope: PathScopeJson): FailedBuild {
+	const failure = outcome.rejections.find((issue) => issue instanceof MachineFailure);
+	const interrupted = failure instanceof InstallNetworkFailure ? 'network' : failure instanceof SceneMetaTimeout ? 'timeout' :
+		failure instanceof SceneMetaProcessFailure ? 'process' : failure ? 'resources' : undefined;
+	return { ok: false, errors: rejectionsJson(outcome.rejections, scope), ...(interrupted && { interrupted }) };
+}
+
 export function rejectionsJson(rejections: readonly Rejection[], scope: PathScopeJson): BuildErrorJson[] {
 	return rejections.map((rejection) => {
 		const error = errorJson(rejection, scope);
@@ -648,7 +665,7 @@ export function toBuildJson(
 			themeErrors: themeErrors.map((error) => ({ ...error, message: buildMessage(error.message, scope) }))
 		};
 	}
-	if (outcome instanceof BuildRejected) return { ok: false, errors: rejectionsJson(outcome.rejections, scope) };
+	if (outcome instanceof BuildRejected) return rejectedBuild(outcome, scope);
 	const unreachable: never = outcome;
 	return unreachable;
 }
@@ -664,7 +681,7 @@ export function invalidRequestJson(message: string): BuildJson {
  * 빌드 한 번의 결과. 성공은 새 세대의 id 와 그 세대를 만들 때 테마 검사에 걸린 것을, 실패는 거절을 담는다.
  * 브라우저로 그대로 간다
  */
-export type BuildEventJson = ({ ok: true; generation: string; themeErrors: ThemeErrorJson[] } | { ok: false; errors: BuildErrorJson[] }) & ScanNotes;
+export type BuildEventJson = ({ ok: true; generation: string; themeErrors: ThemeErrorJson[] } | FailedBuild) & ScanNotes;
 
 /** 마지막으로 성공한 세대와 마지막 빌드 시도의 결과 */
 export type GenerationsJson = { generation: BuiltGenerationJson | null; lastBuild: BuildEventJson | null };
@@ -902,7 +919,7 @@ export type DeckReferencesJson = { deck: string; slides: { line: string; edit: s
  * 발표 화면이 요청을 보낼 주소와 바뀐 것을 듣는 주소(같은 출처의 경로), 요청에 적을 덱 id, 에이전트의 대화에 사람이 붙여 넣을 말.
  * requests 의 slideRequests 가 내는 것과 같은 꼴이다
  */
-export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string };
+export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string; pictures?: Record<string, string> };
 
 /** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
 export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
@@ -916,7 +933,7 @@ export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800
  * pictures 는 전체 보기가 쓰는 정지 자리 그림의 주소 틀이다. {at} 자리에 0부터 세는 자리 번호를 넣는다
  */
 export type PresenterBootJson =
-	| ({ mode: 'presenter'; frame: string; pictures: string; tag?: string; screen?: string;
+	| ({ mode: 'presenter'; frame: string; pictures: string; tag?: string; screen?: string; requestPictures?: Record<string, string>;
 		stops: (PresenterStopJson & { title?: string })[] } & Omit<PresenterDeckJson, 'stops'>)
 	| { mode: 'presenter'; errors: DeckIssueJson[] };
 
@@ -1020,7 +1037,8 @@ export function playerBoot(
 
 /** 덱을 연 결과와 그 덱의 발표자 보기 덱, 덱 카드의 문서 주소, 정지 자리 그림의 주소 틀로 만든 발표자 보기 문서의 부트 값 */
 export function presenterBoot(
-	opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string, pictures: string, tag?: string, screen?: string
+	opened: OpenedDeckJson, deck: PresenterDeckJson | null, frame: string, pictures: string, tag?: string, screen?: string,
+	requestPictures?: Record<string, string>
 ): PresenterBootJson {
 	if (!opened.ok) return { mode: 'presenter', errors: opened.errors };
 	if (deck === null) throw new Error('연 덱의 발표자 보기 덱이 없다');
@@ -1035,7 +1053,7 @@ export function presenterBoot(
 	});
 	return {
 		mode: 'presenter', title: deck.title, canvas: deck.canvas, stops, frame, pictures,
-		...(tag && { tag }), ...(screen && { screen })
+		...(tag && { tag }), ...(screen && { screen }), ...(requestPictures && { requestPictures })
 	};
 }
 

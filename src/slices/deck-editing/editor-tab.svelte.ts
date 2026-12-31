@@ -2,9 +2,10 @@ import { onMount, tick, untrack } from 'svelte';
 import { toast } from 'svelte-sonner';
 import { clearFailure, showFailure } from '$hub-ui/parts/failure-toast.ts';
 import { hideResult, showResult, showWorking } from '$hub-ui/parts/result-toast.ts';
+import { leaveToast } from '$hub-ui/parts/toast-focus.ts';
 import { madeWith, ratioName } from './deck-ratio.client.ts';
 import type { Clipped } from './editor-clipboard.client.ts';
-import type { EditorActions, EditorCommand, EditorProps } from './editor.client.ts';
+import type { EditorActions, EditorCommand, EditorProps, SaveProblem } from './editor.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
@@ -112,6 +113,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		id: initial.id, workspace: initial.workspace, ...input, position: initial.position,
 		onposition: (position) => read().onposition(position),
 		notify: (message) => { notice = message; },
+		tell,
 		lost: (label, text, cell) => { lost = [...lost, { label, text, cell }]; },
 		keep(cell, text) {
 			const deck = session.now();
@@ -200,6 +202,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			session.dispose();
 			drafts?.dispose();
 			hideResult('deck-clip');
+			hideResult('deck-cut');
 			hideResult('deck-ratio');
 			hideResult('element-spread');
 			hideResult('deck-restore');
@@ -280,10 +283,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			if (failure && message !== failure) clearFailure(failure);
 			failure = message;
 			failed = true;
-			showFailure(message, (event?: Event) => {
-				event?.preventDefault();
-				if (!disposed) void session.saving.retry();
-			}, '다시 시도');
+			showFailure(message, retrySave);
 		} else if (resolved && !failed) {
 			// 복구를 알린 뒤에 다른 상태로 바뀌었으면 앞의 안내는 더 맞지 않는다.
 			if (failure && resolved !== told) clearFailure(failure);
@@ -295,6 +295,33 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			}
 		}
 	});
+
+	/** 저장이 끝날 때까지 알림을 두고 그 자리에서 결과를 알린다. */
+	function retrySave(event?: Event) {
+		event?.preventDefault();
+		if (!disposed) void session.saving.retry();
+	}
+
+	/** 다시 시도해도 풀리지 않는 충돌은 고를 단추가 있는 배너로 데려간다. 휴대폰에서 목록을 보면 배너가 화면 밖에 있다. */
+	async function showConflict() {
+		leaveToast();
+		await tick();
+		controls.root()?.querySelector<HTMLElement>('[data-save-banner] button')?.focus();
+	}
+
+	/** 저장하지 못해 멈춘 일은 떠 있는 저장 실패 알림에 적는다. 따로 띄우면 다시 시도할 단추를 가리고, 저장된 뒤에도 남는다. */
+	function tell(message: string, problem?: SaveProblem) {
+		if (!problem) {
+			showResult(message, { id: 'deck-cut' });
+			return;
+		}
+		hideResult('deck-cut');
+		// 복구를 알린 안내가 남아 있으면 그것을 바꾼다. 새로 띄우면 앞의 안내를 걷을 길이 없다.
+		failure = failureText ?? (failure || 'deck-unsaved');
+		failed = true;
+		if (problem.kind === 'conflict') showFailure(message, () => void showConflict(), '확인하기', failure);
+		else showFailure(message, retrySave, '다시 시도', failure);
+	}
 
 	const leftovers = $derived.by(() => {
 		const view = snapshot?.view;

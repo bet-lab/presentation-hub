@@ -1,11 +1,11 @@
 /** 같은 쓰기 큐에서 고정한 후보 전체를 검사한다. 라이브와 인덱스는 건드리지 않는다. */
-export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase) => Promise<boolean>;
+export type ValidateWrite = (commit: string, referenceBase?: ReferenceBase, sceneFailures?: string[]) => Promise<boolean>;
 
 /** 조립부가 라이브 판정과 후보 검사, 열 수 있는 작업 공간 목록을 연결한다. */
 export type WritePorts = {
 	readCheckout(folder: string): Promise<{ commonDir: string; branch: string | null } | null>;
 	listWorkspaces?(root: string): Promise<{ workspaces: { name: string; path: string; openable: boolean }[] } | null>;
-	validate: ValidateWrite;
+	validate(commit: string, referenceBase?: ReferenceBase, sceneFailures?: string[]): Promise<boolean | { interrupted: string }>;
 };
 
 /** 앞 모습을 버전으로 남긴 덱의 구간과, 남기지 못한 까닭이다. deck이 null이면 어느 덱도 견주지 못했다. */
@@ -43,7 +43,7 @@ export type JsonValue = string | number | boolean | null | readonly JsonValue[] 
 export type CanvasTarget = { slug: string; file: string; url: string };
 /** 메타는 도메인이 검사한다. 저장 경계에서는 경로와 원문만 대조한다. */
 type ThemeRow = {
-	meta: { id: string; status: 'candidate' | 'adopted' | 'retired' };
+	meta: { id: string; name: string; derivedFrom?: string; status: 'candidate' | 'adopted' | 'retired' };
 	path: string;
 	bytes: Uint8Array | null;
 };
@@ -63,6 +63,11 @@ export type ThemePorts = {
 };
 /** 고정한 참고 원문을 읽고 편집하며, 반영과 복원에 필요한 매체를 같은 저장소에서 확인한다. */
 export type LibraryPorts = {
+	presents?: {
+		decks(): Promise<LibraryFile[]>;
+		pause(): Promise<void>;
+		resume(): void;
+	};
 	themes: ThemePorts;
 	canvas?(files: readonly LibraryFile[], target: CanvasTarget): { status: number; headers: Record<string, string>; body: string } | null;
 	folder(root: string): Promise<LibraryResult<LibraryFile[]>>;
@@ -136,7 +141,7 @@ export type DeckSavePorts = {
 	/** 이력의 두 원문에서 달라진 구간과 설정이다. 앞 덱이 없으면 before가 null이고, 덱으로 읽을 수 없는 원문이면 답이 null이다. */
 	difference(before: string | null, after: string): { added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: string[] } | null;
 	/** title은 복제본에 원본과 다른 제목을 줄 때이고, renamed는 덱의 이름을 바꿀 때 원문에 적힌 이전 이름이다. */
-	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string; renamed?: string }, name?: string): Promise<
+	encode(input: { id: string; text: string; create: boolean; from?: string; title?: string; renamed?: string; previous?: string }, name?: string): Promise<
 		{ ok: true; bytes: Uint8Array } | { ok: false; issues: DeckIssue[] }
 	>;
 	/** 덱 파일이나 그 실험의 관리자가 바뀌었다. 열린 화면이 모두 다시 읽는다. */
@@ -152,6 +157,7 @@ export type DeckSavePorts = {
 export type BakedDeck =
 	| {
 		state: 'ready' | 'differs' | 'placeholder'; html: Uint8Array; sha256: string;
+		places?: readonly { reason: 'different' | 'unchecked'; label: string }[];
 		stops: number; slides: number; different: readonly number[]; unchecked: readonly number[];
 		/** 대조에 걸린 판에도 자리 표시가 남았는지 */
 		placeholder: boolean;
@@ -249,28 +255,39 @@ export type RequestFiles = {
 	decks: readonly LibraryFile[];
 	scenePaths: readonly string[];
 };
-/** more는 완료한 요청을 다시 열 때 더 필요한 점이다. 이전 답과 함께 글에 잇는 일은 requests가 맡는다. */
-export type RequestChange = { target: JsonValue; text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
+/**
+ * 대상과 함께 온 글은 새 요청이고, 글만 오면 열린 요청의 글을 고친다. more는 완료한 요청을 다시 열 때 더 필요한 점이다. 이전 답과 함께 글에
+ * 잇는 일은 requests가 맡는다.
+ */
+export type RequestChange = { target: JsonValue; text: string } | { text: string } | { status: 'open' | 'doing' | 'done'; reply?: string; more?: string };
 type RequestBody = { id: string; at: string; text: string; target: JsonValue; status: string; reply?: string };
 /** 화면이 대상을 부르는 이름과 그림의 자리다. 저장소는 읽지 않고 목록의 답에 그대로 싣는다. */
 type RequestPlace = {
 	deck?: string; name?: string; number?: number; beat?: number; stop?: number; canvas?: { w: number; h: number }; piece?: string; image?: string;
+	/** 표시에 한해 그때 그림과 같은지 대조한 결과다. 확인할 수 없으면 비운다. */
+	samePicture?: boolean;
 };
 export type RequestRow = {
 	file: string; deck: string | null; id: string | null; request: RequestBody | null; issues: SourceIssue[]; place?: RequestPlace | null;
 };
 /** target에는 지울 수 있는 자료만 있다. scenes는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 장면이다. */
-export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string } };
+export type UnfinishedRequest = { text: string; target: { scenes: readonly string[]; item?: string; set?: string; theme?: string } };
 export type RequestPorts = {
+	/** 글을 고치며 번호만 뺀 대상도 같은 요청인지 확인한다. */
+	sameRequest(file: string, before: JsonValue, after: RequestBody): boolean;
+	/** 저장할 판의 덱 원문과 같은 작업 공간의 장면·테마로 해당 구간의 그림을 대조한다. */
+	picture?(workspace: string | null, deck: string, source: string, segment: string): Promise<string | null>;
 	path(deck: string | null, id: string): string | null;
 	location(path: string): { deck: string | null; id: string } | null;
-	read(workspace: string | null, files: RequestFiles): Promise<RequestRow[]>;
+	/** 읽기 화면에서만 서버가 고정한 판까지의 기록을 대조한다. 저장·반영 검사에는 넘기지 않는다. */
+	read(workspace: string | null, files: RequestFiles, history?: { root: string; head: string }): Promise<RequestRow[]>;
 	/** 지워도 되는지 정할 때 쓴다. 목록에서 열 수 없는 요청도 세고, 읽지 못한 파일이 있으면 그 경로를 준다. */
 	unfinished(files: readonly LibraryFile[]): { ok: true; requests: UnfinishedRequest[] } | { ok: false; path: string };
 	change(workspace: string | null, files: RequestFiles, file: string, patch: RequestChange): Promise<
 		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
 	>;
-	folder(workspace: string | null, root: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
+	/** 명령과 읽기 전용 공간은 같은 폴더의 Git 이력이 있을 때만 원본을 대조한다. */
+	folder(workspace: string | null, root: string, head?: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;
 	/** 지금 알림 판이다. 감시하지 않는 작업 공간에는 없다. */
 	eventRevision?(): string;
 	workspaceEventRevision?(name: string): string | undefined;

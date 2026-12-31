@@ -122,14 +122,36 @@ test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 �
 			expect(await repo.git('rev-parse', 'HEAD')).toBe(before);
 			expect(await readFile(file)).toEqual(bytes);
 		};
-		await review.goto(url + '/w/draft/changes');
+		const changes = url + '/w/draft/changes';
 		const approve = review.locator('[data-approve]:visible');
-		await expect(approve).toBeEnabled(wait);
-		await approve.press('Enter');
+		const scope = review.getByRole('dialog', { name: '라이브에 합치기', exact: true });
 		const dialog = review.getByRole('dialog', { name: '컴포넌트가 빠집니다' });
+		const approveReview = async (count: number, keyboard = false) => {
+			await expect(approve).toBeEnabled(wait);
+			await expect(approve).toHaveText('합칠 범위 확인');
+			if (keyboard) await approve.press('Enter');
+			else await approve.click(wait);
+			await expect(scope).toBeVisible(wait);
+			await expect(scope.getByRole('list', { name: '반영할 덱' })).toContainText('책');
+			await expect(scope).toContainText('슬라이드 2번');
+			await expect(scope).toContainText('decks/book/deck.json');
+			await expect(dialog).toHaveCount(0);
+			const confirm = scope.getByRole('button', { name: '실험 전체 합치기' });
+			await expect(confirm).toBeEnabled();
+			expect(attempts).toBe(count);
+			if (keyboard) await confirm.press('Enter');
+			else await confirm.click();
+			await expect(scope).toBeHidden(wait);
+		};
+		await review.goto(changes);
+		await approveReview(0, true);
 		await cancelWarning(dialog);
 		await expect(dialog).toBeHidden();
+		await expect(approve).toBeFocused();
+		expect(attempts).toBe(1);
 
+		// 비교 화면의 관리 창은 그 화면의 승인 절차를 쓴다. 덱 목록에서 독립 관리 창을 연다.
+		await review.goto(url + '/w/draft/decks');
 		await review.getByTestId('workspace-menu').click();
 		await review.getByRole('menuitem', { name: '실험 관리' }).click();
 		const manage = review.getByRole('dialog', { name: '실험 관리' });
@@ -139,6 +161,7 @@ test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 �
 		await button('라이브에 합치기').click();
 		await expect(button('닫기')).toHaveCount(0);
 		await expect(button('취소')).toHaveClass(/\bborder-border\b/);
+		expect(attempts).toBe(1);
 		await button('라이브에 합치기 확인').press('Enter');
 		await cancelWarning(manage);
 		await expect(button('라이브에 합치기')).toBeVisible();
@@ -147,9 +170,10 @@ test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 �
 		expect(attempts).toBe(2);
 
 		// 다른 곳에서 실험을 보관하면 확인창을 닫고, 실험이 없다는 안내에서 다시 읽을 수 있다.
-		await review.reload();
-		await approve.click(wait);
+		await review.goto(changes);
+		await approveReview(2);
 		await expect(dialog).toBeVisible(wait);
+		expect(attempts).toBe(3);
 		const preview = await cli(repo.root, 'drop', 'draft', '--preview');
 		const token = /--confirm ([a-f0-9]{64})/.exec(preview.output)?.[1];
 		if (!token) throw new Error(preview.output);
@@ -172,9 +196,13 @@ test('합치기를 취소하고 삭제한 탭에서 컴포넌트를 복원한 �
 		await page.getByRole('button', { name: /최근 삭제/ }).click();
 		await page.getByRole('button', { name: '복원', exact: true }).click();
 		await expect(page.getByText('「카드」 슬라이드를 되돌렸습니다.', { exact: true }).first()).toBeVisible(wait);
+		const beforeLand = await repo.git('rev-parse', 'HEAD');
 		await review.reload();
-		await approve.click(wait);
+		await approveReview(3);
 		await expect(review.locator('[data-landed]')).toBeVisible(wait);
+		expect(attempts).toBe(4);
+		expect(await repo.git('rev-parse', 'HEAD')).not.toBe(beforeLand);
+		expect(JSON.parse(await readFile(file, 'utf8'))).toMatchObject(deck);
 		await expect(dialog).toHaveCount(0);
 		await review.goto(url + '/decks/book/present');
 		await expect(review.getByRole('heading', { name: '처음' })).toBeVisible(wait);

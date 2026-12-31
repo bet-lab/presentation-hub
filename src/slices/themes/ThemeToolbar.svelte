@@ -1,38 +1,70 @@
 <!-- 비교할 덱·묶음·테마·정지 자리와 보기 방식을 고른다. 고른 값은 모두 주소에 있고, 이 줄은 바꾸라고 알리기만 한다. -->
 <script lang="ts">
-	import type { Snippet } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import Columns from '@lucide/svelte/icons/columns-2';
 	import Grid from '@lucide/svelte/icons/grid-2x2';
 	import Left from '@lucide/svelte/icons/chevron-left';
 	import Right from '@lucide/svelte/icons/chevron-right';
+	import Search from '@lucide/svelte/icons/search';
 	import X from '@lucide/svelte/icons/x';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import Toolbar from '$hub-ui/parts/Toolbar.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
-	import type { comparison } from './comparison.client.ts';
+	import { statuses, type comparison } from './comparison.client.ts';
 	import type { Directory } from './comparison.svelte.ts';
+	import { advanceSlideKey, deckOptionLabel, optionLabel, type SlideKeyState, type StopPlace } from './positions.client.ts';
 	import type { ThemeMeta } from './theme.wire.ts';
 
-	let { selection, themes, directory, decks, deck, set, pair, large, total, stop, caption, usable, status, update, choose, jump, close, copyButton }: {
+	let {
+		selection, themes, directory, decks, duplicateDecks = new Set<string>(), deck, set, pair, large, total, stop, places, usable, status,
+		canFind = false, finding = false, findButton = $bindable<HTMLElement | null>(null),
+		height = $bindable(0), toolbarElement = $bindable<HTMLElement | null>(null),
+		update, choose, jump, close, toggleFind, copyButton
+	}: {
 		selection: ReturnType<typeof comparison>;
 		themes: ThemeMeta[];
 		directory: Directory | null;
 		decks: { id: string; title: string }[];
+		duplicateDecks?: ReadonlySet<string>;
 		deck: string; set: string; pair: boolean; large: boolean;
-		total: number; stop: number; caption: (index: number) => string;
+		total: number; stop: number; places: readonly StopPlace[] | null;
 		/** 견본을 보고 있고, 덱을 고르면 그 덱의 테마를 바꿀 수 있다 */
 		usable: boolean;
 		status: string;
+		canFind?: boolean;
+		finding?: boolean;
+		findButton?: HTMLElement | null;
+		height?: number;
+		toolbarElement?: HTMLElement | null;
 		update: (patch: Record<string, string | null>) => void;
 		choose: (id: string) => void;
 		jump: (index: number) => void;
 		close: () => void;
+		toggleFind?: () => void;
 		copyButton: Snippet<[ThemeMeta]>;
 	} = $props();
 	const { selected, other, choices } = $derived(selection);
 	const hint = $props.id();
+	const optionName = ({ name, status }: ThemeMeta) => status === 'retired' ? name + ' · ' + statuses.retired : name;
 	const sets = $derived([...new Set(themes.flatMap((theme) => theme.set ? [theme.set] : []))]);
+	const deckOptions = $derived(decks.map((choice) => ({
+		id: choice.id,
+		label: deckOptionLabel(choice, duplicateDecks)
+	})));
+	const selectedDeckTitle = $derived.by(() => {
+		if (!deck || !duplicateDecks.has(deck)) return undefined;
+		return deckOptions.find((choice) => choice.id === deck)?.label ?? deck;
+	});
+	let typedState: SlideKeyState | null = null;
+	let typedTimer: ReturnType<typeof setTimeout> | undefined;
+	function resetTyped() {
+		clearTimeout(typedTimer);
+		typedTimer = undefined;
+		typedState = null;
+	}
+	onDestroy(resetTyped);
+	$effect.pre(() => { void deck; void total; resetTyped(); });
 
 	/** 크게 보며 앞뒤 테마를 견줄 때 목록을 펴지 않고 바로 넘긴다. macOS 의 고르개는 위아래 화살표에 목록부터 편다. */
 	function step(event: KeyboardEvent) {
@@ -42,28 +74,51 @@
 		const next = choices[choices.indexOf(selected) + by];
 		if (next) choose(next.id);
 	}
+
+	/** 항목이 「슬라이드 N」으로 시작하므로 숫자 키 입력은 해당 슬라이드로 직접 옮긴다. */
+	function stepStop(event: KeyboardEvent) {
+		if (event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		if (!/^[0-9]$/.test(event.key)) {
+			if (!['Shift', 'Control', 'Alt', 'Meta'].includes(event.key)) resetTyped();
+			return;
+		}
+		const { target, state } = advanceSlideKey(places, total, stop, event.key, typedState);
+		clearTimeout(typedTimer);
+		typedState = state;
+		typedTimer = state ? setTimeout(resetTyped, 600) : undefined;
+		if (target === null) return;
+		event.preventDefault();
+		jump(target);
+	}
 </script>
 
 {#snippet selector()}
-	<label>테마
-		<NativeSelect aria-label="테마 선택" class={large ? 'w-56' : 'w-36 max-sm:w-32'} onkeydown={step} disabled={!choices.length} value={selected?.id} onchange={(e) => choose(e.currentTarget.value)}>
-			{#each choices as theme (theme.id)}<option value={theme.id}>{theme.name}</option>{/each}
+	<label class={large ? 'max-sm:flex-1' : undefined}>테마
+		<NativeSelect aria-label="테마 선택" class={large ? 'w-56 max-sm:w-auto max-sm:flex-1' : 'w-36 max-sm:w-32'} onkeydown={step} disabled={!choices.length} value={selected?.id} onchange={(e) => choose(e.currentTarget.value)}>
+			{#each choices as theme (theme.id)}<option value={theme.id}>{optionName(theme)}</option>{/each}
 		</NativeSelect>
 	</label>
 {/snippet}
 
-<Toolbar wrap {status} endClass="max-w-full flex-wrap gap-y-1.5 max-[23rem]:gap-x-2">
+<Toolbar wrap {status} bind:height bind:element={toolbarElement} endClass="max-w-full flex-wrap gap-y-1.5 max-[23rem]:gap-x-2 max-sm:w-full max-sm:shrink max-sm:justify-between">
 	{#if large}
-		<div class="flex min-w-0 items-center gap-1">
+		<div class="flex min-w-0 items-center gap-1 max-sm:w-full">
 			{@render selector()}
 			{#if selected}{@render copyButton(selected)}{/if}
+			{#if canFind && toggleFind}
+				<Button variant="ghost" size="icon" bind:ref={findButton} class="[@media(hover:none)]:min-w-11"
+					aria-label="테마 찾기" aria-expanded={finding} onclick={toggleFind}><Search /></Button>
+			{/if}
 		</div>
 	{:else}
-		<label>덱
-			<NativeSelect aria-label="비교할 덱" aria-describedby={usable ? hint : undefined} class={usable ? 'w-32' : 'w-44'} value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
+		<label class="max-sm:flex-1">덱
+			<NativeSelect aria-label="비교할 덱" aria-describedby={usable ? hint : undefined} title={selectedDeckTitle}
+				class={usable ? 'w-32 max-sm:w-auto max-sm:flex-1' : 'w-44 max-sm:w-auto max-sm:flex-1'} value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 				<option value="">테마 견본 덱</option>
 				{#if deck && !decks.some((d) => d.id === deck)}<option value={deck}>{deck}</option>{/if}
-				{#each decks as choice (choice.id)}<option value={choice.id}>{choice.title || choice.id}</option>{/each}
+				{#each deckOptions as choice (choice.id)}
+					{#key choice.label}<option value={choice.id}>{choice.label}</option>{/key}
+				{/each}
 			</NativeSelect>
 		</label>
 		{#if usable}<p id={hint} class="w-28 text-2xs/3.5 text-balance text-muted-foreground">덱을 고르면 그 덱에 쓸 수 있습니다</p>{/if}
@@ -82,25 +137,26 @@
 			<label>상대
 				<NativeSelect aria-label="상대 테마" class="w-36 max-sm:w-32" value={other.id} onchange={(e) => update({ other: e.currentTarget.value })}>
 					{#each choices.filter((theme) => theme !== selected) as theme (theme.id)}
-						<option value={theme.id}>{theme.name}</option>
+						<option value={theme.id}>{optionName(theme)}</option>
 					{/each}
 				</NativeSelect>
 			</label>
 		{/if}
 	{/if}
 	{#snippet end()}
-		<div class="flex items-center gap-1" role="group" aria-label="장면">
+		<div class="flex min-w-0 items-center gap-1 max-sm:w-full" role="group" aria-label="장면">
 			<!-- design-lint: arrow-only — 이전 장면 -->
-			<Button variant="outline" size="icon" aria-label="이전 장면" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
-			<NativeSelect aria-label="장면 선택" class="w-30 tabular-nums" disabled={!total} value={stop} onchange={(e) => jump(Number(e.currentTarget.value))}>
+			<Button variant="outline" size="icon" class="[@media(hover:none)]:min-w-11" aria-label="이전 장면" disabled={stop <= 0} onclick={() => jump(stop - 1)}><Left /></Button>
+			<NativeSelect aria-label="장면 선택" class={[large ? 'w-52' : 'w-48', 'max-sm:min-w-0 max-sm:flex-1 tabular-nums']}
+				disabled={!total} value={stop} onkeydown={stepStop} onblur={resetTyped} onchange={(e) => { resetTyped(); jump(Number(e.currentTarget.value)); }}>
 				{#if !total}<option value={0}>장면 없음</option>{/if}
-				{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{caption(i)} / {total}</option>{/each}
+				{#each Array.from({ length: total }, (_, i) => i) as i (i)}<option value={i}>{optionLabel(places?.[i] ?? null, i, total)}</option>{/each}
 			</NativeSelect>
 			<!-- design-lint: arrow-only — 다음 장면 -->
-			<Button variant="outline" size="icon" aria-label="다음 장면" disabled={stop >= total - 1} onclick={() => jump(stop + 1)}><Right /></Button>
+			<Button variant="outline" size="icon" class="[@media(hover:none)]:min-w-11" aria-label="다음 장면" disabled={stop >= total - 1} onclick={() => jump(stop + 1)}><Right /></Button>
 		</div>
 		{#if large}
-			<Button variant="outline" id="close-stage" onclick={close}><X />닫기</Button>
+			<Button variant="outline" id="close-stage" class="max-sm:ml-auto" onclick={close}><X />닫기</Button>
 		{:else}
 			<div role="group" aria-label="비교 방식" class="flex gap-1">
 				<ToggleButton pressed={!pair} onclick={() => update({ view: 'grid', theme: selected?.id ?? null })}><Grid />격자</ToggleButton>

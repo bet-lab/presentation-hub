@@ -1,11 +1,13 @@
 /** 실험을 합치면 라이브에서 달라지는 것을 덱과 구간으로 가른다. Git과 파일은 서버가 읽고, 여기서는 읽은 덱만 견준다. */
 import * as v from 'valibot';
-import { same } from './json.values.ts';
+import { canonical, same } from './json.values.ts';
 
 type Json = string | number | boolean | null | readonly Json[] | { [key: string]: Json };
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
 type Take = { id: string; name: string; use?: true };
-type Segment = { id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number }[]; takes?: readonly Take[] };
+type Segment = {
+	id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number; dur?: number }[]; part?: string; takes?: readonly Take[];
+};
 /** 구간이 커밋에 묶어 쓴 장면(`<장면>@<커밋>`)도 원래 장면의 이름으로 센다. */
 export const sourceScene = (scene: string): string => scene.split('@', 1)[0] ?? scene;
 type Canvas = { w: number; h: number };
@@ -13,9 +15,9 @@ type Deck = { title: string; canvas: Canvas; theme: string; segments: readonly S
 
 /** takes는 「버전」이다. 까닭이 takes 하나뿐이면 쓰지 않는 버전만 달라졌고 보이는 모습은 그대로다. */
 export type ChangeCause =
-	| 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes' | 'takes';
+	| 'props' | 'scene' | 'code' | 'theme' | 'adjust' | 'canvas' | 'beats' | 'enter' | 'source' | 'pageFrame' | 'notes' | 'takes' | 'section' | 'links' | 'marks';
 /** number는 그 덱에서의 구간 번호이고, first는 덱 전체에서 센 첫 정지 자리, count는 도착까지 센 정지 자리의 수다. */
-export type ChangeSide = { number: number; first: number; count: number; segment: Segment };
+export type ChangeSide = { number: number; first: number; count: number; segment: Segment; picture?: string };
 export type SegmentChange = {
 	id: string;
 	kind: 'changed' | 'added' | 'removed' | 'moved';
@@ -52,6 +54,9 @@ export type ChangesJson = {
 	blocks: ChangeBlock[];
 	decks: DeckChange[];
 	outside: string[];
+	/** 덱에 연결된 파일까지 합한 전체 경로와, 그중 실험을 만들 때 보충한 설정만 남은 경로다. */
+	files: string[];
+	setup: string[];
 };
 
 /** 무엇을 하면 풀리는지는 실험을 누가 맡았는지에 따라 다르다. 명령이나 실험 관리의 단추 이름을 그대로 적는다. */
@@ -99,7 +104,7 @@ type Difference = (before: Deck | null, after: Deck) => { moved: string[]; setti
 const FIELDS: [ChangeCause, string[]][] = [
 	['props', ['props']], ['scene', ['scene', 'sceneVersion', 'seed']], ['adjust', ['adjust']], ['canvas', ['canvas']],
 	['beats', ['range', 'beats']], ['enter', ['enter', 'part']], ['source', ['source']], ['pageFrame', ['pageFrame']],
-	['notes', ['notes', 'beatNotes']], ['takes', ['take', 'takes']]
+	['notes', ['notes', 'beatNotes']], ['takes', ['take', 'takes']], ['section', ['section']], ['links', ['links']], ['marks', ['marks']]
 ];
 /** 멈춤점에 적은 노트는 화면을 바꾸지 않으므로 멈춤점의 변경과 가른다. placed면 어느 멈춤점의 노트인지도 견준다. */
 function field(segment: Segment, key: string, placed = false): unknown {
@@ -230,32 +235,106 @@ export function deckChange(
 	return { ...deck, settings, theme: recolored, both, segments: shown };
 }
 
-const note = v.strictObject({
+/** 표시의 꼴만 읽고, 덱에 있는 대상인지는 각 판을 연 뒤 요청 판독기가 확인한다. */
+const positive = v.pipe(v.number(), v.finite(), v.gtValue(0));
+const origin = v.pipe(v.number(), v.finite(), v.minValue(0));
+const count = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const line = { file: v.pipe(v.string(), v.nonEmpty()), line: count };
+const object = v.strictObject({
+	name: v.pipe(v.string(), v.nonEmpty()), id: v.exactOptional(v.string()), data: v.exactOptional(v.record(v.string(), v.string())),
+	from: v.exactOptional(v.pipe(v.string(), v.startsWith('/'))),
+	code: v.exactOptional(v.strictObject({ ...line, nth: v.exactOptional(count), of: v.exactOptional(count), by: v.exactOptional(v.array(v.strictObject(line))) }))
+});
+const marks = v.pipe(v.array(v.strictObject({
+	n: v.pipe(count, v.maxValue(20)), region: v.strictObject({ x: origin, y: origin, w: positive, h: positive }), object: v.exactOptional(object)
+})), v.minLength(1), v.maxLength(20), v.check((rows) => rows.every(({ n }, i) => !i || n > rows[i - 1].n)));
+const progress = v.pipe(positive, v.maxValue(1));
+const revision = v.pipe(v.string(), v.regex(/^[a-f0-9]{40}$/));
+const generation = v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/));
+const reference = v.strictObject({
+	segment: v.string(), beat: v.exactOptional(progress), revision, generation, canvas: v.strictObject({ w: positive, h: positive }), marks
+});
+const note = v.pipe(v.strictObject({
 	deck: v.pipe(v.string(), v.maxLength(128), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)),
 	segment: v.pipe(v.string(), v.minLength(1)),
 	/** 멈춤점의 진행도이고 도착이면 null이다. */
-	beat: v.nullable(v.pipe(v.number(), v.gtValue(0), v.maxValue(1))),
+	beat: v.nullable(progress),
+	marks: v.exactOptional(marks), revision: v.exactOptional(revision), generation: v.exactOptional(generation), reference: v.exactOptional(reference),
 	text: v.pipe(v.string(), v.check((text) => text.isWellFormed() && text.trim() !== ''))
-});
+}), v.check(({ marks, reference, revision, generation, text, segment }) => {
+	if (!marks) return !reference && !revision && !generation;
+	if (!revision || !generation || (reference && reference.segment !== segment)) return false;
+	const numbers = [...marks, ...reference?.marks ?? []].map(({ n }) => n);
+	return new Set(numbers).size === numbers.length && numbers.every((n) => text.includes(String.fromCodePoint(0x245f + n)));
+}));
 const returned = v.strictObject({ notes: v.pipe(v.array(note), v.minLength(1), v.maxLength(50)) });
 export type ReturnNote = v.InferOutput<typeof note>;
 
-/** 화면이 고른 구간과 글만 받는다. 파일 이름과 요청 id는 서버가 정한다. */
+/** 화면이 고른 구간, 표시와 글만 받는다. 파일 이름과 요청 id는 서버가 정한다. */
 export function returnedNotes(raw: unknown): ReturnNote[] | null {
 	const result = v.safeParse(returned, raw);
 	return result.success ? result.output.notes : null;
 }
 
-/** lost는 화면에서 고른 구간이 실험에 없어 이웃을 가리킨다는 뜻이다. */
-export type ReturnTarget = { target: { segment: string; beat?: number }; lost: Segment | null; arrival: boolean };
+// 들어오는 전환은 움직일 때만 보인다. 같은 part의 앞 구간이 정하는 기준 시각은 따로 견준다.
+const visible = FIELDS.flatMap(([cause, keys]) => cause === 'notes' || cause === 'takes' || cause === 'enter' ? [] : keys);
 
-/** 지워진 구간은 남아 있던 덱의 차례에서 앞 구간을, 없으면 뒤 구간을 가리킨다. 가리킬 곳이 없으면 null이다. */
-export function returnTarget({ segment, beat }: ReturnNote, next: Deck, before: readonly (Deck | null)[]): ReturnTarget | null {
+/** timeline처럼 앞 멈춤점의 이동 시간만 더한다. 길이를 생략하면 그 세대의 장면이 정하므로 장면마다 쓴 횟수를 센다. */
+export function elapsedBefore(deck: Deck, index: number) {
+	const part = deck.segments[index]?.part;
+	if (part === undefined) return;
+	let duration = 0;
+	const defaults = new Map<string, number>();
+	for (let i = 0; i < index; i++) {
+		const earlier = deck.segments[i];
+		if (earlier.part !== part) continue;
+		for (const { dur } of earlier.beats) {
+			if (dur !== undefined) duration += dur;
+			else defaults.set(earlier.scene, (defaults.get(earlier.scene) ?? 0) + 1);
+		}
+	}
+	if (duration || defaults.size) return { duration, defaults: Object.fromEntries(defaults) };
+}
+
+/** 그림의 비교와 화면용 식별자에 같은 원문을 쓴다. 쪽 틀은 자기 쪽 번호와 출처만 그린다. */
+export function reviewPicture(deck: Deck, index: number): string | null {
+	const segment = deck.segments[index];
+	if (!segment) return null;
+	const numbered = read(deck, 'pageFrame') && Reflect.get(segment, 'pageFrame') !== false;
+	return canonical({
+		id: segment.id, page: numbered ? index + 1 : undefined, elapsed: elapsedBefore(deck, index),
+		settings: Object.fromEntries(DRAWN.map((key) => [key, read(deck, key)])),
+		content: Object.fromEntries(visible.map((key) => [key, field(segment, key)]))
+	});
+}
+
+/** 다른 저장이 끼어도 양쪽에서 같은 구간을 찾아 그림이 같을 때만 받는다. */
+export function sameReviewPicture(segment: string, first: Deck, next: Deck): boolean {
+	const picture = (deck: Deck) => reviewPicture(deck, deck.segments.findIndex(({ id }) => id === segment));
+	const before = picture(first);
+	return before !== null && before === picture(next);
+}
+
+/** lost는 글만 남긴 구간이 실험에 없어 이웃을 가리킨다는 뜻이다. 표시는 이웃으로 옮길 수 없다. */
+export type ReturnTarget = {
+	target: { segment: string; beat?: number; marks?: v.InferOutput<typeof marks>; reference?: Omit<v.InferOutput<typeof reference>, 'generation'> };
+	lost: Segment | null; arrival: boolean;
+};
+
+/** 표시한 구간이나 멈춤점이 없으면 null이다. 글만 남길 때에는 이전처럼 앞뒤 구간이나 도착을 가리킬 수 있다. */
+export function returnTarget({ segment, beat, marks, reference }: ReturnNote, next: Deck, before: readonly (Deck | null)[]): ReturnTarget | null {
 	const kept = next.segments.find(({ id }) => id === segment);
 	if (kept) {
 		const arrival = beat !== null && !kept.beats.some(({ at }) => at === beat);
-		return { target: { segment, ...(beat !== null && !arrival && { beat }) }, lost: null, arrival };
+		if (marks && arrival) return null;
+		const target: ReturnTarget['target'] = { segment, ...(beat !== null && !arrival && { beat }), ...(marks && { marks }) };
+		if (reference) {
+			const { revision, canvas, beat, marks } = reference;
+			target.reference = { segment, revision, canvas, ...(beat !== undefined && { beat }), marks };
+		}
+		return { target, lost: null, arrival };
 	}
+	if (marks) return null;
 	const known = before.find((deck) => deck?.segments.some(({ id }) => id === segment));
 	if (!known) return null;
 	const at = known.segments.findIndex(({ id }) => id === segment);

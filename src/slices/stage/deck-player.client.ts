@@ -156,6 +156,8 @@ export type DeckPlayer = {
 	arrival(slide: number): number | null;
 	/** 그 구간의 자리 가운데 진행도가 가장 가까운 자리. 구간이 덱에 없으면 null 이다 */
 	find(place: DeckPlace): number | null;
+	/** 그 구간이 몇 번째 슬라이드인지(1부터). 덱에 없으면 null 이다 */
+	slide(segment: string): number | null;
 	/** 지금 구간의 화면에서 걸지 못한 덧씌운 값 */
 	missing(): readonly MissingValueJson[];
 	theme(change: ThemeChange): void;
@@ -698,6 +700,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return at < 0 ? null : at;
 		},
 		find: (place) => (session === null ? null : findPlace(session.showing.timeline, place)),
+		slide: (segment) => (session?.showing.timeline.segments.findIndex(({ id }) => id === segment) ?? -1) + 1 || null,
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {

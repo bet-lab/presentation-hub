@@ -95,6 +95,16 @@ export async function saveAsset(api: string, id: string, source: Snapshot, title
 	return null;
 }
 
+/** 예제를 내 자료로 가져온다. 저장했으면 null, 아니면 화면에 보일 까닭이다. */
+export async function adoptExample(api: string, id: string, signal: AbortSignal) {
+	const response = await fetch(api.slice(0, -'/library'.length) + '/assets/' + encodeURIComponent(id) + '/example', {
+		method: 'POST', signal, headers: { 'content-type': 'application/json', 'if-none-match': '*' }, body: '{}'
+	});
+	if (response.status === 201) return null;
+	if (response.status === 412) return '같은 이름의 애셋이 이미 있습니다. 애셋 목록에서 확인하세요.';
+	return errorMessage(await response.json(), '예제를 가져오지 못했습니다.');
+}
+
 /** 역방향으로 끌어도 좌상단과 너비·높이를 원본 화소로 돌려준다. */
 export function cropRect(a: { x: number; y: number }, b: { x: number; y: number }) {
 	return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };

@@ -8,7 +8,7 @@ import { pathScopeOf, realOrSame } from './path-scope.server.ts';
 const failed = (message: string): AutoBakeResultJson => ({ ok: false, reason: 'failed', message });
 const aborted = (): AutoBakeResultJson => ({ ok: false, reason: 'aborted', message: '자동 굽기를 중단했다' });
 
-/** 서버는 Vite 나 매체 바이트를 읽지 않는다. 성공한 답에만 stagingDir 의 두 파일이 모두 완성되어 있다. */
+/** 서버는 Vite 나 매체 바이트를 읽지 않는다. 성공하면 stagingDir 에 ZIP이 있고, 크기 한도 안이면 HTML도 있다. */
 export async function runAutoBake(
 	request: AutoBakeRequestJson, signal?: AbortSignal, shutdown?: AbortSignal
 ): Promise<AutoBakeResultJson> {
@@ -31,7 +31,7 @@ export async function runAutoBake(
 	const clean = (message: string) => buildMessage(message, {
 		...scope, roots: [...scope.roots, req.stagingDir, realOrSame(req.stagingDir)]
 	});
-	if (!result.ok) return failed(clean(result.message));
+	if (!result.ok) return failed(result.timedOut ? '자동 굽기가 제한 시간을 넘겼습니다.' : clean(result.message));
 	const reply = readAutoBakeResult(result.value, req.id);
 	if (!reply || (reply.ok && reply.mediaHash !== bakeMediaHash(reply))) {
 		return failed('자동 굽기 프로세스의 답을 읽을 수 없다');

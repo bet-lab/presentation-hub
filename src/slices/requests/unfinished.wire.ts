@@ -4,7 +4,7 @@
  */
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false } };
 /** 요청이 가리키는, 지울 수 있는 자료다. scenes에는 대상으로 적은 장면과, 가리킨 물체를 그린 파일의 경로에 나오는 이름이 있다. */
-type Aim = { scenes: string[]; item?: string; set?: string };
+type Aim = { scenes: string[]; item?: string; set?: string; theme?: string };
 /** text는 요청의 글이다. 글이 없으면 파일의 경로로 부른다. */
 export type UnfinishedRequest = { text: string; target: Aim };
 
@@ -20,7 +20,7 @@ const namesIn = (file: string) => file.toLowerCase().toUpperCase().toLowerCase()
 
 /**
  * 물체를 그린 파일의 경로에 나오는 이름이다. 슬라이드를 다른 장면으로 바꾼 뒤에는 구간만으로 그 장면을 알 수 없다. 자리와 깊이를 가리지 않고
- * file 칸을 모두 본다. data는 장면이 물체에 붙인 자료라 뺀다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
+ * file 칸을 모두 본다. 자료와 라이브 참고·견본의 코드 경로는 수정할 대상에서 뺀다. 깊게 겹친 파일에서도 멈추지 않게 재귀를 쓰지 않는다.
  */
 function drawnBy(target: unknown): Set<string> {
 	const found = new Set<string>();
@@ -28,7 +28,7 @@ function drawnBy(target: unknown): Set<string> {
 	for (const value of values) {
 		if (typeof value !== 'object' || value === null) continue;
 		for (const [key, inner] of Object.entries(value)) {
-			if (key === 'data') continue;
+			if (key === 'data' || (value === target && (key === 'reference' || key === 'focus'))) continue;
 			if (key === 'file' && typeof inner === 'string') {
 				for (const name of namesIn(inner)) found.add(name);
 			} else values.push(inner);
@@ -39,9 +39,9 @@ function drawnBy(target: unknown): Set<string> {
 
 /** 대상의 꼴이 틀려도 글로 적은 칸은 그대로 센다. */
 function aimOf(target: unknown): Aim {
-	const { scene, item, set }: { scene?: unknown; item?: unknown; set?: unknown } = typeof target === 'object' && target !== null ? target : {};
+	const { scene, item, set, theme }: { scene?: unknown; item?: unknown; set?: unknown; theme?: unknown } = typeof target === 'object' && target !== null ? target : {};
 	const scenes = [...new Set([...(typeof scene === 'string' ? [scene] : []), ...drawnBy(target)])];
-	return { scenes, ...(typeof item === 'string' && { item }), ...(typeof set === 'string' && { set }) };
+	return { scenes, ...(typeof item === 'string' && { item }), ...(typeof set === 'string' && { set }), ...(typeof theme === 'string' && { theme }) };
 }
 
 export function unfinishedRequests(files: readonly File[]): { ok: true; requests: UnfinishedRequest[] } | { ok: false; path: string } {

@@ -2,6 +2,8 @@
 
 ## Write `theme.json`
 
+Preserve existing `languages` entries. Do not add this key yet.
+
 In each candidate's new `themes/<id>/theme.json`, write `v: 1`, an `id` equal to the folder name, `name`, `status: "candidate"` and `set` with the set ID. When you change an adopted theme substantially, keep the original and put its ID in the new candidate's `derivedFrom`. Do not copy a person's judgments (`marks`) over.
 
 `sources` holds the item ID as `item`, the chosen piece as `piece` when there is one, and the relationship you took as `took`. `reinterpret` holds one line each for the original value and where it came from (`from`), the decision (`how`), the value to apply (`ours`) and the reason tied to the audience (`why`). Fill both arrays. “Theme sources and status” in `presentation-hub-landing-content` has a sample file.

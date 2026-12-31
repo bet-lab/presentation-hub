@@ -189,6 +189,8 @@ export function createCaptureWindow(o: CaptureOptions): { window: DeckWindow; wa
 				const error = outcome instanceof SettleFailed
 					? failure('ready-failed', outcome.captureDetail.text)
 					: failure('ready-timeout', `${SETTLE_TIMEOUT_MS / 1000}초 안에 준비되지 않았다(${outcome.waiting.text})`);
+				const detail = outcome instanceof SettleFailed ? outcome.captureDetail : outcome.waiting;
+				if (detail.segmentId !== undefined) Object.assign(error, { segmentId: detail.segmentId });
 				ended = error;
 				// 화면을 두지 못하고 끝난 이동의 seek 는 그 까닭으로 거절한다
 				endSeek(error);

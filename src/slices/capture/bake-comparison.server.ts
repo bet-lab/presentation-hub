@@ -3,10 +3,10 @@ import { basename, join } from 'node:path';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { PixelChange } from './pixel-change.values.ts';
 
-/** 비교할 허브 문서와 빌더가 완성한 두 파일. segmentIds는 정지 자리마다 하나씩이다. */
+/** 비교할 허브 문서와 구운 파일. HTML 크기 한도를 넘으면 htmlPath가 null이다. segmentIds는 정지 자리마다 하나씩이다. */
 export type BakeComparisonInput = {
 	url: string;
-	htmlPath: string;
+	htmlPath: string | null;
 	zipPath: string;
 	diagnosticsDir: string;
 	canvas: { w: number; h: number };
@@ -38,7 +38,7 @@ export type BakeFailure = {
 	evidence: string | null;
 };
 
-/** 두 형식의 모든 자리가 안정적이고 일치해야 ok가 참이다. */
+/** 구운 형식마다 모든 자리가 안정적이고 일치해야 ok가 참이다. */
 export type BakeComparison = { ok: boolean; version: BakeVersion; checks: BakeCheck[]; failures: BakeFailure[] };
 
 /** 해독 전의 원본을 증거용으로 남겨 둔다. */

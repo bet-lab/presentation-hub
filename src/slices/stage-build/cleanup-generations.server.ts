@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { constants, linkSync, lstatSync, readdirSync, realpathSync, renameSync, rmdirSync, unlinkSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { volume } from '../../platform/volume.server.ts';
 import { withPublicationLock } from './bake-publish-lock.server.ts';
 import { ownedGeneration } from './generation-files.server.ts';
 import { directoryStamp, readHeads, usageDir } from './generation-use.server.ts';
@@ -124,7 +125,7 @@ async function matchesThumbnail(cache: string, parent: string, home: string, fil
 		for await (const chunk of handle.createReadStream({ autoClose: false })) digest.update(chunk);
 		for (const path of [cache, parent, home, file]) {
 			const stat = lstatSync(path, { bigint: true });
-			digest.update([stat.dev, stat.ino, stat.birthtimeNs].join('-'));
+			digest.update([volume(stat.dev), stat.ino, stat.birthtimeNs].join('-'));
 		}
 		const current = lstatSync(file);
 		return digest.digest('hex') === key && current.dev === stat.dev && current.ino === stat.ino &&

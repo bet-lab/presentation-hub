@@ -1,5 +1,7 @@
-import { checkRequestTarget, type RequestTargetJson } from './request.wire.ts';
-import { markedName, objectName } from './object.values.ts';
+import { checkRequestTarget, type MarkJson, type RequestTargetJson } from './request.wire.ts';
+import { canCreateRequest, type RequestState } from './request.client.ts';
+import { marksInText, nextMarkNumber } from './point-label.client.ts';
+import { markedName, markName, objectName } from './object.values.ts';
 import type { RegionJson } from './target.values.ts';
 
 export type Region = RegionJson;
@@ -7,7 +9,7 @@ export type Canvas = { w: number; h: number };
 export type Position = { segment: string; beat: number };
 export type PinTarget = Extract<RequestTargetJson, { segment: string } | { scene: string }>;
 /** 요청 목록의 상태 가운데 쓸 수 있는지를 정하는 칸이다. */
-type Access = { writable: boolean; held: boolean; loading: boolean; error: string | null };
+type Access = Pick<RequestState, 'writable' | 'canCreate' | 'held' | 'loading' | 'error'>;
 export type Saving = { writable: boolean; readOnly: boolean; error: string | null; conflict: number | null; hold: string | null; label: string };
 /** `waits`는 목록과 덱 저장이 스스로 다시 확인하는 까닭이다. 보내기로 한 요청은 풀릴 때까지 기다린다. */
 type Block = { message: string; waits: boolean };
@@ -20,7 +22,7 @@ export type Picture = {
 /** 편집기가 이미 확인한 문서와 선택을 받는다. 편집 명령이나 프레임 내부의 장면은 읽지 않는다. */
 export type PinView = {
 	workspace?: string;
-	deck: { id: string; canvas: Canvas; segments: Segment[] };
+	deck: { id: string; canvas: Canvas; segments: Segment[]; theme?: string; type?: object; pageFrame?: boolean };
 	segment: Segment | null;
 	target: Position | { segment: string; progress: number } | { segment: string; t: number } | null;
 	generation: { id: string; sceneMetas: { scenes: { id: string }[] } };
@@ -53,7 +55,7 @@ export function pinLock(list: Access | undefined, save: Saving): Block | null {
 	if (!list || list.loading) return null;
 	if (list.error) return { message: list.error, waits: list.held };
 	// 다른 덱과 함께 저장하는 동안은 곧 풀린다. 까닭을 대지 않는다.
-	if (list.writable && !save.readOnly) return null;
+	if (!save.hold && canCreateRequest(list, !save.readOnly)) return null;
 	return list.held || save.hold
 		? { message: '허브 밖에서 바뀐 파일을 확인한 뒤 남길 수 있습니다.', waits: true }
 		: { message: '읽기 전용이라 요청을 남길 수 없습니다.', waits: false };
@@ -70,10 +72,10 @@ export function pinBlock(lock: Block | null, save: Saving, offline: boolean, dra
 	return message ? { message, waits: false } : lock;
 }
 
-/** 자리가 사라지면 선택하지 않는다. 편집기의 이웃 구간·가까운 번호 보정에 넘기지 않는다. */
+/** 구간과 진행도만으로 이동한다. 예전 영역이나 글은 이동을 막지 않으며 없어진 멈춤점을 이웃으로 보정하지 않는다. */
 export function positionOfPin(view: PinView, target: RequestTargetJson): Position | null {
-	if (pinIssue(view, target)) return null;
 	if ('scene' in target) {
+		if (pinIssue(view, target)) return null;
 		const segment = view.segment?.scene === target.scene ? view.segment :
 			view.deck.segments.find((row) => row.scene === target.scene);
 		return segment ? { segment: segment.id, beat: 0 } : null;
@@ -96,12 +98,12 @@ export function atPin(view: PinView, target: RequestTargetJson) {
  * 대상과 그 안의 자리. 이름이 길면 이름만 줄여 적을 수 있게 나눈다. name은 사람이 알아볼 구간의 이름을 준다. 덱에 없는 구간처럼 이름을 모르면
  * id로 부른다.
  */
-export function pinParts(target: RequestTargetJson, name: (segment: string) => string | undefined): string[] {
+export function pinParts(target: RequestTargetJson, name: (segment: string) => string | undefined, mode?: 'heading'): string[] {
 	if ('scene' in target) return ['컴포넌트', target.scene];
 	if (!('segment' in target)) return [];
 	const { segment, beat, region, object, marks } = target;
 	const stop = beat === undefined ? '첫 장면' : Number((100 * beat).toFixed(4)) + '%에서 멈춘 장면';
-	const inside = marks ? marks.map(markedName).join(' · ') : object ? objectName(object) : region && '영역';
+	const inside = marks && mode !== 'heading' ? marks.map(markedName).join(' · ') : object ? objectName(object) : region && '영역';
 	return [name(segment) ?? segment, [stop, inside].filter(Boolean).join(' · ')];
 }
 
@@ -140,4 +142,31 @@ export function dragPin(canvas: Canvas, box: Region, action: 'draw' | 'resize' |
 	if (!dx && !dy) return adjust(canvas, box, start.x - box.x - box.w / 2, start.y - box.y - box.h / 2, false);
 	if (!dx || !dy) return null;
 	return { x: Math.min(start.x, p.x), y: Math.min(start.y, p.y), w: Math.abs(dx), h: Math.abs(dy) };
+}
+
+
+/** 현재 그림의 내용과 정지 자리다. 창의 크기나 무관한 다른 슬라이드의 편집은 포함하지 않는다. */
+export function pinPictureKey(view: PinView) {
+	const { deck, segment, workspace, generation } = view;
+	return JSON.stringify([workspace, deck.id, deck.canvas, deck.theme, deck.type, deck.pageFrame, generation.id, segment, stopOf(view)]);
+}
+
+/** 커서의 선택 글을 번호로 바꾼다. 같은 물체를 거듭 가리키면 번호를 되쓰고, 다시 고르기는 글을 유지한다. */
+export function insertPin(
+	{ text, marks }: { text: string; marks: readonly MarkJson[] }, place: Omit<MarkJson, 'n'>, start: number, end: number, replace?: number
+) {
+	if (replace && marks.some(({ n }) => n === replace && text.includes(markName(n)))) {
+		return { text, caret: end, n: replace, marks: marks.map((mark) => mark.n === replace ? { ...place, n: replace } : mark) };
+	}
+	const before = text.slice(0, start), after = text.slice(end);
+	const rest = before + after;
+	const same = place.object && marksInText(text, marks).find(({ object, region }) =>
+		JSON.stringify([object, region]) === JSON.stringify([place.object, place.region]));
+	const n = same?.n ?? nextMarkNumber(rest);
+	if (n === null) return null;
+	const other = marksInText(rest, marks).filter((one) => one.n !== n);
+	return {
+		text: before + markName(n) + after, caret: start + 1, n,
+		marks: [...other, { ...place, n }].sort((a, b) => a.n - b.n)
+	};
 }

@@ -1,5 +1,6 @@
 /** 쓰기 큐 안에서 허가와 앞선 쓰기의 복구를 마친 호출자가 실행하는 동기화·공유 연산. */
 import { readHead } from './checkout.server.ts';
+import { missingFinalThemes } from './theme-check.server.ts';
 import { logFailure } from './failure-log.server.ts';
 import { readExperiment } from './land-merge.server.ts';
 import { landCommit, type LandPorts, type LandReport } from './land.server.ts';
@@ -15,6 +16,7 @@ export { listShared, type SharedRef, type SyncTarget } from './sync-refs.server.
 export type SyncObject = { sha256: string; size: number; type: string };
 export type SyncMedia = {
 	readRequests?: RequestPorts['read'];
+	sameRequest?: RequestPorts['sameRequest'];
 	/** carried는 커밋이 바이트까지 담은 매체의 해시와 크기다. 나를 목록에서 뺀다. */
 	plan: (
 		files: readonly MediaFile[], library: readonly MediaFile[], decks: readonly MediaFile[], themes: readonly MediaFile[],
@@ -57,6 +59,7 @@ export type SyncPorts<C extends { commit: string }> = {
 };
 
 export type SyncReport = {
+	finalTheme?: { id: string; theme: string };
 	state: 'disabled' | 'synced' | 'stopped' | 'unpublished';
 	stage: 'disabled' | 'fetch' | 'download' | 'land' | 'conflict' | 'upload' | 'push' | 'share' | 'open' | 'delete' | 'done';
 	problem: Exclude<LandReport['problem'], 'warning'> | 'fetch' | 'metadata' | 'requests' | MediaProblem | 'experiment' | 'changed' | 'push' | 'unknown' | 'ahead';
@@ -87,12 +90,12 @@ const liveHead = async (site: SyncSite) => (await readHead(site)).text;
 
 /** base는 이 커밋을 받을 쪽이 이미 가진 판이다. 요청을 읽을 줄 모르는 조립에서는 요청이 있는 커밋을 옮기지 않는다. */
 async function blockedRequests(
-	site: SyncSite, { readRequests }: SyncMedia, files: Awaited<ReturnType<typeof readTransferFiles>>, commit: string, base: string | null
+	site: SyncSite, { readRequests, sameRequest }: SyncMedia, files: Awaited<ReturnType<typeof readTransferFiles>>, commit: string, base: string | null
 ) {
 	if (!files.requests.length) return [];
 	if (!readRequests) return files.requests.map(({ path }) => path);
 	const rows = await readRequests(null, files);
-	const issues = await introducedRequestIssues(files.requests, rows, readRequests, async () => ({ site, commit, base }));
+	const issues = await introducedRequestIssues(files.requests, rows, readRequests, async () => ({ site, commit, base }), sameRequest);
 	return issues.map(issueLine);
 }
 
@@ -181,6 +184,15 @@ async function synchronize<C extends { commit: string }>(
 			// 준비하지 못한 작업 공간은 이름을 노출하지 않는다.
 		}
 		return stop(at, 'conflict', 'experiment');
+	}
+	// 적용 전 검사를 끝내지 못했다. 게시 준비 실패나 내용 거절에는 이 신호가 없다.
+	if (report.problem === 'prepare' && report.interruption) return stop(at, 'land', 'prepare', 'next');
+	// 검사에서 거절된 커밋의 식별자만 다시 읽는다. 진단을 만들 수 없어도 검사를 통과한 것으로 보지 않는다.
+	if (report.problem === 'validation' && report.commit) {
+		const [missing] = await missingFinalThemes({ site, commit: report.commit, base: report.expected }, { remote: at.remote }).catch(() => []);
+		if (missing?.theme && /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(missing.theme)) {
+			return { ...stop(at, 'land', 'validation'), finalTheme: { id: missing.id, theme: missing.theme } };
+		}
 	}
 	// 동기화는 실험 확인을 요청하지 않는다. 알 수 없는 응답으로는 올리지 않는다.
 	if (report.problem) return stop(at, 'land', report.problem === 'warning' ? 'unknown' : report.problem);

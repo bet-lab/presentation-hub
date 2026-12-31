@@ -114,13 +114,31 @@ const COLS = 'cols 는 두 단의 비율 [왼쪽, 오른쪽] 이고 저마다 1 
 const Shift = between(-2560, 2560, MOVE);
 const Share = between(1, 99, COLS);
 
+const PlaceEntries = {
+	at: v.pipe(v.string(AT), v.check((at) => POINTER.test(at) || CHILD_ORDER.test(at), AT)),
+	text: v.optional(v.pipe(v.string(TEXT), v.check((text) => text.trim() !== '' && [...text].length <= 80, TEXT))),
+	tag: v.optional(v.pipe(v.string(TAG), v.regex(/^[a-z][a-z0-9-]*$/i, TAG))),
+	of: v.optional(v.pipe(v.number('of 는 같은 부모 안에서 태그가 같은 요소의 수다'), v.safeInteger('of 는 0 이상의 정수다'), v.minValue(0, 'of 는 0 이상의 정수다')))
+};
+
+// 링크와 요소 조정은 같은 단서로 요소를 찾는다.
+function placeIssues(item: { at: string; tag?: string; of?: number }): ValueIssue[] {
+	const issues: ValueIssue[] = [];
+	const at = (key: 'tag' | 'of', input: unknown, message: string): void => {
+		issues.push({ message, input, path: [{ type: 'unknown', origin: 'value', input: item, key, value: input }] });
+	};
+	if (POINTER.test(item.at)) {
+		for (const key of ['tag', 'of'] as const) {
+			if (item[key] !== undefined) at(key, item[key], `칸의 자리로 적은 항목에는 ${key} 를 적지 않는다`);
+		}
+	} else if (CHILD_ORDER.test(item.at) && item.tag === undefined) at('tag', undefined, TAG);
+	return issues;
+}
+
 const ItemShape = v.pipe(
 	v.strictObject(
 		{
-			at: v.pipe(v.string(AT), v.check((at) => POINTER.test(at) || CHILD_ORDER.test(at), AT)),
-			text: v.optional(v.pipe(v.string(TEXT), v.check((text) => text.trim() !== '' && [...text].length <= 80, TEXT))),
-			tag: v.optional(v.pipe(v.string(TAG), v.regex(/^[a-z][a-z0-9-]*$/i, TAG))),
-			of: v.optional(v.pipe(v.number('of 는 같은 부모 안에서 태그가 같은 요소의 수다'), v.safeInteger('of 는 0 이상의 정수다'), v.minValue(0, 'of 는 0 이상의 정수다'))),
+			...PlaceEntries,
 			font: v.optional(FontShape),
 			size: v.optional(between(4, 400, '글자 크기(size)는 4 이상 400 이하의 px 이다')),
 			weight: v.optional(WeightShape),
@@ -135,16 +153,7 @@ const ItemShape = v.pipe(
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;
 		const item = dataset.value;
-		const at = (key: 'tag' | 'of', input: unknown, message: string): void =>
-			addIssue({ message, input, path: [{ type: 'unknown', origin: 'value', input: item, key, value: input }] });
-		if (POINTER.test(item.at)) {
-			for (const key of ['tag', 'of'] as const) {
-				if (item[key] !== undefined) at(key, item[key], `칸의 자리로 적은 항목에는 ${key} 를 적지 않는다`);
-			}
-		} else if (CHILD_ORDER.test(item.at) && item.tag === undefined) {
-			// input 이 없으면 shapeIssue 가 "꼭 적는 열쇠가 없다"로 적는다
-			at('tag', undefined, TAG);
-		}
+		for (const found of placeIssues(item)) addIssue(found);
 		if (LOOKS.every((key) => item[key] === undefined)) addIssue({ message: `덧씌울 값이 없다. ${LOOKS.join('·')} 가운데 하나 이상을 적거나 항목을 지운다` });
 	})
 );
@@ -289,6 +298,70 @@ const RangeShape = v.pipe(
 	v.check(([start, end]) => !(ProgressRange.parse(start, end) instanceof InvalidValue), RANGE)
 );
 
+// ---------- 먼저 읽고 보존하는 선택 열쇠 ----------
+
+const nonBlank = (message: string) => v.pipe(v.string(message), v.check((text) => text.trim() !== '', message));
+const nonEmptyList = <T extends v.GenericSchema>(item: T, name: string) => {
+	const message = `${name} 는 비지 않은 배열이다. 항목이 없으면 열쇠를 지운다`;
+	return v.pipe(v.array(item, message), v.minLength(1, message));
+};
+const distinctIds = (rows: { id: string }[]) => new Set(rows.map(({ id }) => id)).size === rows.length;
+const Names = { id: nonBlank('id 는 비지 않은 글이다'), name: nonBlank('name 은 비지 않은 글이다') };
+const Sections = v.pipe(
+	nonEmptyList(v.strictObject(Names, '구역에는 id와 name을 적는다'), 'sections'),
+	v.check((rows) => distinctIds(rows), '같은 구역 id를 두 번 적지 않는다')
+);
+const SegmentRef = nonBlank('구간 id는 비지 않은 글이다');
+const Runs = v.pipe(
+	nonEmptyList(v.strictObject({
+		...Names,
+		segments: v.pipe(nonEmptyList(SegmentRef, 'segments'), v.check((ids) => new Set(ids).size === ids.length, '같은 구간을 두 번 적지 않는다'))
+	}, '발표 구성에는 id와 name, segments를 적는다'), 'runs'),
+	v.check((rows) => distinctIds(rows), '같은 발표 구성 id를 두 번 적지 않는다')
+);
+const FOOTER = '바닥글에는 text와 date 가운데 하나 이상을 비지 않은 글로 적는다';
+const Footer = v.pipe(v.strictObject({ text: v.optional(nonBlank(FOOTER)), date: v.optional(nonBlank(FOOTER)) }, FOOTER), filled(FOOTER));
+const PAGE = '첫 쪽 번호는 1 이상의 정수다';
+const Address = v.pipe(v.string('url은 글이다'), v.check((url) => {
+	const parsed = URL.parse(url);
+	return url.trim() === url && parsed !== null && ['http:', 'https:'].includes(parsed.protocol);
+}, '앞뒤 공백 없이 http, https 주소만 쓸 수 있다'));
+const TARGET = '링크 대상에는 구간 id(segment)나 주소(url) 하나만 적는다';
+const SegmentTarget = v.strictObject({ segment: SegmentRef }, TARGET);
+const AddressTarget = v.strictObject({ url: Address }, TARGET);
+// union으로 한꺼번에 검사하면 새 열쇠가 있는 자리와 잘못 적은 주소를 구분할 수 없다.
+const Destination = v.lazy((input: unknown) => {
+	if (!isObject(input)) return v.never(TARGET);
+	if (!Object.hasOwn(input, 'url')) return SegmentTarget;
+	return Object.hasOwn(input, 'segment') ? v.never(TARGET) : AddressTarget;
+});
+const Link = v.pipe(
+	v.strictObject({ ...PlaceEntries, to: v.optional(Destination) }, '링크에는 자리(at)를 적고 대상(to)은 생략할 수 있다'),
+	v.rawCheck(({ dataset, addIssue }) => {
+		if (dataset.typed) for (const found of placeIssues(dataset.value)) addIssue(found);
+	})
+);
+const Links = v.pipe(nonEmptyList(Link, 'links'), v.check((links) => {
+	const keys = links.map(({ at, text, tag, of }) => JSON.stringify([at, text, tag, of]));
+	return new Set(keys).size === keys.length;
+}, '같은 자리에 링크를 두 번 적지 않는다'));
+
+const NTH = '같은 글의 차례는 2 이상의 정수다. 첫째는 nth를 생략한다';
+const FIELD = '글 칸은 /로 시작하는 JSON 포인터로 적는다';
+const Mark = v.pipe(
+	v.strictObject({
+		at: v.pipe(v.string(FIELD), v.regex(POINTER, FIELD)), text: nonBlank('강조할 글은 비어 있거나 공백뿐일 수 없다'),
+		nth: v.optional(v.pipe(v.number(NTH), v.safeInteger(NTH), v.minValue(2, NTH))),
+		bold: v.optional(v.literal(true, 'bold에는 true만 적는다')), accent: v.optional(v.literal(true, 'accent에는 true만 적는다'))
+	}, '강조할 글 칸과 글, 강조 방법을 적는다'),
+	v.check(({ bold, accent }) => bold === true || accent === true, 'bold와 accent 가운데 하나 이상을 적는다')
+);
+// 글을 밖에서 고칠 수 있어 칸과 글이 지금도 있는지, 다른 강조와 겹치는지는 그릴 때만 본다.
+const Marks = v.pipe(nonEmptyList(Mark, 'marks'), v.check((marks) => {
+	const keys = marks.map(({ at, text, nth }) => JSON.stringify([at, text, nth]));
+	return new Set(keys).size === keys.length;
+}, '같은 칸의 같은 글과 차례를 두 번 적지 않는다'));
+
 /** 모습의 열쇠. 구간이 쓰는 모습과 쓰지 않는 버전이 같은 규칙을 따른다 */
 const LookEntries = {
 	scene: Named(
@@ -308,7 +381,9 @@ const LookEntries = {
 		v.literal(false, '구간의 pageFrame 에는 false 만 적는다(이 구간에서 쪽 틀을 끈다). 쪽 틀을 켜는 것은 덱의 pageFrame 이다')
 	),
 	canvas: v.optional(SegmentCanvasShape),
-	adjust: v.optional(AdjustShape)
+	adjust: v.optional(AdjustShape),
+	links: v.optional(Links),
+	marks: v.optional(Marks)
 };
 
 // ---------- 구간의 버전 ----------
@@ -344,7 +419,7 @@ const UsedTakeShape = v.strictObject(
 const KeptTakeShape = v.pipe(
 	v.strictObject(
 		{ ...TakeEntries, ...LookEntries, at: v.optional(v.pipe(v.string(TAKE_AT), v.regex(/^[0-9a-f]{40}$/, TAKE_AT))) },
-		'버전은 객체다. 쓰는 버전은 id·name·made·why·pair 와 "use": true 를, 쓰지 않는 버전은 use 대신 at 과 모습(구간의 열쇠에서 id·part·takes 를 뺀 것)을 적는다'
+		'버전은 객체다. 쓰는 버전은 id·name·made·why·pair 와 "use": true 를, 쓰지 않는 버전은 use 대신 at 과 모습(구간의 열쇠에서 id·part·section·take·takes 를 뺀 것)을 적는다'
 	),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;
@@ -393,11 +468,12 @@ const SegmentShape = v.pipe(
 		{
 			id: Named(SegmentId.parse, '구간 id 는 비지 않은 글이다'),
 			...LookEntries,
+			section: v.optional(Names.id),
 			part: v.optional(Named(PartName.parse, 'part 는 비지 않은 글이다')),
 			take: v.optional(v.pipe(v.string(TAKE_ID), v.minLength(1, TAKE_ID))),
 			takes: v.optional(TakesShape)
 		},
-		'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·notes·source·pageFrame·canvas·adjust·take·takes 다'
+		'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·section·notes·source·pageFrame·canvas·adjust·links·marks·take·takes 다'
 	),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;
@@ -428,19 +504,24 @@ const DeckShape = v.strictObject(
 		derivedFrom: v.optional(Named(DeckId.parse, `derivedFrom 은 원본 덱의 id 다. ${DECK_ID}`)),
 		pageFrame: v.optional(v.boolean('쪽 틀(pageFrame)은 true 나 false 다. true 면 구간마다 쪽 번호와 출처 줄을 그린다')),
 		type: v.optional(TypeShape),
+		language: v.optional(v.picklist(['ko', 'en', 'mixed'], '덱의 언어는 ko, en, mixed 가운데 하나다')),
+		sections: v.optional(Sections),
+		runs: v.optional(Runs),
+		footer: v.optional(Footer),
+		firstPage: v.optional(v.pipe(v.number(PAGE), v.safeInteger(PAGE), v.minValue(1, PAGE))),
 		segments: v.array(SegmentShape, 'segments 는 구간의 배열이다. 구간이 없으면 [] 로 둔다')
 	},
-	'덱은 객체다. 열쇠는 v·id·title·canvas·theme·derivedFrom·pageFrame·type·segments 다'
+	'덱은 객체다. 열쇠는 v·id·title·canvas·theme·derivedFrom·pageFrame·type·language·sections·runs·footer·firstPage·segments 다'
 );
 
-type ReadDeckJson = v.InferOutput<typeof DeckShape>;
+export type ReadDeckJson = v.InferOutput<typeof DeckShape>;
 type ReadSegmentJson = ReadDeckJson['segments'][number];
 
 /** valibot 이 찾은 것을 deck-shape 로 옮긴다. 없는 열쇠와 모르는 열쇠는 그 자리를 가리켜 따로 말한다 */
 const shapeIssue = (found: v.BaseIssue<unknown>): Issue => {
 	const steps = (found.path ?? []).map((item) => (typeof item.key === 'string' || typeof item.key === 'number' ? item.key : String(item.key)));
 	const last = steps[steps.length - 1];
-	if (found.expected === 'never') return issue('deck-shape', steps, `모르는 열쇠다: ${String(last)}. ${found.message}`);
+	if (found.type === 'strict_object' && found.expected === 'never') return issue('deck-shape', steps, `지원하지 않는 항목(${String(last)})입니다. 허브를 업데이트한 뒤 다시 여세요.`);
 	if (found.input === undefined && last !== undefined) return issue('deck-shape', steps, `꼭 적는 열쇠가 없다: ${String(last)}`);
 	return issue('deck-shape', steps, found.message);
 };

@@ -48,12 +48,12 @@ export async function requestsFromFolder(
 
 /** 이 판이 새로 들인 문제만 돌려준다. 위치만 반영 명령에 보내고, 라이브러리 경로는 공통 검사에서 보고한다. */
 export async function requestIssues(
-	root: string, known: SourceIssue[], ports: Pick<RequestPorts, 'folder' | 'read'>,
+	root: string, known: SourceIssue[], ports: Pick<RequestPorts, 'folder' | 'read' | 'sameRequest'>,
 	history: () => Promise<RequestHistory | null>, report?: (issue: string) => void
 ) {
 	if (known.length) return known;
 	const { requests, rows } = await ports.folder(null, root);
-	const issues = await introducedRequestIssues(requests, rows, ports.read, history);
+	const issues = await introducedRequestIssues(requests, rows, ports.read, history, ports.sameRequest);
 	for (const issue of issues) {
 		if (issue.file.startsWith('decks/')) report?.(issueLine(issue));
 	}

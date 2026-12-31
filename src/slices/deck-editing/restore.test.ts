@@ -157,3 +157,11 @@ describe('이어진 구간 하나를 지난 판으로', () => {
 		expect(back(then, 'b', other)).toEqual(['linked-segment']);
 	});
 });
+
+it('한 장만 되돌리면 지금 구역에 남고 지금 구역이 없으면 지난 구역을 붙이지 않는다', () => {
+	const then = deck([segment('a', { section: 'past', notes: '예전' })]);
+	for (const now of [segment('a', { section: 'now' }), segment('a')]) {
+		expect(one(deck([now]), then, 'a').segments).toEqual([{ ...now, notes: '예전' }]);
+	}
+	expect(one(deck([segment('b')]), then, 'a').segments[0]).toEqual(then.segments[0]);
+});

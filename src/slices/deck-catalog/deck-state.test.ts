@@ -3,7 +3,9 @@ import { showGrid, showTable } from './deck-table-harness.client.ts';
 import { DeckSort } from './list-view.values.ts';
 import type { DeckBakeJson, DeckListJson } from './list.wire.ts';
 
-vi.mock('$app/paths', () => ({ resolve: (path: string) => path }));
+vi.mock('$app/paths', () => ({
+	resolve: (path: string, params?: { id: string }) => path.replace('/(hub)/(live)', '').replace('[id]', params?.id ?? '')
+}));
 
 const row = (id: string, state?: DeckBakeJson['state'], segmentCount = 3): DeckListJson['decks'][number] => ({
 	id, title: id + ' 발표', canvas: { w: 1280, h: 720 }, theme: 'default', segmentCount, warnings: [],
@@ -71,7 +73,10 @@ it('표에는 id 와 비율, 판정이 그대로 있고 테마는 이름으로 �
 
 it.each(['카드', '표', '휴대폰의 표'] as const)('검사 중과 실패, 남은 자리 표시는 어디서나 글과 표시로 보인다: %s', (form) => {
 	const failed = row('failed', 'failed');
-	open(form, listOf(row('checking', 'checking'), { ...failed, bake: { input: 'x', state: 'failed', different: [3, 12], unchecked: [20] } }, row('placeholder', 'placeholder')));
+	open(form, listOf(row('checking', 'checking'), { ...failed, bake: { input: 'x', state: 'failed', different: [3, 4], unchecked: [5], places: [
+		{ reason: 'different', segment: 'two', beat: 1, label: '2번 슬라이드의 2·3번째 장면' },
+		{ reason: 'unchecked', segment: 'three', beat: 0, label: '3번 슬라이드' }
+	] } }, row('placeholder', 'placeholder')));
 	const words = { checking: '검사 중', failed: '검사 실패', placeholder: '비워 둔 칸이 남아 있습니다' };
 	for (const [id, label] of Object.entries(words)) {
 		const status = deck(id)?.querySelector('[role="status"]');
@@ -80,5 +85,7 @@ it.each(['카드', '표', '휴대폰의 표'] as const)('검사 중과 실패, �
 		expect(status?.classList.contains('sr-only'), label).toBe(false);
 	}
 	const numbers = deck('failed')?.querySelector('[role="status"]')?.textContent.replace(/\s+/g, ' ');
-	expect(numbers).toContain('다르게 그려진 장면 3, 12번 확인하지 못한 장면 20번');
+	expect(numbers).toContain('다르게 그려진 곳 2번 슬라이드의 2·3번째 장면');
+	expect(numbers).toContain('확인하지 못한 곳 3번 슬라이드');
+	expect(deck('failed')?.querySelector('[role="status"] a')?.getAttribute('href')).toBe('/decks/failed/edit?segment=two&beat=1');
 });

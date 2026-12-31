@@ -5,19 +5,21 @@ import { canonical } from './edit.values.ts';
 type Segment = { id: string; take?: unknown; takes?: unknown };
 type Deck = { segments: readonly Segment[] };
 
-export type DeckSetting = 'title' | 'canvas' | 'theme' | 'derivedFrom' | 'pageFrame' | 'type';
+export type DeckSetting = keyof typeof SETTINGS;
 /** changed 는 어디든 달라진 구간이다. 그 가운데 버전이 달라진 구간이 있을 때만 takes 를 둔다. look 은 쓰는 버전의 모습도 달라졌는지다 */
 export type DeckDifference = {
 	added: string[]; removed: string[]; changed: string[]; moved: string[]; settings: DeckSetting[]; takes?: { id: string; look: boolean }[];
 };
 
 /** 덱 파일의 차례와 확인 창에 적는 이름 */
-const SETTINGS = new Map<DeckSetting, string>([
-	['title', '덱 제목'], ['canvas', '화면 비율'], ['theme', '테마'], ['derivedFrom', '원본 덱'],
-	['pageFrame', '쪽 번호와 출처 표시'], ['type', '덱 전체 글자']
-]);
+const SETTINGS = {
+	title: '덱 제목', canvas: '화면 비율', theme: '테마', derivedFrom: '원본 덱', pageFrame: '쪽 번호와 출처 표시', type: '덱 전체 글자',
+	language: '언어', sections: '구역', runs: '발표 구성', footer: '바닥글', firstPage: '첫 쪽 번호'
+};
+const isSetting = (key: string): key is DeckSetting => Object.hasOwn(SETTINGS, key);
+const keys = Object.keys(SETTINGS).filter(isSetting);
 /** 덱 설정 하나를 부르는 이름. 모르는 설정은 받은 그대로다 */
-export const settingName = (key: string): string => [...SETTINGS].find(([known]) => known === key)?.[1] ?? key;
+export const settingName = (key: string): string => isSetting(key) ? SETTINGS[key] : key;
 /** 그 이름을 이어 적는다 */
 export const settingNames = (settings: readonly DeckSetting[], by: string) => settings.map(settingName).join(by);
 const LINES = 5;
@@ -56,7 +58,7 @@ export function deckDifference(before: Deck | null, after: Deck): DeckDifference
 		changed: stayed.filter((row) => row.changed).map(({ id }) => id),
 		moved: stayed.filter(({ at }) => moved.has(at)).map(({ id }) => id),
 		// Deck은 구간만 적은 꼴이라 덱의 설정은 이름으로 읽는다
-		settings: [...SETTINGS.keys()].filter((key) => canonical(Reflect.get(before, key)) !== canonical(Reflect.get(after, key))),
+		settings: keys.filter((key) => canonical(Reflect.get(before, key)) !== canonical(Reflect.get(after, key))),
 		...(takes.length ? { takes } : {})
 	};
 }

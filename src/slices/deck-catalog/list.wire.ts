@@ -27,8 +27,10 @@ export function readPdfMissing(raw: unknown) {
 export type DeckBakeJson = {
 	input: string;
 	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
+	html?: 'too-large';
 	different: number[];
 	unchecked?: number[];
+	places?: v.InferOutput<typeof BakePlace>[];
 };
 
 /** 발표자 보기가 노트를 저장한 뒤 두 창의 판을 대조하는 값. 노트 원문은 목록에 싣지 않는다. */
@@ -66,11 +68,17 @@ const StopNumbers = v.pipe(
 	v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 	v.check((numbers) => numbers.every((n, i) => n > (numbers[i - 1] ?? 0)))
 );
+const BakePlace = v.object({
+	reason: v.picklist(['different', 'unchecked']), segment: v.pipe(v.string(), v.nonEmpty()),
+	beat: v.pipe(v.number(), v.safeInteger(), v.minValue(0)), label: v.pipe(v.string(), v.nonEmpty())
+});
 const BakeShape = v.pipe(v.object({
 	input: v.string(),
 	state: v.picklist(['checking', 'ready', 'failed', 'placeholder', 'empty']),
+	html: v.optional(v.literal('too-large')),
 	different: StopNumbers,
-	unchecked: v.optional(StopNumbers)
+	unchecked: v.optional(StopNumbers),
+	places: v.optional(v.array(BakePlace))
 }), v.check(({ state, different, unchecked }) => {
 	if (!unchecked?.length) return true;
 	const known = new Set(different);

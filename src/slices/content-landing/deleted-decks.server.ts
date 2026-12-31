@@ -15,7 +15,7 @@ const itemFolder = (name: string) => /^(?:decks|finals)\/[^/]+(?=\/)/.exec(name)
 const itemFile = (name: string) => /^(?:decks\/[^/]+\/deck|finals\/[^/]+\/final)\.json$/.test(name);
 
 /** 비어 있거나 Git에서 무시하는 파일만 든 폴더도 기존 덱의 자리다. */
-export function available(root: string, id: string, folder: 'decks' | 'finals' = 'decks') {
+export function available(root: string, id: string, folder: 'decks' | 'finals' | 'themes' = 'decks') {
 	const items = join(root, folder);
 	const parent = lstatSync(items, { throwIfNoEntry: false });
 	return !parent || (parent.isDirectory() && !lstatSync(join(items, id), { throwIfNoEntry: false }));
@@ -23,6 +23,16 @@ export function available(root: string, id: string, folder: 'decks' | 'finals' =
 
 /** Finder는 폴더를 열기만 해도 이 파일을 남긴다. 같은 이름의 폴더와 링크는 사람이 만든 것이다. */
 const finderFile = (dir: string, name: string) => name === '.DS_Store' && lstatSync(join(dir, name)).isFile();
+
+const isFolder = (path: string) => !!lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
+
+/** 지운 덱을 되돌릴 자리인지 본다. 폴더가 남았어도 든 것이 없으면 덮을 것이 없다. decks나 그 폴더가 링크면 저장소 밖일 수 있어 따라가지 않는다. */
+export function vacant(root: string, id: string): boolean {
+	if (available(root, id)) return true;
+	const items = join(root, 'decks');
+	const folder = join(items, id);
+	return isFolder(items) && isFolder(folder) && readdirSync(folder).every((name) => finderFile(folder, name));
+}
 
 /** Finder 등이 만든 한글 이름은 디스크에는 풀어 적은 꼴(NFD)로, Git에는 완성형(NFC)으로 남는다. 두 쪽을 완성형으로 견준다. */
 const nfc = (name: string) => name.normalize('NFC');
@@ -93,9 +103,10 @@ function emptiedFolders(record: WriteRecord, tree: Tree): [string, WritePath][] 
 	for (const path of record.paths) {
 		if (tree.has(path.text)) continue;
 		if (/^decks\/[^/]+\/requests\/[^/]+$/.test(path.text)) emptied.set(dirname(path.text), path);
-		// 장면 폴더에는 하위 폴더가 있을 수 있다. scenes 자체는 남긴다.
-		let child: WritePath | null = /^scenes\/[^/]+\//.test(path.text) ? path : null;
-		while (child && dirname(child.text) !== 'scenes') {
+		// 장면·테마 안의 하위 폴더도 걷되 맨 위 뿌리는 남긴다.
+		const root = /^(scenes|themes)\/[^/]+\//.exec(path.text)?.[1];
+		let child: WritePath | null = root ? path : null;
+		while (child && dirname(child.text) !== root) {
 			emptied.set(dirname(child.text), child);
 			child = WritePath.parse(dirname(child.text));
 		}

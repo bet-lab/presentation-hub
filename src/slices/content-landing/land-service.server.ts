@@ -83,7 +83,7 @@ function result(report: LandReport, managed: boolean): Response {
 		case 'validation': return reject(422, problem, [
 			'실험을 합친 내용이 검사를 통과하지 못했습니다.', ...(report.issues ?? [])
 		].join('\n'));
-		case 'prepare': return reject(409, problem, '검사한 세대를 게시할 준비를 마치지 못했습니다.');
+		case 'prepare': return reject(409, problem, report.interruption ?? '검사한 세대를 게시할 준비를 마치지 못했습니다.');
 		case 'apply': return reject(409, problem, '라이브에 적용하지 못했습니다. 현재 커밋을 확인하세요.');
 		case 'external': return reject(409, problem, head === report.commit
 			? '라이브 커밋은 이동했지만 게시 전에 파일이 다시 바뀌었습니다. 변경을 검토하세요.'

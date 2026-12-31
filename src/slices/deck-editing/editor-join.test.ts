@@ -299,6 +299,17 @@ describe('다른 곳과 겹친 편집을 고른 탭', () => {
 		expect(t.requests.filter(({ method }) => method === 'PUT')).toHaveLength(cause === '앞 저장 결과' ? 1 : 0);
 	});
 
+	it('합친 판의 검사가 중단됐으면 저장되지 않은 까닭을 알리고 내 편집을 보존한다', async () => {
+		const { t, number, key } = await conflict();
+		const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+		t.responses.push(Response.json({ code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }, { status: 424 }));
+		expect(t.resolveConflict(number, new Map([[key, 'theirs']]))).toBeNull();
+		expect(await t.actions.saved(new AbortController().signal)).toBe(false);
+		expect(t.state.save.error).toBe('고친 내용은 화면에 남아 있습니다. ' + reason);
+		expect(t.requests.at(-1)?.method).toBe('PUT');
+		expect(t.titles).toBe('가b다d');
+	});
+
 	it('합친 판의 저장 응답을 잃으면 다시 읽은 원문으로만 확인한다', async () => {
 		const { t, number, key } = await conflict();
 		const result = titled('가BCd');
@@ -1939,4 +1950,16 @@ describe('응답이 끊긴 요청의 뒤늦은 저장', () => {
 		await pick(t, 'c', 'e');
 		expect(t.sent).toEqual(titled('ab다d'));
 	});
+});
+
+it('내가 편집한 중에 새 설정만 바뀌면 함께 담았다고 알리고 저장·실행 취소 뒤에도 남긴다', async () => {
+	const t = await tab();
+	t.write('c', '내');
+	const outside = { ...deck('abcd'), language: 'en' as const, footer: { text: '첫 발표' }, firstPage: 2 };
+	await t.outside(outside, 'b');
+	expect(t.merged).toHaveBeenCalledWith('다른 곳에서 바뀐 것을 함께 담았습니다. 언어, 바닥글, 첫 쪽 번호 바뀜');
+	await t.save('c');
+	expect(t.sent).toEqual({ ...outside, segments: titled('ab내d').segments });
+	expect(t.step('undo')).toBe(true);
+	expect(t.view.deck).toEqual(outside);
 });

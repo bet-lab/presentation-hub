@@ -95,6 +95,8 @@ it('중단·충돌·복구와 올리지 못한 커밋은 다음 행동을 구분
 		[{ state: 'disabled', stage: 'disabled', problem: null, retry: 'none', head: null, remote: null }, '설정'],
 		[{ state: 'stopped', stage: 'conflict', problem: 'merge', retry: 'land', experiment: 'sync-a' }, 'hub try sync-a'],
 		[{ state: 'stopped', stage: 'land', problem: 'recovery', retry: 'recover' }, '복구'],
+		[{ state: 'stopped', stage: 'land', problem: 'prepare', retry: 'next' }, '다음 자동 동기화에서 다시 시도합니다.'],
+		[{ state: 'stopped', stage: 'land', problem: 'validation', retry: 'manual' }, '문제를 고친 뒤 hub sync를 다시 실행하세요.'],
 		[{ state: 'unpublished', stage: 'upload', problem: 'offline', retry: 'next' }, '매체 저장소'],
 		[{ state: 'unpublished', stage: 'push', problem: 'ahead', retry: 'next' }, '다음 동기화']
 	] as const;

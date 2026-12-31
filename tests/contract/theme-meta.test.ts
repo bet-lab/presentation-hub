@@ -325,3 +325,15 @@ it('디스크의 링크는 따라가지 않는다. 읽지 못한 파일이 있�
 		await tmp.cleanup();
 	}
 });
+
+it('테마 판정을 바꿔도 언어와 순서가 남고 모르는 열쇠가 있으면 저장하지 않는다', () => {
+	const read = (change: object) => readThemes([...library, ...theme(id, change)], ports);
+	const languages = ['en', 'ko'];
+	const edited = value(editTheme(read({ languages }), id, bytes('{"status":"adopted"}'), decodeLibraryJson));
+	expect(JSON.parse(new TextDecoder().decode(edited.bytes))).toEqual({ ...meta, languages, status: 'adopted' });
+	for (const change of [{ languages: [] }, { languages: ['ko', 'ko'] }, { languages: ['mixed'] }, { future: true }]) {
+		const result = read(change);
+		expect(result.issues[0].message.includes('업데이트')).toBe('future' in change);
+		expect(editTheme(result, id, bytes('{"status":"adopted"}'), decodeLibraryJson).ok).toBe(false);
+	}
+});

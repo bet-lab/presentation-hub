@@ -20,11 +20,19 @@ const segment = v.looseObject({
 	enter: v.exactOptional(v.looseObject({ kind: text, dur: v.exactOptional(v.number()), ease: v.exactOptional(text) })),
 	part: v.exactOptional(text), notes: v.exactOptional(text), source: v.exactOptional(text), pageFrame: v.exactOptional(v.boolean()),
 	canvas: v.exactOptional(canvas), adjust: v.exactOptional(v.array(adjust)),
+	section: v.exactOptional(text), take: v.exactOptional(text),
+	links: v.exactOptional(v.array(v.object({
+		at: text, text: v.exactOptional(text), tag: v.exactOptional(text), of: v.exactOptional(v.number()),
+		to: v.exactOptional(v.union([v.object({ segment: text }), v.object({ url: text })]))
+	}))),
+	marks: v.exactOptional(v.array(v.object({
+		at: text, text, nth: v.exactOptional(v.number()), bold: v.exactOptional(v.literal(true)), accent: v.exactOptional(v.literal(true))
+	}))),
 	/** 구간의 버전. 이름만 온다 */
 	takes: v.exactOptional(v.array(v.object({ id: text, name: text, use: v.exactOptional(v.literal(true)) })))
 });
-const side = v.object({ number: count, first: count, count, segment });
-const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes']);
+const side = v.object({ number: count, first: count, count, segment, picture: v.exactOptional(v.pipe(text, v.regex(/^[a-f0-9]{64}$/))) });
+const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes', 'section', 'links', 'marks']);
 const change = v.object({
 	id: text, kind: v.picklist(['changed', 'added', 'removed', 'moved']), moved: v.boolean(), causes: v.array(cause),
 	both: v.boolean(), behind: v.boolean(), now: v.nullable(side), next: v.nullable(side)
@@ -38,7 +46,8 @@ const changes = v.object({
 	live: text, head: text, base: text, tag: text, owner: v.picklist(['hub', 'files']),
 	blocks: v.array(v.object({ code: text, message: text })),
 	/** 라이브와 실험의 그림을 그린 세대다. 아직 없으면 빈 글이다. */
-	built: v.object({ now: text, next: text }), decks: v.array(deck), outside: v.array(text)
+	built: v.object({ now: text, next: text }), decks: v.array(deck), outside: v.array(text),
+	files: v.array(text), setup: v.array(v.picklist(['.gitignore', 'tsconfig.json']))
 });
 
 export type ChangeCause = v.InferOutput<typeof cause>;
@@ -55,8 +64,9 @@ function read<T>(schema: v.GenericSchema<unknown, T>, raw: unknown): T | null {
 export const readChanges = (raw: unknown) => read(changes, raw);
 /** 서버가 적은 까닭이다. 없으면 빈 글이다. */
 export const readMessage = (raw: unknown) => read(v.object({ message: text }), raw)?.message ?? '';
-/** 돌려보낸 글 가운데 실험에서 가리킬 구간을 찾지 못한 것이다. */
-export const readGone = (raw: unknown) => read(v.object({ gone: v.array(v.object({ deck: text, segment: text })) }), raw)?.gone ?? [];
+/** 구간이 같아도 다른 그림에 쓴 글이면 보낸 차례로 가른다. */
+export const readGone = (raw: unknown) =>
+	read(v.object({ gone: v.array(v.object({ deck: text, segment: text, index: v.exactOptional(count) })) }), raw)?.gone ?? [];
 /** parent는 요청을 더하기 바로 앞의 커밋이다. */
 export const readReturned = (raw: unknown) =>
 	read(v.object({ commit: v.pipe(text, v.nonEmpty()), parent: v.pipe(text, v.nonEmpty()), requests: v.array(text) }), raw);
@@ -94,9 +104,21 @@ const font = v.object({ font: v.exactOptional(text), weight: v.exactOptional(v.n
 const fullDeck = v.object({
 	title: text, canvas, theme: text, derivedFrom: v.exactOptional(text), pageFrame: v.exactOptional(v.boolean()),
 	type: v.exactOptional(v.object({ scale: v.exactOptional(v.number()), title: v.exactOptional(font), body: v.exactOptional(font) })),
+	language: v.exactOptional(v.picklist(['ko', 'en', 'mixed'])),
+	sections: v.exactOptional(v.array(v.object({ id: text, name: text }))),
+	runs: v.exactOptional(v.array(v.object({ id: text, name: text, segments: v.array(text) }))),
+	footer: v.exactOptional(v.object({ text: v.exactOptional(text), date: v.exactOptional(text) })), firstPage: v.exactOptional(v.number()),
 	segments: v.array(v.object({ id: text, beats: v.array(v.unknown()) }))
 });
 export type FullDeck = v.InferOutput<typeof fullDeck>;
 /** 덱 파일의 원문. 덱 설정의 앞뒤 값과 뺀 구간의 정지 자리를 셀 때만 읽는다. */
 export const readDeck = (raw: unknown) => read(fullDeck, raw);
 export const readThemes = (raw: unknown) => read(v.object({ themes: v.array(v.object({ id: text, name: text })) }), raw)?.themes ?? [];
+
+/** 지금 보고 있는 한 덱의 슬라이드만 합쳐질 때는 이미 화면에 전체 범위가 보인다. */
+export function needsConfirmation({ decks, files }: ChangesJson) {
+	const [deck] = decks;
+	return decks.length !== 1 || files.length !== 1 || files[0] !== 'decks/' + deck.id + '/deck.json' ||
+		deck.kind !== 'changed' || deck.settings.length > 0 || !deck.segments.length ||
+		deck.segments.some((item) => !item.next || item.behind || item.causes.includes('takes'));
+}

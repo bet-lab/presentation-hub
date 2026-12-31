@@ -1,6 +1,8 @@
 /** 실제 명령으로 구운 예제 둘을 허브와 네트워크 없이 발표한다. 모든 창과 두 캡처 틀의 요청을 함께 검사한다. */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { checkPresentKeys } from '../helpers/present-keys.ts';
 import { expect, test, type Page } from '@playwright/test';
 import { bake, offline, ready, type Exported } from '../helpers/baked-deck.ts';
 import { copyExampleContent, tempDir } from '../helpers/build.ts';
@@ -206,6 +208,42 @@ for (const mode of ['inline', 'folder'] as const) {
 			check();
 		});
 
+		if (mode === 'folder') {
+			test('ZIP에서 HTML만 옮기면 영상의 빈자리를 발표자에게만 알린다', async ({ page, context }) => {
+				const alone = pathToFileURL(join(work.dir, 'alone.html'));
+				await copyFile(new URL(demo.url), alone);
+				await context.setOffline(true);
+				await page.goto(alone.href);
+				await ready(page);
+				await expect(page.locator(LIVE + ' [data-media-unread]')).toHaveCount(1);
+				const presenter = await openView(page);
+				const status = presenter.getByRole('status');
+				// 첫 슬라이드의 영상은 마지막 멈춤점에서도 무대 오른쪽 밖에 있다.
+				await at(page, 0, presenter);
+				await expect(status).toBeEmpty();
+				await page.evaluate(() => window.__deck.seek(3));
+				await at(page, 3, presenter);
+				await expect(status).toBeEmpty();
+				await page.evaluate(() => window.__deck.seek(8));
+				await at(page, 8, presenter);
+				await expect(status).toContainText('4번 슬라이드', TIME);
+				await expect(status).toContainText('청중에게는 빈자리로 보입니다.');
+				await expect(page.locator('body')).not.toContainText('빈자리');
+				await presenter.keyboard.press('2');
+				await presenter.keyboard.press('Enter');
+				await at(page, 4, presenter);
+				await expect(status).toBeEmpty(TIME);
+			});
+		}
+
+		test('두 창에서 F5는 발표 화면만 전체화면으로 만들고 새로고침하지 않는다', async ({ page }) => {
+			const check = await offline(page, demo);
+			const presenter = await openView(page);
+			await checkPresentKeys(page, presenter);
+			await at(page, 0, presenter);
+			check();
+		});
+
 		for (const view of ['일반 보기', '전체 보기']) {
 			test(`닫힌 발표 화면을 ${view}에서 다시 열면 같은 멈춤점에서 두 창이 함께 움직인다`, async ({ page, context, browserName }) => {
 				test.skip(browserName === 'webkit', 'WebKit은 파일을 연 창이 닫힌 뒤에 그 창이 연 창에서 같은 파일을 새로 읽지 못하게 한다');
@@ -229,10 +267,24 @@ for (const mode of ['inline', 'folder'] as const) {
 					? presenter.locator('.ph-overview-tile[aria-current="step"]')
 					: presenter.getByRole('button', { name: '다음', exact: true });
 				await expect(focus).toBeFocused();
+				if (view === '일반 보기') {
+					await presenter.reload();
+					await at(stage, 2, presenter);
+					await stage.reload();
+					await at(stage, 2, presenter);
+				}
 				await presenter.keyboard.press('PageDown');
 				await at(stage, 3, presenter);
 				await stage.keyboard.press('ArrowRight');
 				await at(stage, 4, presenter);
+				if (view === '일반 보기') {
+					await presenter.close();
+					await stage.bringToFront();
+					const other = await openView(stage);
+					await at(stage, 4, other);
+					await other.keyboard.press('PageDown');
+					await at(stage, 5, other);
+				}
 				check();
 			});
 		}

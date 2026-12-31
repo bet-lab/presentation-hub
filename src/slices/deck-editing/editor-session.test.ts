@@ -267,6 +267,20 @@ describe('덱 편집 탭', () => {
 		expect(t.actions.commit({ kind: 'remove', ids: ['b'] })).toBe(false);
 	});
 
+	it('문구 바꾸기 직전에 알림이 없었어도 서버를 다시 읽고 다른 판이면 멈춘다', async () => {
+		const t = tab();
+		const { signal } = new AbortController();
+		await t.open();
+		t.responses.push(read());
+		expect(await t.actions.saved(signal, 'reread')).toBe(true);
+		const other = { ...original, title: '다른 탭에서 고친 제목' };
+		t.responses.push(read(other, 'b'));
+		expect(await t.actions.saved(signal, 'reread')).toBe(false);
+		expect(t.view.deck).toEqual(other);
+		expect(t.requests.map(({ init }) => init.method ?? 'GET')).toEqual(['GET', 'GET', 'GET']);
+		expect(t.state.canUndo).toBe(false);
+	});
+
 	it('저장이 끝나기를 기다리면 미룬 저장을 바로 보내고, 저장하지 못했거나 거두면 기다리지 않는다', async () => {
 		const t = tab();
 		const { signal } = new AbortController();
@@ -539,10 +553,10 @@ it('선택한 목록 단추는 같은 탭에서 한 번만 초점을 되찾고 �
 
 const photo = (digit: string) => 'media:' + digit.repeat(64);
 
-/** 다른 작업 공간의 실험에서 복사한, 그림을 가진 구간 하나다. */
+/** 다른 작업 공간의 실험에서 복사한, 그림을 가진 구간 하나다. 그림은 담을 때 저장돼 있었다. */
 function foreign(id: string, ref: string, workspace: unknown = 'paper', origin: unknown = location.origin) {
 	return 'presentation-hub/segments@1\n' + JSON.stringify({
-		deckId: 'other', origin, workspace,
+		deckId: 'other', source: { origin, workspace, unsaved: [] },
 		segments: [{ id, scene: 'missing', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] }]
 	});
 }
@@ -633,7 +647,7 @@ it.each([
 	const t = await pasting();
 	const value = JSON.parse(foreign('x', photo('7'), null).split('\n')[1]);
 	t.responses.push(t.answer([]));
-	paste('presentation-hub/segments@1\n' + JSON.stringify({ ...value, origin }));
+	paste('presentation-hub/segments@1\n' + JSON.stringify({ ...value, source: { ...value.source, origin } }));
 	await vi.waitFor(() => expect(t.images()).toEqual(['a', photo('7'), 'b']));
 	expect(t.asked()).toEqual(['/api/decks/demo/media?ref=' + photo('7').slice(6)]);
 });

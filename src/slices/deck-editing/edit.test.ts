@@ -48,6 +48,16 @@ const accept = <T extends { ok: true } | { ok: false; errors: unknown }>(result:
 	return result;
 };
 
+it('모양을 바꿔도 구역과 링크, 강조는 그대로 둔다', () => {
+	const additions = {
+		section: 'start', links: [{ at: '/title', to: { segment: 'a' } }], marks: [{ at: '/title', text: '앞', bold: true as const }]
+	};
+	const value = { ...deck, segments: [first, { ...second, ...additions }] };
+	const changed = accept(applyEdit(value, { kind: 'swapScene', id: 'b', scene: 'board--night' }, scenes));
+	expect(changed.deck.segments[1]).toMatchObject({ ...additions, scene: 'board--night' });
+	expect(accept(applyEdit(changed.deck, changed.inverse, scenes)).deck).toEqual(value);
+});
+
 describe('한 동작의 적용과 역연산', () => {
 	for (const op of operations) {
 		it(`${op.kind}은 입력을 보존하고 역연산의 역연산으로 같은 바이트를 만든다`, () => {

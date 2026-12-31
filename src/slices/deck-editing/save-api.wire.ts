@@ -98,6 +98,14 @@ export function readFailure(raw: unknown, fallback: string) {
 	return fallback;
 }
 
+/** 편집기의 저장을 거절한 까닭. 검사를 끝내지 못한 것이면 고친 내용이 화면에 남아 있다고 먼저 알린다. */
+export function readSaveFailure(raw: unknown, fallback: string) {
+	if (raw && typeof raw === 'object' && 'code' in raw && raw.code === 'check-interrupted' && 'reason' in raw && typeof raw.reason === 'string') {
+		return '고친 내용은 화면에 남아 있습니다. ' + raw.reason;
+	}
+	return readFailure(raw, fallback);
+}
+
 /** 화면에 공개하는 값에는 전송 중인 연산도 남는다. 충돌 번호는 한 번의 선택에만 유효하다. */
 export type DeckSaveState = {
 	label: '저장됨' | '저장 중' | '저장 못 함' | '둘러보는 중';

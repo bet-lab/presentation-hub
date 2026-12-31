@@ -7,6 +7,7 @@ import { dropPending } from './drop.server.ts';
 import { blockMessages, type ChangeBlock, type ChangesJson } from './experiment-changes.wire.ts';
 import { compareCommits, crossedNames, type Comparison } from './experiment-compare.server.ts';
 import { withFailureLog } from './failure-log.server.ts';
+import { automaticSettings } from './experiment-settings.server.ts';
 import { mediaPending } from './experiment-media.server.ts';
 import type { ExperimentOwner, ManagedExperiment } from './experiment-owner.server.ts';
 import { finalsMessage, heldFinals, type HeldFinal } from './final-guard.server.ts';
@@ -162,8 +163,10 @@ export function createExperimentChanges(o: Service) {
 		const found = await compare({ root, name, live, head }, review, { trial, always: true });
 		// 합쳐 보지 않았으면 다른 까닭이 이미 막고 있다.
 		blocks.push(...mergeBlocks(found, owner).filter(({ code }) => trial || code === 'build'));
-		const { base, built, decks, outside } = found;
-		const body: ChangesJson = { live, head, base, tag, owner, built, blocks, decks, outside };
+		const { base, built, decks, outside, files } = found;
+		// 생성 이력을 확정하지 못한 파일은 사람이 고친 파일과 같이 검토한다.
+		const setup = await automaticSettings(root, live, head, outside).catch(() => []);
+		const body: ChangesJson = { live, head, base, tag, owner, built, blocks, decks, outside, files, setup };
 		return Response.json(body, { headers: responseHeaders(tag || undefined) });
 	}
 

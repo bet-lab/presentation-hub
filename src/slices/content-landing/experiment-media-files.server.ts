@@ -4,6 +4,7 @@ import {
 	closeSync, fchmodSync, linkSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync, writeFileSync
 } from 'node:fs';
 import { join } from 'node:path';
+import { rememberLocation, sameLocation } from './record-location.server.ts';
 import { catchupActive } from './catchup-state.server.ts';
 import { checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { readMediaRecord, type MediaRecord, type PreparedMedia } from './experiment-media.wire.ts';
@@ -48,7 +49,7 @@ export function pendingAt(site: Checkout): MediaRecord | null {
 	const file = regularFile(journal(site));
 	if (!file) return null;
 	const value = readMediaRecord(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes));
-	if (!value || value.identity !== site.identity || value.ref !== site.ref) throw changed();
+	if (!value || !sameLocation(site, value.identity) || value.ref !== site.ref) throw changed();
 	return value;
 }
 
@@ -76,6 +77,7 @@ export async function setRecord(
 ): Promise<void> {
 	await checkMediaRecord(site, expected, before);
 	if (after) {
+		rememberLocation(site);
 		publishFile(site, journal(site), Buffer.from(JSON.stringify(after)), 0o600, () => permitted(site, before));
 	} else {
 		permitted(site, before);

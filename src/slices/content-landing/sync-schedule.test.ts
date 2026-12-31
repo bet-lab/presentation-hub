@@ -191,6 +191,27 @@ it('연결 실패로 끝난 채 다시 시작해도 첫 주기에 다시 시도�
 	}
 });
 
+it('원격의 파일을 읽지 못해 멈춘 채 다시 켜면 첫 주기에 한 번만 다시 받는다', async () => {
+	for (const problem of ['requests', 'metadata'] as const) {
+		const stopped: ScheduledReport = { ...unreachable, stage: 'download', problem, retry: 'manual' };
+		const next = [stopped, synced];
+		const { schedule, advance, starts } = fixture({
+			initial: { report: stopped, lastSyncedAt: null }, run: async () => next.shift() ?? synced
+		});
+		await advance(900_000);
+		expect([starts, schedule.read()?.report]).toEqual([[300_000], stopped]);
+		await schedule.manual();
+		expect(schedule.read()?.report).toEqual(synced);
+		await schedule.close();
+	}
+	const { schedule, advance, starts } = fixture({
+		initial: { report: { ...unreachable, stage: 'land', problem: 'prepare', retry: 'manual' }, lastSyncedAt: null }
+	});
+	await advance(900_000);
+	expect(starts).toEqual([]);
+	await schedule.close();
+});
+
 it('원격에 닿지 않는 동안에는 회차를 늘리지 않고 답하는지만 묻다가, 답하면 주기를 기다리지 않고 올린다', async () => {
 	let asked = 0;
 	let connected = false;
@@ -317,7 +338,7 @@ it('묻는 사이에 수동 회차가 돌면 그 답을 버리고, 종료는 묻
 	expect(starts).toHaveLength(2);
 });
 
-it('설정 오류와 검사 실패는 자동 중단하고 명시적인 재시도 성공 뒤에만 주기를 되살린다', async () => {
+it('설정 오류와 변경을 확인할 수 없는 검사 실패는 명시적인 재시도로만 다시 연다', async () => {
 	const setup: ScheduledReport = { ...unreachable, retry: 'manual' };
 	const invalid: ScheduledReport = { ...setup, stage: 'land', problem: 'validation' };
 	const next = [synced, setup, invalid, synced];
@@ -456,5 +477,78 @@ it('별도 실험의 공유·열기·삭제 결과가 라이브 경고나 마지
 		expect(await schedule.manual()).toBeNull();
 		expect(schedule.read()).toEqual({ report: offline, running: false, lastSyncedAt: null });
 	}
+	await schedule.close();
+});
+
+it('검사를 끝내지 못한 같은 변경은 5·10·20·40분 간격으로 기다리고 성공하면 기본 주기로 돌아간다', async () => {
+	let result: ScheduledReport = { ...synced, state: 'stopped', stage: 'land', problem: 'prepare', remote: second, retry: 'next' };
+	let checks = 0;
+	const { schedule, advance, starts } = fixture({ run: async () => result, changedTips: async () => { checks++; return false; } });
+	await schedule.manual();
+	for (const minutes of [5, 10, 20, 40, 40]) {
+		const count = starts.length;
+		schedule.changed(third);
+		await advance(minutes * 60_000 - 1);
+		expect(starts).toHaveLength(count);
+		await advance(1);
+		expect(starts).toHaveLength(count + 1);
+	}
+	expect(checks).toBe(18);
+	result = { ...result, remote: third };
+	await schedule.manual();
+	await advance(300_000);
+	expect(starts).toHaveLength(8);
+	result = synced;
+	await schedule.manual();
+	await advance(300_000);
+	expect(starts).toHaveLength(10);
+	await schedule.close();
+});
+
+it('중단 대기 중에는 매 주기 커밋만 보고 달라진 첫 주기에 검사하고 간격을 초기화한다', async () => {
+	let result: ScheduledReport = { ...synced, state: 'stopped', stage: 'land', problem: 'prepare', remote: second, retry: 'next' };
+	const { schedule, advance, starts } = fixture({
+		run: async () => result,
+		changedTips: async (last) => last.remote !== result.remote || last.head !== result.head
+	});
+	await schedule.manual();
+	await advance(900_000);
+	expect(starts).toEqual([0, 300_000, 900_000]);
+	result = { ...result, head: third };
+	await advance(600_000);
+	expect(starts).toEqual([0, 300_000, 900_000, 1_200_000, 1_500_000]);
+	result = { ...result, remote: first };
+	await advance(300_000);
+	expect(starts.at(-1)).toBe(1_800_000);
+	await schedule.close();
+});
+
+it('내용 오류 뒤에는 커밋만 확인하고, 같은 판을 다시 검사하지 않으며 종료와 겹친 조회는 무시한다', async () => {
+	const initial = { report: { ...synced, state: 'stopped', stage: 'land', problem: 'validation', remote: second, retry: 'manual' } as const, lastSyncedAt: null };
+	let checks = 0;
+	const { schedule, advance, starts } = fixture({
+		initial, changedTips: async (_, signal) => {
+			checks++;
+			if (checks === 1) return false;
+			await new Promise<void>((done) => signal.addEventListener('abort', () => done(), { once: true }));
+			return true;
+		}
+	});
+	await advance(600_000);
+	await schedule.close();
+	expect(checks).toBe(2);
+	expect(starts).toEqual([]);
+});
+
+it('검사 중단 사이에 원격을 한 번 읽지 못해도 같은 두 커밋의 대기를 이어 간다', async () => {
+	const interrupted: ScheduledReport = { ...synced, state: 'stopped', stage: 'land', problem: 'prepare', remote: second, retry: 'next' };
+	const fetch = { ...unreachable, remote: null };
+	const rounds = [interrupted, fetch, interrupted, fetch, interrupted];
+	const { schedule, advance, starts } = fixture({
+		run: async () => rounds.shift() ?? interrupted, changedTips: async () => false
+	});
+	await schedule.manual();
+	await advance(9 * 300_000);
+	expect(starts.map((start) => start / 300_000)).toEqual([0, 1, 2, 4, 5, 9]);
 	await schedule.close();
 });

@@ -5,12 +5,16 @@ import * as v from 'valibot';
 import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.server.ts';
 import { readTransferCommandResponse } from './command-transfer.wire.ts';
 import { advances } from './objects.server.ts';
+import { freshSync, locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
+import { afterCheck, checkInterrupted, checkRejected, retryingFetch, type CheckBackoff, type ScheduledReport } from './sync-schedule.server.ts';
 import type { SyncReport } from './sync-flow.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
 import { ObjectName } from './write.values.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 
-type Snapshot = { report: SyncReport | null; lastSyncedAt: string | null };
+declare const __HUB_BUILD__: { revision: string | null };
+const revisionOfBuild = typeof __HUB_BUILD__ === 'undefined' ? null : __HUB_BUILD__.revision;
+type Snapshot = { report: SyncReport | null; lastSyncedAt: string | null; recheck?: true; backoff?: CheckBackoff };
 export type SyncHistory = {
 	initial: Snapshot;
 	current(): boolean;
@@ -33,7 +37,9 @@ async function restore(site: Checkout, raw: string | null): Promise<Snapshot> {
 	if (raw === null) return { report: null, lastSyncedAt: null };
 	const value = v.parse(schema, JSON.parse(raw));
 	const parsed = readTransferCommandResponse({ state: 'sync', report: value.report });
-	if (value.identity !== site.identity || JSON.stringify(value) !== raw || parsed?.state !== 'sync') {
+	if (JSON.stringify(value) !== raw || parsed?.state !== 'sync') throw new Error('동기화 기록을 확인하세요.');
+	if (!sameLocation(site, value.identity)) {
+		if (parsed.report.state === 'synced' && freshSync(site, value.identity)) return { report: null, lastSyncedAt: null };
 		throw new Error('동기화 기록을 확인하세요.');
 	}
 	const { report } = parsed;
@@ -49,24 +55,71 @@ async function restore(site: Checkout, raw: string | null): Promise<Snapshot> {
 	return { report, lastSyncedAt };
 }
 
+// 이전 판이 읽는 엄격한 회차 형식은 바꾸지 않는다. 이 파일은 회차 원문에서 확인한 검사 결과의 대기 조건만 보충한다.
+const checkSchema = v.strictObject({
+	revision: v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))),
+	result: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)), periods: v.picklist([1, 2, 4, 8])
+});
+/** 다시 검사할 때만 정하는 보조 기록이다. 정전으로 비거나 깨졌으면 없는 것으로 보고, 다음 검사 결과가 덮어쓴다. */
+function priorCheck(receipt: string | null) {
+	try {
+		return receipt === null ? null : v.parse(checkSchema, JSON.parse(receipt));
+	} catch {
+		return null;
+	}
+}
+
+/** 회차를 만들 때와 명령 응답으로 검증할 때 필드의 삽입 순서가 다르다. */
+function resultKey({ state, stage, problem, retry, head, remote, experiment }: ScheduledReport, at: string | null) {
+	return createHash('sha256').update(JSON.stringify([state, stage, problem, retry, head, remote, experiment, at])).digest('hex');
+}
+
 /** 시작 복구가 끝난 큐 안에서 연다. 다른 프로세스나 사람이 바꾼 기록은 원래 값과 대조해 보존한다. */
-export async function openSyncHistory(live: WriterCheckout, remote: string, now = Date.now): Promise<SyncHistory> {
+export async function openSyncHistory(live: WriterCheckout, remote: string, now = Date.now, revision = revisionOfBuild): Promise<SyncHistory> {
 	const site = await bindCheckout(live);
 	const slot = createHash('sha256').update(remote).digest('hex');
 	const path = join(site.gitDir, 'hub-sync-' + slot + '.json');
-	const read = () => {
+	const check = join(site.gitDir, 'hub-check-' + slot + '.json');
+	const read = (source = path) => {
 		checkAnchor(site);
-		const file = regularFile(path);
-		return file ? new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(file.bytes) : null;
+		const file = regularFile(source);
+		return file ? new TextDecoder('utf-8', { fatal: source === path, ignoreBOM: true }).decode(file.bytes) : null;
 	};
 	let raw = read();
+	let receipt = read(check);
+	const prior = priorCheck(receipt);
+	if (raw === null && locationRecord(site) !== undefined) rememberLocation(site);
 	const initial = await restore(site, raw);
+	let position = locationRecord(site);
+	const last = initial.report;
+	if (last && checkRejected(last) && (!prior || prior.revision !== revision || prior.result !== resultKey(last, initial.lastSyncedAt))) {
+		initial.recheck = true;
+	}
+	// 가져오기에 실패한 회차는 검사 기록을 건드리지 않는다. 같은 판에서 다시 두 커밋을 확인한 뒤에만 배수를 잇는다.
+	if (last && prior && prior.revision === revision && (retryingFetch(last) ||
+		(checkInterrupted(last) && prior.result === resultKey(last, initial.lastSyncedAt)))) {
+		initial.backoff = { periods: prior.periods, matches: (result) => prior.result === resultKey(result, initial.lastSyncedAt) };
+	}
+	let backoff = initial.backoff ?? (last ? afterCheck(last) : undefined);
+	// 다른 쓰기가 먼저 위치를 기록해도 v1 진단에 쓰인 번호를 잃지 않는다.
+	if (raw !== null) {
+		const previous = v.parse(schema, JSON.parse(raw));
+		if (read() !== raw) throw new Error('동기화 기록이 바뀌었습니다.');
+		rememberLocation(site, previous.identity);
+		position ??= locationRecord(site);
+		// 복구로 옛 판을 다시 띄우거나 설치 점검을 먼저 해도 마지막 성공 시각과 같은 판정을 읽는다.
+		if (previous.identity !== site.identity) {
+			const next = JSON.stringify({ ...previous, identity: site.identity });
+			if (!publishFile(site, path, Buffer.from(next), 0o600, current)) throw new Error('동기화 기록이 바뀌었습니다.');
+			raw = next;
+		}
+	}
 	let lastSyncedAt = initial.lastSyncedAt;
 
 	/** 원격을 열기 전과 결과를 기록하기 직전에 같은 기록인지 다시 확인한다. */
 	function current() {
 		try {
-			return read() === raw;
+			return read() === raw && read(check) === receipt && (position === undefined || locationRecord(site) === position) && sameLocation(site, site.identity);
 		} catch {
 			return false;
 		}
@@ -74,11 +127,23 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 
 	/** 생성·교체는 기존 쓰기 큐 안에서만 한다. 성공 시각은 기기 기록과 화면에 같은 값을 사용한다. */
 	function record(report: SyncReport) {
+		if (!current()) throw new Error('동기화 기록이 바뀌었습니다.');
+		rememberLocation(site);
+		position ??= locationRecord(site);
 		const stamp = report.state === 'synced' ? new Date(now()).toISOString() : lastSyncedAt;
-		const next = JSON.stringify({ version: 1, identity: site.identity, report, lastSyncedAt: stamp });
+		// 최종본과 테마의 진단은 이번 회차에만 보인다. 이전 허브도 읽는 1판의 칸만 기록한다.
+		const { state, stage, problem, retry, head, remote, experiment } = report;
+		const saved = { state, stage, problem, retry, head, remote, experiment };
+		const next = JSON.stringify({ version: 1, identity: site.identity, report: saved, lastSyncedAt: stamp });
 		if (!publishFile(site, path, Buffer.from(next), 0o600, current)) throw new Error('동기화 기록이 바뀌었습니다.');
 		raw = next;
+		backoff = afterCheck(report, backoff);
 		lastSyncedAt = stamp;
+		if (checkRejected(report) || checkInterrupted(report)) {
+			const proof = JSON.stringify({ revision, result: resultKey(report, stamp), periods: backoff?.periods ?? 1 });
+			if (!publishFile(site, check, Buffer.from(proof), 0o600, current)) throw new Error('검사 기록이 바뀌었습니다.');
+			receipt = proof;
+		}
 	}
 	return { initial, current, record, now: () => lastSyncedAt ? Date.parse(lastSyncedAt) : now() };
 }

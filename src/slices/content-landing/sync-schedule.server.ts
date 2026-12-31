@@ -1,6 +1,7 @@
 /** 라이브 동기화의 주기·변경·수동 요청을 한 회차로 모은다. 쓰기 큐는 run만 연다. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as v from 'valibot';
+import { FinalTheme } from './command-transfer.wire.ts';
 import { afterLiveChange } from './sync.decide.ts';
 import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForOthers, type SyncPolicy } from './sync.model.ts';
 import { ConflictExperiment, SyncDelay } from './sync.values.ts';
@@ -9,6 +10,7 @@ const commit = v.fallback(v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40
 
 /** 큐 밖에 보관하거나 CLI로 내보내기 전에 정의한 코드·객체 이름만 남긴다. */
 const reportSchema = v.object({
+	finalTheme: v.optional(FinalTheme),
 	state: v.picklist(['disabled', 'synced', 'stopped', 'unpublished']),
 	stage: v.picklist(['disabled', 'fetch', 'download', 'land', 'conflict', 'upload', 'push', 'share', 'open', 'delete', 'done']),
 	problem: v.fallback(v.nullable(v.picklist([
@@ -34,7 +36,9 @@ export type RemoteAnswer = 'answers' | 'silent' | 'refused' | 'held';
 export type SyncSchedulePorts = {
 	enabled: boolean;
 	/** 허가와 시작 복구를 마친 같은 라이브의 기기 기록이다. */
-	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null };
+	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null; recheck?: true; periods?: number; backoff?: CheckBackoff };
+	/** 빌드나 가져오기 없이 원격과 라이브의 끝 커밋만 비교한다. */
+	changedTips?: (last: ScheduledReport, signal: AbortSignal) => Promise<boolean>;
 	run: () => Promise<ScheduledReport | null>;
 	/** 원격이 답하는지만 묻는다. 쓰기 차례를 잡지 않고 아무것도 남기지 않는다. 없으면 주기만 기다린다. */
 	reach?: (signal: AbortSignal) => Promise<RemoteAnswer>;
@@ -83,12 +87,33 @@ function liveReport(result: ScheduledReport | null): ScheduledReport | null {
 	return Object.freeze(report);
 }
 
+export const checkInterrupted = (report: ScheduledReport | null) =>
+	report?.retry === 'next' && report.stage === 'land' && report.problem === 'prepare';
+
+export const checkRejected = (report: ScheduledReport | null) =>
+	report?.retry === 'manual' && report.stage === 'land' && report.problem === 'validation' && !!report.remote && !!report.head;
+
+export type CheckBackoff = { periods: number; matches: (result: ScheduledReport) => boolean };
+
+export const retryingFetch = (result: ScheduledReport) =>
+	result.stage === 'fetch' && result.problem === 'fetch' && result.retry === 'next';
+
+/** 연결 실패로 검사를 건너뛴 회차에는 직전 검사 대기를 보존한다. 다시 검사한 두 커밋이 같을 때만 늘린다. */
+export function afterCheck(result: ScheduledReport, previous?: CheckBackoff): CheckBackoff | undefined {
+	if (retryingFetch(result)) return previous;
+	if (!checkInterrupted(result)) return;
+	return {
+		periods: previous?.matches(result) ? Math.min(8, previous.periods * 2) : 1,
+		matches: (next) => result.head === next.head && result.remote === next.remote
+	};
+}
+
 /** 중단 이유를 모르거나 충돌 실험이 유효하지 않으면 자동 재시도하지 않는다. */
 function nextPolicy(report: ScheduledReport): SyncPolicy {
 	switch (report.retry) {
 		case 'none': return new AutomaticSync();
 		case 'next':
-			return report.problem === 'fetch' || report.problem === 'offline' || report.problem === 'absent'
+			return checkInterrupted(report) || report.problem === 'fetch' || report.problem === 'offline' || report.problem === 'absent'
 				? new WaitForOthers() : new AutomaticSync();
 		case 'recover': return new RecoverSync();
 		case 'land': {
@@ -98,6 +123,13 @@ function nextPolicy(report: ScheduledReport): SyncPolicy {
 	}
 	return new ManualSync();
 }
+
+/**
+ * 원격의 내용을 이 판이 읽지 못해 멈췄다. 다른 허브가 새 형식으로 쓴 파일이면 새 판으로 다시 켰을 때 읽을 수 있다. 켤 때 한 번은 다시
+ * 받아 보고, 또 읽지 못하면 앞서처럼 사람을 기다린다.
+ */
+const unreadable = ({ stage, problem, retry }: ScheduledReport) =>
+	retry === 'manual' && stage === 'download' && (problem === 'requests' || problem === 'metadata');
 
 /** 쓰기 큐 밖에서 조립한다. 큐 안에서 받은 변경 신호도 새 회차에서는 앞 요청의 권한을 물려받지 않는다. */
 export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
@@ -110,7 +142,10 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	let enabled = ports.enabled;
 	let closed = false;
 	let report = liveReport(ports.initial?.report ?? null);
-	let policy: SyncPolicy = report ? nextPolicy(report) : new AutomaticSync();
+	let backoff = ports.initial?.backoff ?? (report ? afterCheck(report) : undefined);
+	if (backoff && ports.initial?.periods) backoff = { ...backoff, periods: ports.initial.periods };
+	let recheck = ports.initial?.recheck === true;
+	let policy: SyncPolicy = report && !unreadable(report) ? nextPolicy(report) : new AutomaticSync();
 	let lastSyncedAt = ports.initial?.lastSyncedAt ?? null;
 	let running: Promise<ScheduledReport | null> | undefined;
 	let cancelPoll: (() => void) | undefined;
@@ -133,13 +168,43 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 	}
 
 	/** 가져오기도 올리기도 같은 회차다. 회차가 오래 걸려도 주기 요청은 쌓지 않는다. */
-	function poll(delay: SyncDelay) {
+	function poll(delay: SyncDelay, left = 1) {
 		const cancel = clock(delay.ms, () => {
 			if (cancelPoll !== cancel) return;
 			cancelPoll = undefined;
-			void start();
+			const { changedTips } = ports;
+			if (left <= 1 || !changedTips || !report) {
+				void start();
+				return;
+			}
+			const stop = new AbortController();
+			waiting = stop;
+			asking = scope(changedTips, report, stop.signal).catch(() => false).then((different) => {
+				if (waiting !== stop) return;
+				waiting = undefined;
+				if (different) {
+					backoff = undefined;
+					void start();
+				} else poll(interval, left - 1);
+			});
 		});
 		cancelPoll = cancel;
+	}
+
+	/** 내용 오류는 원격이 달라지거나 새 허브가 확인할 때까지만 기다린다. 다른 수동 정지는 조회도 하지 않는다. */
+	function nextPoll(recovering = false) {
+		if (policy instanceof ManualSync) {
+			if (checkRejected(report)) {
+				if (recheck) poll(interval);
+				else if (ports.changedTips) poll(interval, Infinity);
+			}
+			return;
+		}
+		const periods = checkInterrupted(report) ? backoff?.periods ?? 1 : 1;
+		if (checkInterrupted(report) && ports.changedTips) poll(interval, periods);
+		else poll(policy instanceof RecoverSync && !recovering ? quiet :
+			SyncDelay.interval(Math.min(2_147_483_647, interval.ms * periods)));
+		awaitRemote();
 	}
 
 	/**
@@ -176,6 +241,8 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		const recovering = policy instanceof RecoverSync;
 		if (result?.state === 'disabled') enabled = false;
 		else if (result) {
+			backoff = afterCheck(result, backoff);
+			recheck = false;
 			report = result;
 			policy = nextPolicy(report);
 			if (report.problem !== 'fetch') mayResume = true;
@@ -188,15 +255,12 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 			}
 		}
 		running = undefined;
-		const stopped = closed || !enabled || policy instanceof ManualSync || policy instanceof LandBeforeSync;
+		const stopped = closed || !enabled || policy instanceof LandBeforeSync;
 		// 연결이나 다른 허브의 매체를 기다리는 동안의 변경은 다음에 도는 회차가 함께 올린다.
-		if (stopped || policy instanceof WaitForOthers) clearTimers();
+		if (stopped || policy instanceof ManualSync || policy instanceof WaitForOthers) clearTimers();
 		if (stopped) return result;
 		if (change && !change.cancel) void start();
-		else {
-			poll(policy instanceof RecoverSync && !recovering ? quiet : interval);
-			awaitRemote();
-		}
+		else nextPoll(recovering);
 		return result;
 	}
 
@@ -229,10 +293,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		});
 	}
 
-	if (enabled && !(policy instanceof ManualSync || policy instanceof LandBeforeSync)) {
-		poll(policy instanceof RecoverSync ? quiet : interval);
-		awaitRemote();
-	}
+	if (enabled && !(policy instanceof LandBeforeSync)) nextPoll();
 	return {
 		changed,
 		landed: (name, head) => changed(head, ConflictExperiment.parse(name)),

@@ -30,7 +30,35 @@ function server({ before = [], answers = [], headers = {} }: {
 	return { request, puts, get deck() { return deck; }, edit: (patch: Record<string, unknown>) => write({ ...deck, ...patch }) };
 }
 
-const move = (request: typeof fetch, from = 'default', to = 'paper') => changeDeckTheme({ url: '/api/decks/rules', from, to }, request);
+const target = { id: first.id, title: first.title, slides: first.segments.length };
+const move = (request: typeof fetch, from = 'default', to = 'paper') => changeDeckTheme({ url: '/api/decks/rules', target, from, to }, request);
+
+it.each([{ id: 'other' }, { title: '다른 덱' }, { segments: [] }, { segments: [...first.segments, { id: 'b' }] }])(
+	'화면에서 확인한 덱과 범위가 달라졌으면 알림을 받기 전에도 저장하지 않는다 · %o', async (patch) => {
+		const site = server();
+		site.edit(patch);
+		expect(await move(site.request)).toMatchObject({ ok: false, changed: true });
+		expect(site.puts).toHaveLength(0);
+	}
+);
+
+it('412 뒤에도 장수를 대조해 범위가 달라졌으면 새 판에 자동으로 다시 보내지 않는다', async () => {
+	const site = server({ before: [() => site.edit({ segments: [...first.segments, { id: 'b' }] })] });
+	expect(await move(site.request)).toMatchObject({ ok: false, changed: true });
+	expect(site.puts).toHaveLength(1);
+	expect(site.deck.theme).toBe('default');
+});
+
+it('덱을 읽는 사이에 새 테마를 사용하지 않게 됐으면 저장하지 않고, 다시 보내기 전에도 확인한다', async () => {
+	let retired = '';
+	const apply = (site: ReturnType<typeof server>) =>
+		changeDeckTheme({ url: '/api/decks/rules', target, from: 'default', to: 'paper', refusal: () => retired }, site.request);
+	const site = server({ before: [() => { site.edit({ title: first.title, notes: '다른 탭' }); retired = '사용 안 함'; }] });
+	expect(await apply(site)).toEqual({ ok: false, message: '사용 안 함' });
+	expect([site.puts.length, site.deck.theme]).toEqual([1, 'default']);
+	expect(await apply(site)).toEqual({ ok: false, message: '사용 안 함' });
+	expect(site.puts).toHaveLength(1);
+});
 
 it('읽은 판의 태그로 테마만 바꾸고, 같은 길로 되돌린다', async () => {
 	const site = server();
@@ -90,8 +118,8 @@ it.each([
 });
 
 it('덱이 없거나 덱이 아닌 답이면 보내지 않는다', async () => {
-	const gone = await changeDeckTheme({ url: '/x', from: 'default', to: 'paper' }, async () => new Response(null, { status: 404 }));
+	const gone = await changeDeckTheme({ url: '/x', target, from: 'default', to: 'paper' }, async () => new Response(null, { status: 404 }));
 	expect(gone).toEqual({ ok: false, message: '덱을 찾지 못했습니다.' });
-	const broken = await changeDeckTheme({ url: '/x', from: 'default', to: 'paper' }, async () => new Response('<html>'));
+	const broken = await changeDeckTheme({ url: '/x', target, from: 'default', to: 'paper' }, async () => new Response('<html>'));
 	expect(broken).toEqual({ ok: false, message: '덱을 불러오지 못했습니다.' });
 });

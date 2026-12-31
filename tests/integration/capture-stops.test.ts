@@ -39,6 +39,11 @@ describe('공통 촬영의 실패 자리', () => {
 			})
 		);
 
+	it('첫 화면에서 이웃이 준비되지 않으면 멈춘 자리와 이웃의 id를 함께 돌려준다', async () => {
+		page.evaluate.mockResolvedValue({ message: 'ready-timeout: 뒤 구간', segmentId: 'neighbor' });
+		expect(await run(vi.fn())).toEqual({ ok: false, stop: 0, segmentId: 'neighbor', message: 'ready-timeout: 뒤 구간' });
+	});
+
 	it('문서를 열지 못하면 첫 자리의 준비 실패와 달리 자리 번호가 없다', async () => {
 		page.goto.mockRejectedValue(new Error('연결 실패'));
 		const shoot = vi.fn(async (at: number) => at);
@@ -121,7 +126,7 @@ describe('네트워크 변경으로 끊긴 그림', () => {
 			listeners.length = 0;
 			if (gotoFailure !== undefined && happened.length > 0) throw new Error(gotoFailure);
 		});
-		page.evaluate.mockImplementation(async () => happened.length > 0 ? 'ready-failed: 모듈을 받지 못했다' : 1);
+		page.evaluate.mockImplementation(async () => happened.length > 0 ? { message: 'ready-failed: 모듈을 받지 못했다' } : 1);
 		page.waitForFunction.mockResolvedValue({ jsonValue: () => [], dispose: vi.fn() });
 		page.screenshot.mockResolvedValue(new Uint8Array([1]));
 		vi.useFakeTimers();

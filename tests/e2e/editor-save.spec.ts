@@ -110,6 +110,23 @@ async function titles(page: Page, site: Site) {
 	await expect(page.getByRole('textbox', { name: '덱 제목' })).toBeEditable();
 }
 
+test('저장 전 검사가 중단되면 까닭을 알리고 같은 입력을 다시 저장한다', async ({ site, page }) => {
+	await titles(page, site);
+	const title = '다시 저장할 제목';
+	const reason = '검사가 제한 시간을 넘겼습니다. 잠시 뒤 다시 시도하세요.';
+	await page.route(match, (route) => route.request().method() === 'PUT'
+		? route.fulfill({ status: 424, json: { code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason } })
+		: route.continue());
+	await Promise.all([nextPut(page), rename(page, title)]);
+	await expect(status(page)).toHaveAttribute('data-pending', '1');
+	const toast = page.locator('[data-sonner-toast]').filter({ hasText: '고친 내용은 화면에 남아 있습니다.' });
+	await expect(toast).toContainText(reason);
+	await expect(page.locator('[data-save-banner]')).toContainText(reason);
+	await page.unroute(match);
+	await write(page, site.original, () => toast.getByRole('button', { name: '다시 시도' }).click());
+	await site.check({ ...site.original, title }, 'setDeck');
+});
+
 /** 먼저 보낸 요청만 지연한다. 다른 탭의 저장과 412 응답을 모두 실제 허브에서 받는다. */
 async function conflict(page: Page, other: Page, before: DeckJson, mine: DeckJson, theirs: DeckJson, action: () => Promise<void>) {
 	const release = Promise.withResolvers<void>();
@@ -714,6 +731,29 @@ test('확정하지 못하고 탭이 닫힌 글은 열려 있는 탭에는 보이
 	await write(other, site.original, () => notes.press('Tab'));
 	await site.check({ ...site.original, segments: [{ ...first, notes: '탭과 함께 닫힌 글' }, ...rest] }, 'setNotes');
 	await expect.poll(() => kept(other)).toBe(0);
+});
+
+test('저장 공간이 찼다가 비워진 뒤 더 쓰지 않고 탭을 닫아도 마지막 글이 남는다', async ({ site, page, context }) => {
+	await page.addInitScript(() => {
+		const write = Storage.prototype.setItem;
+		Object.assign(window, { __refused: 0 });
+		Storage.prototype.setItem = function (key: string, value: string) {
+			if (key.startsWith('deck-draft:') && value.includes('마지막') && !Reflect.get(window, '__refused')) {
+				Object.assign(window, { __refused: 1 });
+				throw new DOMException('가득 찼다', 'QuotaExceededError');
+			}
+			write.call(this, key, value);
+		};
+	});
+	await writeNote(page, site, '앞서 적은 글');
+	await page.getByRole('textbox', { name: '슬라이드 노트', exact: true }).fill('마지막 글');
+	await expect.poll(() => page.evaluate('window.__refused')).toBe(1);
+	expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain('마지막 글');
+	await closeUnsaved(page);
+	const next = await context.newPage();
+	await open(next, site);
+	await expect(leftovers(next)).toContainText('마지막 글');
+	await expect(leftovers(next).locator('[data-kept-draft]')).toHaveCount(1);
 });
 
 test('남은 글의 칸이 그사이 바뀌었으면 두 값에서 고르게 하고, 버린 글은 되돌릴 수 있다', async ({ site, page, context }) => {

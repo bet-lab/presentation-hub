@@ -197,10 +197,10 @@ export class DeckSource {
 /** 실패를 사람에게 알리는 글 */
 export class Detail {
 	declare private readonly nominal: void;
-	private constructor(readonly text: string) {}
+	private constructor(readonly text: string, readonly segmentId?: string) {}
 
-	static of(text: string): Detail {
-		return new Detail(text);
+	static of(text: string, segmentId?: string): Detail {
+		return new Detail(text, segmentId);
 	}
 }
 

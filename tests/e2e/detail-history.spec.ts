@@ -19,22 +19,26 @@ type Screen = {
 	opener: Locator;
 	opened: Locator;
 	close: Locator;
+	/** 상세가 목록 옆에 붙는가. 붙으면 연 동안 목록을 옮긴 자리를 닫은 뒤에도 지킨다 */
+	beside?: boolean;
 	/** 연 채로 다른 것을 보는 동작. 기록을 쌓지 않는다 */
 	next: () => Promise<unknown>;
 };
+
+const wide = (page: Page) => (page.viewportSize()?.width ?? 0) >= 1024;
 
 const screens: Record<string, (page: Page) => Screen> = {
 	'참고의 상세': (page) => {
 		const opened = page.locator('[aria-labelledby="library-detail-title"]');
 		return {
-			path: '/library', key: 'item', opened, opener: page.locator('button[data-entry]').last(), close: button(opened, '닫기'),
+			path: '/library', key: 'item', beside: wide(page), opened, opener: page.locator('button[data-entry]').last(), close: button(opened, '닫기'),
 			next: () => button(opened, '이전 항목').click()
 		};
 	},
 	'애셋의 상세': (page) => {
 		const opened = page.getByRole('region', { name: /규칙 90의 반복무늬/ });
 		const opener = button(page, '규칙 90의 반복무늬');
-		return { path: '/assets', key: 'item', opened, opener, close: button(opened, '닫기'), next: () => opener.click() };
+		return { path: '/assets', key: 'item', beside: wide(page), opened, opener, close: button(opened, '닫기'), next: () => opener.click() };
 	},
 	'테마의 크게 보기': (page) => ({
 		path: '/themes', key: 'large', opened: stage(page), opener: row(page, NIGHT).locator('[data-expand]'), close: page.locator('#close-stage'),
@@ -45,7 +49,7 @@ const screens: Record<string, (page: Page) => Screen> = {
 const count = (page: Page) => page.evaluate(() => history.length);
 const scroll = (page: Page) => page.evaluate(() => window.scrollY);
 
-async function walk(page: Page, base: string, { path, key, opener, opened, close, next }: Screen) {
+async function walk(page: Page, base: string, { path, key, opener, opened, close, beside, next }: Screen) {
 	const { pathname } = new URL(base + path);
 	const closed = async () => {
 		await expect(page).toHaveURL((url) => url.pathname === pathname && !url.searchParams.has(key));
@@ -65,7 +69,7 @@ async function walk(page: Page, base: string, { path, key, opener, opened, close
 	await closed();
 	await expect(opener).toBeFocused();
 	await expect(opener).toBeInViewport();
-	expect(Math.abs(await scroll(page) - y)).toBeLessThanOrEqual(1);
+	if (!beside) expect(Math.abs(await scroll(page) - y)).toBeLessThanOrEqual(1);
 
 	await page.goForward();
 	await expect(page).toHaveURL(address);

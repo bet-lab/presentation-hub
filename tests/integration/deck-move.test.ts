@@ -207,10 +207,12 @@ describe('이동의 거절', { timeout: 120_000 }, () => {
 		expect((await send(good, undefined, { origin: 'https://other.example' }))[0]).toBe(403);
 		expect((await send(good, undefined, { 'content-type': 'text/plain' }))[0]).toBe(415);
 		expect((await send(' '.repeat(1100 * 1024) + text))[0]).toBe(413);
-		for (const run of [async () => false, async () => { throw new Error('검사 중단'); }]) {
-			checks.run = run;
-			expect(await send(good)).toEqual([422, { message: '내용 검사를 통과하지 못해 슬라이드를 옮기지 않았습니다.' }]);
-		}
+		checks.run = async () => false;
+		expect(await send(good)).toEqual([422, { message: '내용 검사를 통과하지 못해 슬라이드를 옮기지 않았습니다.' }]);
+		// 검사를 끝내지 못한 것은 덱이 잘못됐다는 답과 나눈다.
+		const reason = '검사를 마치지 못했습니다. 잠시 뒤 다시 시도하세요.';
+		checks.run = async () => { throw new Error('검사 중단'); };
+		expect(await send(good)).toEqual([424, { code: 'check-interrupted', message: '적용하지 않았습니다. ' + reason, reason }]);
 		expect(await state(repo.root)).toEqual(start);
 		expect(existsSync(join(repo.root, '.git/hub-write.json'))).toBe(false);
 	});
