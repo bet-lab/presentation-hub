@@ -55,7 +55,9 @@ export class Fields {
 
 	withProps(props: Props, { links, marks }: Annotations): Fields {
 		return this.with(new Fields({
-			props: props.json, links: links.length ? links : null, marks: marks.length ? marks : null
+			props: props.json, links: links.length ? links : null, marks: marks.length ? marks.map(({ style, ...place }) => ({
+				...place, ...(style & 1 && { bold: true }), ...(style & 2 && { accent: true })
+			})) : null
 		}));
 	}
 

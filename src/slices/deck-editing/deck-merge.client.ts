@@ -4,6 +4,8 @@
  */
 import { deckDifference, settingNames } from './deck-difference.wire.ts';
 import { historyOf, inverseOf, stacksOf, type EditHistory, type HistoryStack, type InverseJson } from './edit.client.ts';
+import { moveMarks } from './emphasis.client.ts';
+import { propAt, replace, stepsOf } from './inspector.client.ts';
 import { canonical } from './edit.values.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 
@@ -123,13 +125,31 @@ export function compareDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
 	return { was, here, there, groups, overlaps, canvas, fonts, moved: new Set(moved), gone, order, arrange };
 }
 
+/** 한쪽은 강조만, 다른 쪽은 그 칸의 문장 하나만 고친 경우다. 목록 이동이나 서로 다른 서식 편집은 사람이 고른다. */
+function combineMarks(base: SegmentJson, styled: SegmentJson, edited: SegmentJson) {
+	if (base.part || base.takes || same(base.marks, styled.marks) ||
+		!same({ ...base, marks: styled.marks }, styled) || !same({ ...base, props: edited.props, marks: edited.marks }, edited)) return;
+	for (const { at } of styled.marks ?? base.marks ?? []) {
+		const path = stepsOf(at);
+		if (!path) continue;
+		const before = propAt(base.props, path), after = propAt(edited.props, path);
+		if (typeof before !== 'string' || typeof after !== 'string' || before === after ||
+			!same(replace(base.props, path, after), edited.props)) continue;
+		if (!same(moveMarks(base.marks ?? [], at, before, after), edited.marks ?? [])) return;
+		const marks = moveMarks(styled.marks ?? [], at, before, after);
+		return { ...edited, marks: marks.length ? marks : undefined };
+	}
+}
+
 /** 자동 합치기와 충돌 창 모두 같은 제외 상태에서 내용과 묶음을 비교한다. */
 export function compareForMerge(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
 	// 제외 여부는 모습과 독립이다. 세 판 모두에 남은 구간만 먼저 같은 값으로 맞춘다.
 	const [before, local, outside] = [base, mine, theirs].map(rowsOf);
 	const align = (deck: DeckJson) => ({ ...deck, segments: deck.segments.map((row) => {
 		const a = before.get(row.id), b = local.get(row.id), c = outside.get(row.id);
-		if (!a || !b || !c || (a.skip === b.skip && b.skip === c.skip)) return row;
+		if (!a || !b || !c) return row;
+		if (deck !== base && (a.marks || b.marks || c.marks)) row = combineMarks(a, b, c) ?? combineMarks(a, c, b) ?? row;
+		if (a.skip === b.skip && b.skip === c.skip) return row;
 		return { ...row, skip: pick(a.skip, b.skip, c.skip)?.value };
 	}) });
 	return compareDecks(align(base), align(mine), align(theirs));

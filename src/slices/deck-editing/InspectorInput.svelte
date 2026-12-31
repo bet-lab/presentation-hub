@@ -5,6 +5,8 @@
 	import * as InputGroup from '$hub-ui/ui/input-group/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import EmphasisTools from './EmphasisTools.svelte';
+	import { textStep, type TextStep } from './emphasis.values.ts';
 	import { readPaste, type CopiedCells } from './paste-table.client.ts';
 	import type { PasteSelection } from './paste.client.ts';
 	import { pastedNumber } from './paste.values.ts';
@@ -15,12 +17,12 @@
 	import { lookOwner } from './take-view.client.ts';
 	import { usedId } from './takes.client.ts';
 
-	let { part, label, value, change, paste, combine, grid = false, landing, placeholder, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
+	let { part, label, value, change, paste, combine, grid = false, landing, placeholder, multiline = false, breaks = false, emphasis = false, number, name, at, description, hideLabel = false, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		paste?: (cells: CopiedCells, selection: PasteSelection) => string; combine?: () => string;
 		grid?: boolean; landing?: { op?: PasteEdit; takeCaret: () => number | undefined };
 		/** 한 줄 칸처럼 Enter로 확정하되 Shift+Enter로 줄을 나눈다. 여러 줄 칸이면 보지 않는다. */
-		breaks?: boolean; placeholder?: string; hideLabel?: boolean;
+		breaks?: boolean; emphasis?: boolean; placeholder?: string; hideLabel?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
 		/** 이 칸이 고치는 자리. 구간의 내용이면 JSON 포인터다. 무대의 글을 고치러 오거나 쓰던 글을 이어서 쓸 때 이 자리로 찾는다. */
 		at?: string;
@@ -35,7 +37,17 @@
 	let draft = $state<string | null>(null);
 	let origin = $state('');
 	let issue = $state('');
-	let composing = false;
+	let composing = $state(false);
+	let steps = $state.raw<TextStep[]>([]);
+	let beforeComposition = '';
+	const tracking = $derived(emphasis && !!at && !!part.view.segment && (
+		part.view.segment.marks?.some((mark) => mark.at === at) ||
+		part.view.segment.takes?.some((take) => !take.use && take.marks?.some((mark) => mark.at === at))
+	));
+	let selection: { start: number; end: number } | undefined;
+	function remember() {
+		if (tracking && field && !composing) selection = { start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0 };
+	}
 	let gone = false;
 	let previewing = false;
 	/** draft와 같다. 부품을 걷을 때 $state는 같은 차례에 바꾸기 전의 값을 주므로, 방금 저장한 글을 남은 글로 여기지 않게 따로 쥔다. */
@@ -57,6 +69,7 @@
 
 	function hold(next: string | null) {
 		draft = left = next;
+		if (next === null) steps = [];
 	}
 	function reset() {
 		if (previewing) actions.cancel();
@@ -122,7 +135,7 @@
 			issue = '';
 			if (final || raw === text) hold(null);
 		} else {
-			issue = change(next, !final);
+			issue = change(next, !final, undefined, at && steps.length ? { at, steps } : undefined);
 			if (issue && previewing) actions.cancel();
 			previewing = !issue && !final;
 			if (final && !issue) hold(null);
@@ -199,13 +212,22 @@
 		finish();
 		if (draft === null) issue = paste(data, { before, after });
 	}
-	function input(event: Event) {
+	function input(event: Event, before = draft ?? text) {
 		const node = event.currentTarget;
 		if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return;
 		if (composing || (event instanceof InputEvent && event.isComposing)) {
 			if (draft === null) origin = text;
 			hold(node.value);
-		} else edit(node.value);
+		} else {
+			if (tracking && node.value !== before) {
+				if (selection && selection.start === selection.end && node.value.length < before.length) {
+					selection.start = Math.min(selection.start, node.selectionStart ?? selection.start);
+				}
+				steps = [...steps, textStep(before, node.value, selection)];
+			}
+			selection = undefined;
+			edit(node.value);
+		}
 	}
 	function key(event: KeyboardEvent) {
 		if (event.isComposing || composing || event.keyCode === 229) return;
@@ -235,11 +257,12 @@
 	);
 	const handlers = {
 		oninput: input, onpaste: pasted, onblur: leave, onkeydown: key,
-		oncompositionstart() { composing = true; },
+		onbeforeinput: remember,
+		oncompositionstart() { beforeComposition = draft ?? text; remember(); composing = true; },
 		oncompositionend(event: CompositionEvent) {
 			if (!composing) return;
 			composing = false;
-			input(event);
+			input(event, beforeComposition);
 			if (event.currentTarget !== document.activeElement) leave();
 		}
 	};
@@ -264,6 +287,9 @@
 	{:else}
 		<Input {id} bind:ref={field} data-field={name} data-at={at} data-number={number ? name : undefined} class="h-8" value={shown}
 			readonly={!writable} inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+	{/if}
+	{#if emphasis && writable && field && at && !composing && !moved && !issue}
+		<EmphasisTools {part} {at} {field} {text} {shown} {steps} {finish} />
 	{/if}
 	{#if combine && !drafting && writable}
 		<div class="flex pt-1">

@@ -45,7 +45,7 @@ import {
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -117,7 +117,7 @@ const has = <T extends Json>(raw: Json | undefined, is: (raw: Json) => raw is T)
 function isField(raw: Json): raw is FieldJson {
 	if (!isRecord(raw) || !orNull(isText)(raw.description)) return false;
 	const label = has(raw.label, isText);
-	if (raw.kind === 'text') return label;
+	if (raw.kind === 'text') return label && (raw.emphasis === undefined || raw.emphasis === true);
 	if (raw.kind === 'media') return label && typeof raw.pixels === 'boolean';
 	if (raw.kind === 'list') return has(raw.item, isField);
 	if (raw.kind === 'beat' || raw.kind === 'boolean') return label && raw.label !== '' && Object.keys(raw).length === 3;

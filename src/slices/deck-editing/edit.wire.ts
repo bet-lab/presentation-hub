@@ -6,6 +6,7 @@ import {
 	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
 	SetFrame, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
+import { TextEdits } from './emphasis.values.ts';
 import { Fields, Slot } from './edit.values.ts';
 import { ListShift, Spread } from './overlay.values.ts';
 import { Canvas, Progress } from './progress.values.ts';
@@ -69,7 +70,13 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('setSkip'), ids: targets, skip: v.nullable(v.literal(true)) }),
 	v.strictObject({ kind: v.literal('split'), id: target, at: v.number(), newId: target, part: v.optional(part) }),
 	v.strictObject({ kind: v.literal('unlinkPart'), id: target }),
-	v.strictObject({ kind: v.literal('setProps'), id: target, props, list: v.optional(shift) }),
+	v.strictObject({
+		kind: v.literal('setProps'), id: target, props, list: v.optional(shift),
+		edits: v.optional(v.strictObject({ at: v.string(), steps: v.array(v.strictObject({
+			start: v.pipe(v.number(), v.safeInteger()), end: v.pipe(v.number(), v.safeInteger()), insert: v.string()
+		})) }))
+	}),
+	v.strictObject({ kind: v.literal('setMarks'), id: target, marks: v.nullable(v.array(required)) }),
 	v.strictObject({ kind: v.literal('setAdjust'), id: target, adjust: v.nullable(v.array(required)) }),
 	v.strictObject({
 		kind: v.literal('spreadAdjust'), id: target, ids: v.array(target),
@@ -153,7 +160,8 @@ export function readEdit(
 			return new Split(op.id, at, op.newId, op.part ?? null);
 		}
 		case 'unlinkPart': return new UnlinkPart(op.id);
-		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null);
+		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null, op.edits && new TextEdits(op.edits.at, op.edits.steps));
+		case 'setMarks': return new SetAdjust(op.id, new Fields({ marks: op.marks?.length ? op.marks : null }));
 		case 'setAdjust': return new SetAdjust(op.id, new Fields({ adjust: op.adjust?.length ? op.adjust : null }));
 		case 'spreadAdjust': return new SpreadAdjust(op.id, op.ids, op.items.map(({ place, values }) => Spread.of(place, values)));
 		case 'setBeats': return new SetBeats(op.id, new Fields({ beats: op.beats }));

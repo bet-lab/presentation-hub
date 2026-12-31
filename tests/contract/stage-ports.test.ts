@@ -46,8 +46,8 @@ const easePort: Ease = ease;
 const DECKS = fileURLToPath(new URL('./decks/', import.meta.url));
 
 describe('무대의 포트 계약', () => {
-	it('장면 입력은 일곱 값 그대로이며 무대가 받은 장면에서만 선택적으로 앵커를 얻는다', () => {
-		expectTypeOf<keyof SceneInput>().toEqualTypeOf<'progress' | 'time' | 'props' | 'phase' | 'mode' | 'seed' | 'canvas'>();
+	it('장면 입력은 일곱 값과 선택적인 글 강조이며 무대가 받은 장면에서만 선택적으로 앵커를 얻는다', () => {
+		expectTypeOf<keyof SceneInput>().toEqualTypeOf<'progress' | 'time' | 'props' | 'phase' | 'mode' | 'seed' | 'canvas' | 'marks'>();
 		expectTypeOf<MountedSceneModule['collectAnchor']>().toEqualTypeOf<((name: string) => SceneAnchor | null) | undefined>();
 		expectTypeOf<SceneAnchor['draw']>().returns.toEqualTypeOf<undefined>();
 	});

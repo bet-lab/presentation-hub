@@ -316,3 +316,15 @@ it('구성을 고친 쪽의 순서에 다른 쪽이 나눈 두 조각을 함께 
 		expect(mergeDecks(base, mine, theirs)?.runs).toEqual([{ ...run, name: '강의', segments: ['b', 'a', 'new'] }]);
 	}
 });
+
+it('한 허브가 강조하고 다른 허브가 같은 칸 앞에 글을 넣으면 바뀐 차례로 합친다', () => {
+	const title = '15분 발표 뒤 15분 토론';
+	const mark = { at: '/title', text: '15분', nth: 2, bold: true } as const;
+	const base = deck([segment('a', title)]);
+	const emphasis = deck([segment('a', title, { marks: [mark] })]);
+	const changed = deck([segment('a', '15분 전 ' + title)]);
+	const joined = deck([segment('a', '15분 전 ' + title, { marks: [{ ...mark, nth: 3 }] })]);
+	expect(mergeDecks(base, emphasis, changed)).toEqual(joined);
+	expect(mergeDecks(base, changed, emphasis)).toEqual(joined);
+	expect(mergeDecks(base, emphasis, deck([segment('a', title, { marks: [{ ...mark, nth: 1 }] })]))).toBeNull();
+});

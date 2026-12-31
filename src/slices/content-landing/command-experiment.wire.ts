@@ -30,7 +30,7 @@ const Command = v.variant('action', [
 
 // 세대 목록의 장면 메타. 원래의 선언 순서와 constructor 같은 입력 이름도 보존한다.
 type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -53,7 +53,7 @@ const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
 
 const Words = v.nullable(Text);
 const Field: v.GenericSchema<FieldJson> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: Text, description: Words }),
+	v.strictObject({ kind: v.literal('text'), label: Text, description: Words, emphasis: v.exactOptional(v.literal(true)) }),
 	v.strictObject({ kind: v.literal('media'), label: Text, description: Words, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => Field) }),
 	v.strictObject({ kind: v.literal('beat'), label: Text, description: Words }),

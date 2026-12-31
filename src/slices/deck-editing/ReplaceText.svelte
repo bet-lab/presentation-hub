@@ -5,7 +5,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import { continuation, contextOf, findText, locate, outside, replacement, type Cursor, type ReplaceText, type TextHit } from './replace-text.client.ts';
+	import { continuation, contextOf, findText, locate, outside, previewMarks, replacement, type Cursor, type ReplaceText, type TextHit } from './replace-text.client.ts';
 	import { followersOf } from './take-follow.client.ts';
 	import { sceneIn } from './take-view.client.ts';
 
@@ -90,7 +90,7 @@
 		if (pending || !view.writable || !(single ? one : all).values) return;
 		const change = { op: single ? { ...op, one: index } : op, plan: single ? one : all, results: hits };
 		message = '';
-		if (single && to && !one.shared) return void apply(change);
+		if (single && to && !one.shared && !previewMarks(deck, one).length) return void apply(change);
 		review = change;
 		void tick().then(() => {
 			results.scrollTop = 0;
@@ -172,6 +172,16 @@
 		{/if}
 	</div>
 	<ol class="min-h-0 flex-1 overflow-auto overscroll-contain" aria-label="문구 검색 결과" bind:this={results}>
+		{#if checking}
+			{#each previewMarks(deck, checking.plan) as result (result)}
+				<li class="grid gap-1 border-b px-3 py-2 wrap-anywhere" data-emphasis-preview>
+					<span class="text-muted-foreground">{result.row + 1}번 · {result.label}{result.name ? ' · ' + result.name : ''} · 변경 후</span>
+					<span class="whitespace-pre-wrap">{#each result.runs as run (run.start)}<span
+						class={[run.bold && 'font-bold', run.accent && 'text-selected']} title={run.accent ? '강조색' : undefined}
+					>{run.text}</span>{:else}글 삭제{/each}</span>
+				</li>
+			{/each}
+		{/if}
 		{#if checking?.plan.shared}
 			<li class="grid gap-2 bg-muted px-3 py-2 wrap-anywhere">
 				{#if checking.plan.shared.parts.length}

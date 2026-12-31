@@ -1,5 +1,6 @@
 import type { DeckJson, JsonObject, JsonValue, LookJson, SegmentJson } from './format.wire.ts';
-import { Adjustments } from './overlay.values.ts';
+import { formats, moveMarks, type TextStep } from './emphasis.client.ts';
+import { Adjustments, pointerOf } from './overlay.values.ts';
 import type { SceneMetaJson, SceneMetaListJson } from './ports.ts';
 import { isJsonObject, Props } from './props.values.ts';
 import { bodyTexts, declared, fold } from './segment-search.client.ts';
@@ -13,16 +14,16 @@ export type ReplaceText = {
 };
 type Place = { kind: 'prop'; path: (string | number)[] } | { kind: 'notes' | 'source' } | { kind: 'beat'; index: number };
 type Cell = {
-	text: string; label: string; place: Place | null;
+	text: string; label: string; emphasis?: true; place: Place | null;
 	takes: { index: number; name: string }[];
 };
 export type TextHit = { row: number; id: string; column: number; cell: Cell; blocked?: 'missing' | 'version'; start: number; end: number; key: string };
 
 /** 문맥을 자르기 전에 짝을 이룬 강조 표시를 걷는다. 찾은 위치와 바꿀 글은 원문 기준으로 둔다. */
-export function contextOf({ cell: { text, label }, start, end }: TextHit) {
+export function contextOf({ cell: { text, label, emphasis: literal }, start, end }: TextHit) {
 	let from = start, to = end;
 	const emphasis = /\*\*(.+?)\*\*/g;
-	const plain = text.replace(emphasis, (pair, body: string, at: number) => {
+	const plain = literal ? text : text.replace(emphasis, (pair, body: string, at: number) => {
 		for (const marker of [at, at + pair.length - 2]) {
 			from -= Math.min(2, Math.max(0, start - marker));
 			to -= Math.min(2, Math.max(0, end - marker));
@@ -98,7 +99,7 @@ function cells(segment: SegmentJson, metas: Metas, op: ReplaceText): Cell[] {
 		return other ? [{ index, name: take.name, keys: new Set(declared(take.props, other).map(signature)) }] : [];
 	});
 	const result: Cell[] = fields ? declared(segment.props, fields).map((item) => ({
-		text: item.text, label: item.label, place: { kind: 'prop', path: item.path },
+		text: item.text, label: item.label, ...(item.emphasis && { emphasis: true as const }), place: { kind: 'prop', path: item.path },
 		takes: others.filter(({ keys }) => keys.has(signature(item))).map(({ index, name }) => ({ index, name }))
 	})) : bodyTexts(segment.props, undefined).map((text) => ({ text, label: '본문', place: null, takes: [] }));
 	function add(text: string | undefined, label: string, place: Place) {
@@ -191,7 +192,9 @@ export function replacement(hits: TextHit[], op: ReplaceText) {
 			text += before.slice(from, start) + op.to;
 			from = end;
 		}
-		return { rows, text: text + before.slice(from) };
+		// 뒤에서부터 고치면 앞에서 찾은 자리를 그대로 쓸 수 있다.
+		const steps = [...spans].sort(([a], [b]) => b - a).map(([start, end]) => ({ start, end, insert: op.to }));
+		return { rows, text: text + before.slice(from), steps };
 	});
 	const parts = new Set<string>();
 	const bySlide = new Map<number, Set<string>>();
@@ -209,12 +212,46 @@ export function replacement(hits: TextHit[], op: ReplaceText) {
 	return { positions, changes, values: changes.length, shared };
 }
 
+/** 미리보기와 실제 편집에서 같은 칸과 교체 위치를 쓴다. */
+function changedMarks(look: LookJson, path: (string | number)[], before: string, text: string, steps: TextStep[]) {
+	return moveMarks(look.marks ?? [], pointerOf(path), before, text, steps);
+}
+
+export function previewMarks(deck: DeckJson, plan: ReturnType<typeof replacement>) {
+	return plan.changes.flatMap(({ rows, text, steps }) => [...rows].flatMap(([row, { cell }]) => {
+		if (cell.place?.kind !== 'prop') return [];
+		const { path } = cell.place;
+		const at = pointerOf(path), segment = deck.segments[row];
+		const looks = [{ look: segment, name: '' }, ...cell.takes.flatMap(({ index, name }) => {
+			const take = segment.takes?.[index];
+			return take && !take.use ? [{ look: take, name }] : [];
+		})];
+		return looks.flatMap(({ look, name }) => {
+			if (!look.marks?.some((mark) => mark.at === at)) return [];
+			const styles = formats(changedMarks(look, path, cell.text, text, steps), at, text);
+			const runs = [];
+			for (let start = 0; start < text.length;) {
+				let end = start + 1;
+				while (styles[start] === styles[end]) end++;
+				runs.push({ start, text: text.slice(start, end), bold: !!(styles[start] & 1), accent: !!(styles[start] & 2) });
+				start = end;
+			}
+			return [{ row, label: cell.label, name, runs }];
+		});
+	}));
+}
+
 /** 덱 사본에서 선언을 따라 찾은 글만 쓴다. 덧씌운 값은 한 칸씩 고칠 때처럼 바뀐 글을 따라간다. */
 export function replaceText(deck: DeckJson, scenes: SceneMetaListJson, op: ReplaceText): DeckJson {
 	const { changes } = replacement(findText(deck, scenes, op), op);
 	const next = structuredClone(deck);
 	const adjusted = new Map<LookJson, JsonObject>();
-	function write(look: LookJson, path: (string | number)[], text: string) {
+	function write(look: LookJson, path: (string | number)[], before: string, text: string, steps: TextStep[]) {
+		if (look.marks) {
+			const next = changedMarks(look, path, before, text, steps);
+			if (next.length) look.marks = next;
+			else delete look.marks;
+		}
 		if (look.adjust && !adjusted.has(look)) adjusted.set(look, structuredClone(look.props));
 		let value: JsonValue = look.props;
 		for (const key of path.slice(0, -1)) {
@@ -226,13 +263,13 @@ export function replaceText(deck: DeckJson, scenes: SceneMetaListJson, op: Repla
 		if (typeof last === 'number' && Array.isArray(value)) value[last] = text;
 		else if (typeof last === 'string' && isJsonObject(value)) value[last] = text;
 	}
-	for (const { rows, text } of changes) for (const [row, { cell: { place, takes } }] of rows) {
+	for (const { rows, text, steps } of changes) for (const [row, { cell: { place, takes, text: before } }] of rows) {
 		const segment = next.segments[row];
 		if (place?.kind === 'prop') {
-			write(segment, place.path, text);
+			write(segment, place.path, before, text, steps);
 			for (const { index } of takes) {
 				const take = segment.takes?.[index];
-				if (take && !take.use) write(take, place.path, text);
+				if (take && !take.use) write(take, place.path, before, text, steps);
 			}
 		} else if (place) {
 			const target = place.kind === 'beat' ? segment.beats[place.index] : segment;

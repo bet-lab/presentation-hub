@@ -1,3 +1,4 @@
+import type { TextSteps } from './emphasis.values.ts';
 import { applyEdit, type EditJson, type ItemShift } from './edit.client.ts';
 import type { BoxPick, EditorPart, EditorView } from './editor.client.ts';
 import type { JsonObject, JsonValue } from './format.wire.ts';
@@ -23,7 +24,7 @@ export type InspectorContext = EditorPart & {
 	turns: PictureTurns;
 };
 /** shift는 목록 칸에서 끼우거나 빼거나 옮긴 항목이다. 덧씌운 값이 그 항목을 따라간다 */
-export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift) => string;
+export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift, edits?: TextSteps) => string;
 export type { MediaKind };
 
 export function sameSelection(start: EditorView, current: EditorView) {
@@ -116,7 +117,7 @@ export function replace(value: JsonValue, [head, ...rest]: FieldPath, next: Json
 	return value;
 }
 
-export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, preview = false, shift?: ItemShift) {
+export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, preview = false, shift?: ItemShift, edits?: TextSteps) {
 	const current = part.actions.current();
 	const segment = current.segment;
 	if (!segment || !sameSelection(part.view, current) || propAt(segment.props, path) === undefined) {
@@ -124,7 +125,7 @@ export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, 
 	}
 	const props = replace(segment.props, path, value);
 	if (!isJsonObject(props)) return '슬라이드의 내용을 확인하세요.';
-	return submit(part, { kind: 'setProps', id: segment.id, props, ...(shift && { list: { at: pointerOf(path), ...shift } }) }, preview);
+	return submit(part, { kind: 'setProps', id: segment.id, props, ...(edits && { edits }), ...(shift && { list: { at: pointerOf(path), ...shift } }) }, preview);
 }
 
 export function beatNotes(view: EditorView, index: number, notes: string): EditJson | null {

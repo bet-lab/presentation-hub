@@ -10,7 +10,7 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -74,6 +74,7 @@ export type SegmentPlanJson = {
 	canvas?: { [key: string]: JsonValue };
 	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
 	adjust?: { [key: string]: JsonValue }[];
+	marks?: { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 
 /** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */

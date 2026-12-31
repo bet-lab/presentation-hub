@@ -133,7 +133,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		const drawn = addressed(command);
 		if (!drawn?.isFreeLayout || command.serial <= serial) return false;
 		const { request, layout, segment } = drawn;
-		const input = sceneInputJson(segment.input.withProps(segment.props));
+		const input = sceneInputJson(segment.input.withProps(segment.props), segment.marks);
 		const boxes = input.props.boxes;
 		const { picks, rects, grid, handles, area, guides } = command;
 		if (!Array.isArray(boxes)) return false;

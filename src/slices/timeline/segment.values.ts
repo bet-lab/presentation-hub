@@ -249,6 +249,12 @@ export class Overlaid {
 	}
 }
 
+/** 덱을 펼 때도 글과 차례를 그대로 옮긴다. */
+export class TextMark {
+	declare private readonly nominal: void;
+	constructor(readonly at: string, readonly text: string, readonly nth: number, readonly style: number) {}
+}
+
 /** 전환의 매개변수. 무엇이 드는지는 전환을 그리는 쪽이 정한다 */
 export class TransitionParams {
 	declare private readonly nominal: void;

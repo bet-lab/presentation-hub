@@ -1,4 +1,5 @@
 // 구간에 덧씌운 값(adjust). 검사가 보는 것과, 구간의 내용이 바뀔 때 값이 요소를 따라가는 규칙이다.
+import { movedMarks, type TextMark, type TextSteps } from './emphasis.values.ts';
 import { InvalidValue } from './deck-id.values.ts';
 import { Position } from './progress.values.ts';
 import { isJsonObject, MAX_NESTING, PropValue, type JsonValue, type Props } from './props.values.ts';
@@ -338,13 +339,23 @@ function followPlaces(items: readonly Item[], change: PropsChange) {
 /** 링크는 요소 조정과 같은 단서로 찾되, 서로 다른 링크의 대상을 합치지 않는다. 강조할 글은 단서가 아니다. */
 export class Annotations {
 	declare private readonly nominal: void;
-	constructor(readonly links: readonly Item[], readonly marks: readonly { at: string }[]) {}
+	constructor(readonly links: readonly Item[], readonly marks: readonly TextMark[]) {}
 
-	follow(before: Props, after: Props, list: ListShift | null): Annotations {
+	follow(before: Props, after: Props, list: ListShift | null, edits?: TextSteps): Annotations {
 		const change = new PropsChange(before, after, list);
 		const moved = followPlaces(this.links, change);
 		const links = this.links.flatMap((item, index) => moved[index] === null ? [] : [moved[index] ?? item]);
-		const marks = !list ? this.marks : this.marks.flatMap((mark) => {
+		let shifted = [...this.marks];
+		for (const at of new Set(this.marks.map((item) => item.at))) {
+			const path = pathOf(at);
+			const next = path && (list ? list.after(path) : path);
+			if (!path || !next) continue;
+			const old = valueAt(before, path), now = valueAt(after, next);
+			if (typeof old === 'string' && old !== now) {
+				shifted = movedMarks(shifted, at, old, typeof now === 'string' ? now : '', edits?.at === at ? edits.steps : undefined);
+			}
+		}
+		const marks = !list ? shifted : shifted.flatMap((mark) => {
 			const path = pathOf(mark.at);
 			const next = path && list.after(path);
 			return next ? [{ ...mark, at: pointerOf(next) }] : [];

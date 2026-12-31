@@ -10,6 +10,7 @@
 	import type { PasteEdit } from './editor.client.ts';
 	import type { CopiedCells } from './paste-table.client.ts';
 	import { planPaste, type CellField, type PasteSelection } from './paste.client.ts';
+	import type { TextSteps } from './emphasis.values.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import { pointerOf } from './overlay.values.ts';
@@ -22,7 +23,7 @@
 	} = $props();
 	const disabled = $derived(!context.view.writable);
 	const beats = $derived(context.view.segment?.beats ?? []);
-	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift) => changeProp(context, path, value, preview, shift);
+	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift, edits?: TextSteps) => changeProp(context, path, value, preview, shift, edits);
 	// 항목 수가 바뀌면 입력 부품이 다시 생긴다. 초점과 합치기 선택은 그 위에서 붙인 자리에만 남긴다.
 	type Landing = { at: string; revision: number; op?: PasteEdit; takeCaret: () => number | undefined };
 	let landing = $state.raw<Landing | null>(null);
@@ -129,7 +130,7 @@
 			landing={placed?.at === pointerOf(path) ? placed : undefined}
 			grid={typeof path.at(-2) === 'number'} combine={choice && placed?.at === pointerOf(path) ? combine : undefined}
 			label={textLabel(field.label, path)} hideLabel={typeof path.at(-1) === 'number'}
-			placeholder={typeof path.at(-1) === 'number' ? '내용 입력' : undefined} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks
+			placeholder={typeof path.at(-1) === 'number' ? '내용 입력' : undefined} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks emphasis={field.emphasis}
 			multiline={!heading && (value.includes('\n') || name === 'text' || name === 'description' || name === 'note')} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
 		<InspectorInput part={context} paste={typeof path.at(-1) === 'number' ? (cells, selection) => paste(path, field, cells, selection) : undefined}

@@ -8,6 +8,7 @@ export type SceneInput<P = Record<string, unknown>> = {
 	progress: number;
 	time: number;
 	readonly props: Readonly<P>;
+	readonly marks?: readonly { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 	phase: 'entering' | 'active' | 'leaving' | 'idle';
 	mode: 'present' | 'edit' | 'capture';
 	seed: number;

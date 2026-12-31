@@ -3,9 +3,9 @@ import type { Field, Fields } from './fields.ts';
 import { THEME_COLOR_NAMES } from './theme-contract.ts';
 
 // 장면 메타: 장면 선언에서 JSON 으로 옮길 수 있는 부분. 빌더가 세대 목록에 싣고, 덱 검사와 편집기가 읽는다.
-// 이 파일이 꼴의 정본이다. 적지 않은 열쇠를 빼지 않고 null·false·빈 배열로 채워, 읽는 쪽이 열쇠의 유무를 가르지 않게 한다.
+// 이 파일이 꼴의 정본이다. 기본값은 null·false·빈 배열이다. 강조를 지원하는 글 칸만 emphasis를 싣는다.
 export type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -53,7 +53,7 @@ function fieldJson(field: Field): FieldJson {
 		case 'beat':
 			return { kind: 'beat', label: field.label, description };
 		case 'text':
-			return { kind: 'text', label: field.label, description };
+			return { kind: 'text', label: field.label, description, ...(field.emphasis && { emphasis: true }) };
 		case 'media':
 			return { kind: 'media', label: field.label, description, pixels: field.pixels ?? false };
 		case 'number':

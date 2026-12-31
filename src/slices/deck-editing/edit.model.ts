@@ -1,4 +1,5 @@
 // 연산의 대상은 구간 id다. 구간의 자리는 이동 결과·삽입 위치에만 쓴다.
+import type { TextEdits } from './emphasis.values.ts';
 import type { DeckId, PartName, SegmentId } from './deck-id.values.ts';
 import type { Segment } from './deck.model.ts';
 import type { Fields, Slot } from './edit.values.ts';
@@ -70,7 +71,7 @@ export class UnlinkPart {
 /** list 는 이 내용에서 끼우거나 빼거나 옮긴 목록 항목이다 */
 export class SetProps {
 	declare private readonly nominal: void;
-	constructor(readonly id: SegmentId, readonly props: Props, readonly list: ListShift | null) {}
+	constructor(readonly id: SegmentId, readonly props: Props, readonly list: ListShift | null, readonly edits?: TextEdits) {}
 }
 
 export class SwapScene {
