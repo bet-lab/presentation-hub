@@ -93,7 +93,7 @@
 			onCloseAutoFocus={(event) => { event.preventDefault(); (notice ?? origin)?.focus(); }}>
 			<Dialog.Header>
 				<Dialog.Title>{confirming?.title}{rows.length}장을 새 판으로 옮길까요?</Dialog.Title>
-				<Dialog.Description>지금 쓰는 버전만 옮깁니다. 옮긴 슬라이드는 한 번에 되돌릴 수 있습니다.</Dialog.Description>
+				<Dialog.Description class="text-balance break-keep">지금 쓰는 버전만 옮깁니다. 옮긴 슬라이드는 한 번에 되돌릴 수 있습니다.</Dialog.Description>
 			</Dialog.Header>
 			<ul class="grid max-h-[35dvh] gap-1 overflow-y-auto text-sm wrap-anywhere">
 				{#each rows as target (target.segment)}<li>{target.label}</li>{/each}

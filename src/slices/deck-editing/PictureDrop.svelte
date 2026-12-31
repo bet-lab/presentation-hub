@@ -3,6 +3,9 @@
 	무대를 덮은 것(재생, 버전 미리보기, 요청)이 무엇이든 무대의 상자가 끌기를 듣는다. 직접 조작하는 동안에는 넣은 문서가 듣는다.
 -->
 <script lang="ts">
+	import Ban from '@lucide/svelte/icons/ban';
+	import ImageDown from '@lucide/svelte/icons/image-down';
+
 	let { host, player, closed, problem, making, drop, refuse }: {
 		/** 끌기를 듣는 무대의 상자 */
 		host: HTMLElement | undefined;
@@ -65,9 +68,11 @@
 </script>
 
 {#if hint}
-	<div class={['pointer-events-none absolute inset-0 grid place-items-center p-3 outline-2 -outline-offset-2', hint.reason ? 'outline-warning' : 'outline-selected']} data-picture-drop={hint.reason ? 'no' : 'yes'}>
-		<p class="rounded-md border bg-popover px-3 py-2 text-center text-sm text-popover-foreground shadow-md">
-			{hint.reason || (making ? '여기에 놓으면 그림 상자를 만듭니다.' : '여기에 놓으면 그림을 바꿉니다.')}
+	<div class={['pointer-events-none absolute inset-0 grid place-items-center p-3 outline-3 -outline-offset-3', hint.reason ? 'outline-dashed outline-warning' : 'outline-selected']} data-picture-drop={hint.reason ? 'no' : 'yes'}>
+		<!-- 슬라이드의 색은 허브의 밝기를 따르지 않는다. 바탕과 반대색 테두리를 함께 써서 어느 슬라이드 위에서나 떠 보이게 한다 -->
+		<p class={['flex items-center gap-2 rounded-md border-2 border-background px-3 py-2 text-sm font-medium text-background shadow-lg', hint.reason ? 'bg-warning' : 'bg-foreground']}>
+			{#if hint.reason}<Ban class="size-4 shrink-0" aria-hidden="true" />{:else}<ImageDown class="size-4 shrink-0" aria-hidden="true" />{/if}
+			<span class="text-balance break-keep">{hint.reason || (making ? '여기에 놓으면 그림 상자를 만듭니다.' : '여기에 놓으면 그림을 바꿉니다.')}</span>
 		</p>
 	</div>
 {/if}

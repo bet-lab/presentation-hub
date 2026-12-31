@@ -68,8 +68,7 @@
 	let landing: NewBox['kind'] | null = null;
 	const icons = { text: Type, image: Image, shape: Shapes, video: Video };
 	const touch = '[@media(hover:none)]:h-11';
-	/** 320px 화면에서도 여섯 단추가 한 줄에 들도록 안쪽 여백과 단추 사이를 줄인다 */
-	const wide = [touch, '[@media(hover:none)]:min-w-11 [@media(hover:none)]:px-1'];
+	const wide = [touch, '[@media(hover:none)]:min-w-11'];
 	let issue = $state('');
 	const options = $derived(items.map((item, i) => ({ value: String(i), label: (i + 1) + '. ' + itemName(item, field) })));
 	const moving = $derived(drag !== null && drag.revision === view.revision && view.writable);
@@ -302,36 +301,41 @@
 			<p class="font-medium">{label} 목록이 비어 있습니다.</p>
 			{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
 		{/if}
-		<div class="flex flex-wrap gap-1 [@media(hover:none)]:gap-x-0.75">
-			<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
-			<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
-			<Button size="sm" variant="outline" class={wide} disabled={!view.writable || items.length < 2}
-				aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={() => grab()}>{moving ? '놓기' : '순서 이동'}</Button>
-			{#if boxes && !adding}
-				<DropdownMenu.Root>
-					<DropdownMenu.Trigger>
-						{#snippet child({ props })}
-							<Button {...props} size="sm" variant="outline" class={wide} disabled={!view.writable} data-add-item>추가</Button>
-						{/snippet}
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Content align="start" class="w-32" collisionPadding={8} aria-label="더할 상자" onCloseAutoFocus={land}>
-						{#each boxKinds as kind (kind)}
-							{@const Icon = icons[kind]}
-							<DropdownMenu.Item class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onSelect={() => choice(kind)}>
-								<Icon aria-hidden="true" />{optionName(kind)}
-							</DropdownMenu.Item>
-						{/each}
-					</DropdownMenu.Content>
-				</DropdownMenu.Root>
-			{:else}
-				<Button size="sm" variant="outline" class={wide} disabled={!view.writable} data-add-item
-					aria-describedby={!items.length && description ? id : undefined} onclick={add}>{adding ? '취소' : '추가'}</Button>
-			{/if}
-			{#if boxes}
-				<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index < 0} title={`바로 위에 복제 (${shortcut('D')})`} onclick={duplicate}>복제</Button>
-			{/if}
-			<Button size="sm" variant="ghost" class={wide} disabled={!view.writable || index < 0}
-				onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
+		<!-- 좁아서 한 줄에 못 들면 차례를 바꾸는 단추와 상자를 다루는 단추로 나뉜다 -->
+		<div class="flex flex-wrap gap-1">
+			<div class="flex gap-1">
+				<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
+				<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
+				<Button size="sm" variant="outline" class={wide} disabled={!view.writable || items.length < 2}
+					aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={() => grab()}>{moving ? '놓기' : '순서 이동'}</Button>
+			</div>
+			<div class="flex gap-1">
+				{#if boxes && !adding}
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger>
+							{#snippet child({ props })}
+								<Button {...props} size="sm" variant="outline" class={wide} disabled={!view.writable} data-add-item>추가</Button>
+							{/snippet}
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Content align="start" class="w-32" collisionPadding={8} aria-label="더할 상자" onCloseAutoFocus={land}>
+							{#each boxKinds as kind (kind)}
+								{@const Icon = icons[kind]}
+								<DropdownMenu.Item class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onSelect={() => choice(kind)}>
+									<Icon aria-hidden="true" />{optionName(kind)}
+								</DropdownMenu.Item>
+							{/each}
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
+				{:else}
+					<Button size="sm" variant="outline" class={wide} disabled={!view.writable} data-add-item
+						aria-describedby={!items.length && description ? id : undefined} onclick={add}>{adding ? '취소' : '추가'}</Button>
+				{/if}
+				{#if boxes}
+					<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index < 0} title={`바로 위에 복제 (${shortcut('D')})`} onclick={duplicate}>복제</Button>
+				{/if}
+				<Button size="sm" variant="ghost" class={wide} disabled={!view.writable || index < 0}
+					onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
+			</div>
 		</div>
 		{#if adding}
 			<InspectorMedia {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />
