@@ -342,10 +342,13 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	};
 
 	// 기본은 두 창을 연 판이다. 이 세션에서 직접 저장한 노트로만 달라진 판도 이어 간다.
-	const opened = new URL(deck.frame.href).searchParams.get('input') || null;
+	const frame = new URL(deck.frame.href);
+	const opened = frame.searchParams.get('input') || null;
 	/** 작업 공간에서는 지금 자리가 같아도 다른 구간의 순서가 바뀔 수 있다. 옛 문서는 양쪽이 아는 값만 견준다. */
 	const mismatched = (state: LinkState): boolean => {
-		if (opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input)) return true;
+		// 발표 구성 밖의 편집은 전체 덱의 입력 판만 바꾼다. 이때 두 창이 받은 구성의 화면 서명을 견준다.
+		const sameRun = frame.searchParams.has('order') && state.screen && state.screen === deck.source?.screen;
+		if (!sameRun && opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input)) return true;
 		if (deck.source?.screen && state.screen !== undefined && state.screen !== deck.source.screen) return true;
 		const anchor = deck.stops[state.at]?.anchor;
 		return !!anchor && !!state.spot && (anchor.id !== state.spot.id || anchor.progress !== state.spot.progress);

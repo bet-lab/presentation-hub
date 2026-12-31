@@ -1,3 +1,4 @@
+import { runQuery } from './run-query.client.ts';
 import { readNoteFile, type NoteFile } from './notes.wire.ts';
 import { element } from './parts.client.ts';
 
@@ -15,8 +16,8 @@ export async function openStudioSource(path: string, tag: string, signal: AbortS
 	const match = /^\/api((?:\/w\/[a-z0-9-]+)?\/decks\/([a-z0-9-]+))$/.exec(path);
 	if (!match) throw new Error('덱 주소를 확인하세요.');
 	const settings = { mode: 'same-origin', redirect: 'error', cache: 'no-store', signal } as const;
-	const run = new URLSearchParams(location.search).get('run');
-	const [deck, card] = await Promise.all([fetch(path, settings), fetch(match[1] + '/card' + (run ? '?run=' + encodeURIComponent(run) : ''), settings)]);
+	const run = runQuery(new URL(location.href));
+	const [deck, card] = await Promise.all([fetch(path, settings), fetch(match[1] + '/card' + run, settings)]);
 	if (!deck.ok || !card.ok) throw new Error('슬라이드를 불러오지 못했습니다. 연결을 확인하세요.');
 	if (deck.headers.get('etag') !== tag) throw new Error('덱이 바뀌었습니다. 다시 열어 원문을 확인하세요.');
 	const raw = await deck.json();
@@ -33,7 +34,7 @@ export async function openStudioSource(path: string, tag: string, signal: AbortS
 		const byId = new Map(file.segments.map((row) => [row.id, row]));
 		shown.segments = shown.segments.map((row) => {
 			const original = byId.get(row.id);
-			if (!original || original.skip) throw new Error('덱이 바뀌었습니다. 다시 열어 확인하세요.');
+			if (!original || (!run && original.skip)) throw new Error('덱이 바뀌었습니다. 다시 열어 확인하세요.');
 			return { ...row, notes: original.notes, beats: original.beats };
 		});
 		return { file: shown, generation, scenes, themes, sceneMetas, aspect: raw.canvas.w + ' / ' + raw.canvas.h };

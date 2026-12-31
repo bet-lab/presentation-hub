@@ -84,3 +84,10 @@ it('앞 장이 바뀐 이어 가기는 새로 시작하고 그 뒤에 붙은 원
 	expect(a.part).not.toBe(c.part);
 	expect(a.enter).toBeUndefined();
 });
+
+it('제외가 없어도 출력 덱과 그림 입력에는 구성 이름과 순서가 없다', () => {
+	const full = { ...abc, segments: [segment('a'), segment('b')] };
+	const deck = { ...full, runs: [{ id: 'r', name: '협상 전용', segments: ['b'] }] };
+	expect(outputDeck(deck)).toEqual(full);
+	expect(forOutput({ ok: true, deck, warnings: [] })).toEqual({ ok: true, deck: full, warnings: [] });
+});

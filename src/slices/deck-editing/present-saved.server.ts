@@ -12,8 +12,8 @@ const refused = (status: number, message: string) => new Response(message, {
 export type PresentationQuery = URLSearchParams | string | null;
 
 /** 발표자 보기는 이미 저장본으로 시작한 창을 다시 열 때만 새 덱 이름을 따른다. */
-export function missingSavedPresenter(source: SavedPresentation | undefined, response: Response) {
-	return source === 'latest' && response.status === 404;
+export function missingSavedPresenter(source: SavedPresentation | undefined, response: Response, address?: RunAddress) {
+	return (source === 'latest' || !!address?.order) && response.status === 404;
 }
 
 /** 사본을 읽기 전에 잘못 섞인 주소를 거른다. 판의 대조는 발표 파일을 읽는 구간에서 한다. */

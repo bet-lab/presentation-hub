@@ -8,6 +8,9 @@ import { unzipSync } from 'fflate';
 import postcss from 'postcss';
 import valueParser from 'postcss-value-parser';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { forOutput } from '../../src/slices/deck-editing/index.server.ts';
+import { bakeInputHashes } from '../../src/slices/stage-build/index.server.ts';
+import { comparisonInput } from '../../src/slices/stage-build/comparison-input.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { withBakeSources } from '../../src/slices/stage-build/builder.server.ts';
 import { writeExport } from '../../src/slices/stage-build/bake-output.server.ts';
@@ -138,10 +141,23 @@ function checkShell(html: string, root: string, expectedIcons: string[]): void {
 }
 
 describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
+	it('구성 이름만 고치면 그림과 파일의 입력 판을 유지한다', async () => {
+		const { deck } = await setup();
+		const value = JSON.parse(await readFile(deck, 'utf8'));
+		const keys = (name: string) => {
+			const runs = [{ id: 'short', name, segments: [value.segments[0].id] }];
+			const opened = forOutput({ ok: true, deck: { ...value, runs }, warnings: [] });
+			if (!opened.ok) throw new Error('덱을 열 수 없습니다.');
+			return [bakeInputHashes(opened.deck, { media: [], aliases: {} }), comparisonInput('demo', opened, [])];
+		};
+		expect(keys('요약')).toEqual(keys('간단한 보고'));
+	});
+
 	it.each([['inline', 'push'], ['folder', 'zoom'], ['inline', 'morph']])('%s 에서 %s 에 필요한 그리기만 묶는다', async (mode, kind) => {
 		const { cache, root, deck } = await setup();
 		const value = JSON.parse(await readFile(deck, 'utf8'));
 		value.segments[1].enter = { kind, params: { keep: 4 } };
+		value.runs = [{ id: 'short', name: 'PRIVATE_RUN_NAME', segments: [value.segments[0].id] }];
 		await writeFile(deck, JSON.stringify(value));
 		const result = await run(cache, 'demo', '--content', root, '--mode', mode);
 		expect(result.code, result.err).toBe(0);
@@ -149,6 +165,8 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 			? await readFile(join(cache, 'exports/demo.html'), 'utf8')
 			: new TextDecoder().decode(unzipSync(await readFile(join(cache, 'exports/demo.zip')))['index.html']);
 		const script = /<script type="module">(.*?)<\/script>/s.exec(html)?.[1];
+		expect(html).not.toContain('PRIVATE_RUN_NAME');
+		expect(phData(html).data.deck).not.toHaveProperty('runs');
 		expect(script?.includes('ph-morph')).toBe(kind === 'morph');
 		expect(script?.includes(' translateX(')).toBe(kind === 'push');
 		// 확대는 창 맞춤 뒤에 중심을 옮기는 translate를 덧붙인다. 창 맞춤 자체의 translate 앞에는 공백이 없다.

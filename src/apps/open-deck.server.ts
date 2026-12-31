@@ -37,8 +37,8 @@ function bakeInput(input: OpenInput, source: Awaited<ReturnType<typeof openDeckS
 /** 목록이 알리는 입력 판은 전체 덱이다. 두 화면과 카드의 순서는 같은 원문에서 따로 만든다. */
 export async function openPresentation(input: OpenInput, ask: boolean) {
 	const original = await openOriginalSource(input);
-	const { source, original: full = original, choice, address } = selectRun(original, runOutput, input, ask);
+	const { source, choice, address } = selectRun(original, runOutput, input, ask);
 	const deck = bakeInput(input, source);
-	const all = () => bakeInput(input, { ...full, opened: forOutput(full.opened) });
+	const all = () => bakeInput(input, { ...original, opened: forOutput(original.opened) });
 	return { deck, all, choice, address, tag: original.tag };
 }

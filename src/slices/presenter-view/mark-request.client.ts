@@ -1,3 +1,4 @@
+import { runQuery } from './run-query.client.ts';
 /** 발표자 보기에서 고른 표시 한 건만 허브의 수정 요청으로 보낸다. 확인 여부는 연습 기록이 따로 맡는다. */
 import type { PresenterDeck } from './boot.model.ts';
 import { readDeckInput, readPresenterInput } from './input.wire.ts';
@@ -67,7 +68,7 @@ export function markRequests(
 		/^[a-f0-9]{32}$/.test(item.id);
 	const runId = page.searchParams.get('run');
 	const versionOf = async () => {
-		const head = await win.fetch(page.pathname + (runId ? '?run=' + encodeURIComponent(runId) : ''), { ...options, method: 'HEAD' });
+		const head = await win.fetch(page.pathname + runQuery(page), { ...options, method: 'HEAD' });
 		return head.ok ? readPresenterInput(head.headers, workspace === null) : null;
 	};
 	// 노트만 바뀌어도 원문 태그나 비교값이 달라진다. 새 표시가 필요한지는 화면 서명으로 확인한다.
@@ -123,8 +124,7 @@ export function markRequests(
 		}
 		if (!compared || !generation) return false;
 		const query = new URLSearchParams({ comparison: compared, generation });
-		if (runId) query.set('run', runId);
-		const stops = await win.fetch(base + '/stops?' + query, options);
+		const stops = await win.fetch(base + '/stops' + runQuery(page, query), options);
 		if (stops.status === 409) return checkConflict();
 		if (stops.status !== 200 || !matchesStops(await stops.json(), compared + '/' + generation, deck.stops.length)
 			|| expectedTag() !== expected) return false;

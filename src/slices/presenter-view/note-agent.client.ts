@@ -1,3 +1,4 @@
+import { runQuery } from './run-query.client.ts';
 /** 쓰기 가능한 발표자 문서에서만 전용 요청 API를 연다. 두 창 사이에는 원래의 자리 이동만 보낸다. */
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import { readPresenterInput } from './input.wire.ts';
@@ -139,8 +140,7 @@ export function connectNoteAgent(
 	win: Window, deck: PresenterDeck, store: PresenterStore, view: AgentView, mount: (api: NotePanelApi) => () => void
 ) {
 	const { notes } = view;
-	const run = new URL(win.location.href).searchParams.get('run');
-	const query = run ? '?run=' + encodeURIComponent(run) : '';
+	const query = runQuery(new URL(win.location.href));
 	const path = store.path + '/note-requests' + query;
 	const lifetime = new AbortController();
 	const { signal } = lifetime;

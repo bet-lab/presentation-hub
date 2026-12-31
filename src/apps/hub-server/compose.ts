@@ -611,7 +611,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		presenter: (id, query, head, move) => withSavedPresentation(query, async (copy, saved, address) =>
 			followRename(contentRoot, id, await readPage(id, await copyOf(id, copy), (page, input) =>
 				presenter({ ...page, saved, address }, async (generation, deck) => ({ ...await input(generation, deck), cards }), head)),
-				{ gone: (answer) => missingSavedPresenter(saved, answer), move })),
+				{ gone: (answer) => missingSavedPresenter(saved, answer, address), move })),
 		decks: () => live.read((active) => active.decks()),
 		slides: () => slideResponse(notifier.revision(), read((generations) =>
 			listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id }))),

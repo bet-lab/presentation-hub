@@ -27,7 +27,7 @@ export type NoteFile = { segments: Record<string, unknown>[]; [presented]?: (str
 /** 발표 순번은 원본 순번과 다를 수 있다. 옛 문서에만 번호를 쓰고, 제외가 있으면 추측하지 않는다. */
 export function originalIndex(file: NoteFile, segment: number, id?: string) {
 	const order = file[presented];
-	if (order) return id !== undefined && order[segment] === id ? file.segments.findIndex(row => !row.skip && row.id === id) : -1;
+	if (order) return id !== undefined && order[segment] === id ? file.segments.findIndex(row => row.id === id) : -1;
 	if (id === undefined) return file.segments.some((row) => row.skip) ? -1 : segment;
 	let shown = 0;
 	for (const [index, row] of file.segments.entries()) {

@@ -3,6 +3,7 @@ import { deckDifference } from './deck-difference.wire.ts';
 import { readDeckShape } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
+import { readOrder } from './run-order.wire.ts';
 import { outputDeck } from './output.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 
@@ -13,10 +14,12 @@ export function deckReviewApi(live: () => Promise<SceneMetaListJson>) {
 			const read = readDeckShape(text, { id });
 			return read.ok ? read.deck : null;
 		},
-		presentation(text: string, id: string, run?: string) {
+		presentation(text: string, id: string, run?: string, order?: string) {
 			const read = readDeckShape(text, { id });
 			if (!read.ok) return null;
-			const shown = outputDeck(read.deck, run);
+			const selected = order === undefined ? run : readOrder(order);
+			if (selected === null) return null;
+			const shown = outputDeck(read.deck, selected);
 			if (shown === read.deck) return shown;
 			const ids = new Set(shown.segments.map(row => row.id));
 			const excludedIds = read.deck.segments.filter(row => !ids.has(row.id)).map(row => row.id);

@@ -1,3 +1,4 @@
+import { runQuery } from './run-query.client.ts';
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import { NoteSource } from './boot.values.ts';
 import { readPresenterInput, type DeckInput } from './input.wire.ts';
@@ -134,7 +135,7 @@ export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | un
 		const verifying = savedTag;
 		const readingSession = session();
 		try {
-			const response = await win.fetch(page.pathname + (run ? '?run=' + encodeURIComponent(run) : ''), {
+			const response = await win.fetch(page.pathname + runQuery(page), {
 				method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
 			});
 			if (!response.ok || verifying !== savedTag) return;
@@ -174,6 +175,7 @@ export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | un
 					}
 					if (response.headers.get('x-deck-writable') === '1' && !response.headers.has('x-deck-held') && current === tag) {
 						events?.close();
+						if (copy && run && page.searchParams.has('order')) win.history.replaceState(win.history.state, '', withoutCopy());
 						writable = true;
 						ready(true);
 					}

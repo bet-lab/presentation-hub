@@ -1,3 +1,4 @@
+import type { RunOrder } from './run-order.wire.ts';
 import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 
@@ -10,14 +11,17 @@ export const EMPTY_RUN = '발표할 슬라이드가 없습니다. 슬라이드 �
 export const MISSING_RUN = '이 발표 구성이 삭제되었거나 존재하지 않습니다. 다른 발표 구성을 고르세요.';
 
 /** 파일과 편집 이력은 그대로 두고, 발표·촬영·굽기와 요청 대조에 쓰는 순서만 만든다. */
-export function outputDeck(deck: DeckJson, run?: string): DeckJson {
-	const order = run && deck.runs?.find(({ id }) => id === run)?.segments;
-	if (run && !order) return { ...deck, segments: [] };
-	if (!order && !deck.segments.some(row => row.skip)) return deck;
+export function outputDeck(deck: DeckJson, run?: string | RunOrder): DeckJson {
+	const fixed = Array.isArray(run);
+	const order = fixed ? run.map(([id]) => id) : run && deck.runs?.find(({ id }) => id === run)?.segments;
+	const result = { ...deck };
+	delete result.runs;
+	if (run && !order) return { ...result, segments: [] };
+	if (!order && !deck.segments.some(row => row.skip)) return deck.runs ? result : deck;
 	const indexed = deck.segments.map((row, index) => ({ row, index }));
 	const byId = new Map(indexed.map(item => [item.row.id, item]));
 	const rows = order ? order.flatMap(id => byId.get(id) ?? []) : indexed;
-	const included = new Set(rows.filter(({ row }) => !row.skip).map(({ row }) => row.id));
+	const included = new Set(rows.filter(({ row }) => fixed || !row.skip).map(({ row }) => row.id));
 	const segments: SegmentJson[] = [];
 	const parts = new Map<string, string>();
 	const names = new Set(deck.segments.map(row => row.part));
@@ -30,8 +34,9 @@ export function outputDeck(deck: DeckJson, run?: string): DeckJson {
 	}
 	previous.clear();
 	for (const { row, index } of rows) {
-		if (row.skip) continue;
+		if (!fixed && row.skip) continue;
 		const next = { ...row };
+		if (fixed) delete next.skip;
 		const changed = deck.segments[index - 1]?.id !== segments.at(-1)?.id;
 		// part는 다른 장을 사이에 두고도 이어진다. 빠지거나 순서가 바뀐 조각 뒤에는 기준 시각을 다시 센다.
 		const broken = row.part && previous.get(row.part) !== predecessor.get(row.id);
@@ -53,15 +58,7 @@ export function outputDeck(deck: DeckJson, run?: string): DeckJson {
 		});
 		segments.push(next);
 	}
-	const result = { ...deck, segments };
-	if (order) delete result.runs;
-	else if (deck.runs) {
-		result.runs = deck.runs.flatMap((run) => {
-			const ids = run.segments.filter((id) => included.has(id));
-			return ids.length ? [{ ...run, segments: ids }] : [];
-		});
-		if (!result.runs.length) delete result.runs;
-	}
+	result.segments = segments;
 	if (deck.sections) {
 		const used = new Set(segments.map(({ section }) => section));
 		result.sections = deck.sections.filter(({ id }) => used.has(id));
@@ -81,10 +78,11 @@ export function previewDeckFor(deck: DeckJson, id: string): DeckJson {
 }
 
 /** 원본의 진단 위치도 함께 옮긴다. 제외한 장의 경고는 편집기에만 남는다. */
-export function forOutput(opened: OpenDeckJson, run?: string): OpenDeckJson {
+export function forOutput(opened: OpenDeckJson, run?: string | RunOrder): OpenDeckJson {
 	if (!opened.ok) return opened;
 	const deck = outputDeck(opened.deck, run);
 	if (deck === opened.deck) return opened;
+	if (deck.segments === opened.deck.segments) return { ...opened, deck };
 	if (!deck.segments.length) return { ok: false, errors: [{ rule: 'deck-empty', path: '/segments', message: run ? EMPTY_RUN : ALL_SKIPPED }] };
 	const positions = new Map(deck.segments.map(({ id }, at) => [id, at]));
 	const warnings = opened.warnings.flatMap((issue) => {
@@ -99,7 +97,7 @@ export function forOutput(opened: OpenDeckJson, run?: string): OpenDeckJson {
 		if (index === undefined) throw new Error('발표할 슬라이드가 원본에 없습니다.');
 		return index;
 	});
-	const sourceStops = originalStops(opened.deck, deck);
+	const sourceStops = Array.isArray(run) ? resumedStops(run, deck) : originalStops(opened.deck, deck);
 	return { ok: true, deck, warnings, sourceIndices, sourceStops };
 }
 
@@ -118,13 +116,27 @@ export function originalStops(deck: DeckJson, shown = outputDeck(deck)): number[
 	});
 }
 
+function resumedStops(order: RunOrder, deck: DeckJson) {
+	const starts = new Map(order.map(([id, start, ...beats]) => [id, { start, beats }]));
+	let extra = Math.max(...order.map(([, start, ...beats]) => start + beats.length));
+	return deck.segments.flatMap(row => {
+		const item = starts.get(row.id);
+		if (!item) throw new Error('발표 순서에 없는 슬라이드입니다.');
+		return [item.start, ...row.beats.map(({ at }) => {
+			const i = item.beats.indexOf(at);
+			return i < 0 ? ++extra : item.start + i + 1;
+		})];
+	});
+}
+
 export function runCount(deck: DeckJson, run: string) {
-	const ids = deck.runs?.find(row => row.id === run)?.segments;
+	const ids = run ? deck.runs?.find(row => row.id === run)?.segments : deck.segments.map(row => row.id);
 	if (!ids) return MISSING_RUN;
 	const all = new Set(deck.segments.map(row => row.id));
 	const deleted = ids.filter(id => !all.has(id)).length;
 	const shown = outputDeck(deck, run).segments.length;
-	return '발표 ' + shown + '장 · ' + (ids.length - deleted - shown) + '장 제외 · ' + deleted + '장 삭제';
+	const excluded = ids.length - deleted - shown;
+	return '발표 ' + shown + '장' + (excluded ? ' · ' + excluded + '장 제외' : '') + (deleted ? ' · ' + deleted + '장 삭제' : '');
 }
 
 export const runOutput = { forOutput, outputDeck, runCount, missing: MISSING_RUN, empty: EMPTY_RUN };

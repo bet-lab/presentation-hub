@@ -92,7 +92,8 @@ export function createNoteRequests(access: ResourceAccess, ports: Ports) {
 			if (!bytes) return refused(404, '덱을 찾지 못했습니다.');
 			if (bytes.length > 512 * 1024) return refused(413, '덱 크기가 저장 한도를 넘었습니다.');
 			const text = decode(bytes);
-			const value = text && uniqueLibraryFields(text) && deck(text, id, new URL(request.url).searchParams.get('run') ?? undefined);
+			const params = new URL(request.url).searchParams;
+			const value = text && uniqueLibraryFields(text) && deck(text, id, params.get('run') ?? undefined, params.get('order') ?? undefined);
 			if (!value) return invalid();
 			const scenes = ports.scenes ? await (name ? ports.scenes.workspace(name) : ports.scenes.live()) : undefined;
 			const current = { deck: value, tag: fileTag(bytes), screens: value.segments.map((row) => screenAt(row, scenes)) };

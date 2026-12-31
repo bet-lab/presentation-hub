@@ -1,9 +1,9 @@
-import { createHash } from 'node:crypto';
+import { readOrder, type RunOrder } from './run-order.wire.ts';
 import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
 
 type Projection = {
-	forOutput(opened: OpenDeckJson, run?: string): OpenDeckJson;
+	forOutput(opened: OpenDeckJson, run?: string | RunOrder): OpenDeckJson;
 	outputDeck(deck: DeckJson, run?: string): DeckJson;
 	runCount(deck: DeckJson, run: string): string;
 	missing: string;
@@ -14,9 +14,9 @@ export const runPage = (id: string, workspace?: string) =>
 	(workspace ? '/w/' + encodeURIComponent(workspace) : '') + '/decks/' + encodeURIComponent(id);
 
 /** 라이브 목록과 대조하는 입력 판만 전체 덱에서 받는다. 화면 서명과 그림은 선택한 구성의 것이다. */
-export async function runInput<T extends { input?: string }>(source: T, all: () => Promise<T>, address: RunAddress) {
+export async function runInput<T extends { input?: string; screen?: string }>(source: T, all: () => Promise<T>, address: RunAddress) {
 	if (!address.run || !source.input) return source;
-	return { ...source, input: (await all()).input };
+	return { ...source, input: (await all()).input, runScreen: source.screen };
 }
 
 export type RunAddress = { run?: string; order?: string };
@@ -35,10 +35,9 @@ const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 
 /** 목록에서 열면 form의 기본 주소로 ‘여기부터’의 해시를 지킨다. 지워진 주소만 새 발표로 시작한다. */
 function choices(deck: DeckJson, page: string, message: string, { outputDeck, runCount }: Projection) {
-	const full = outputDeck(deck).segments.length;
 	const option = (id: string, name: string, count: string, disabled: boolean) =>
 		'<button name="run" value="' + escape(id) + '"' + (disabled ? ' disabled' : '') + '><strong>' + escape(name) + '</strong><span>' + count + '</span></button>';
-	const rows = [option('', '전체 슬라이드', '발표 ' + full + '장 · ' + (deck.segments.length - full) + '장 제외', !full),
+	const rows = [option('', '전체 슬라이드', runCount(deck, ''), !outputDeck(deck).segments.length),
 		...(deck.runs ?? []).map(({ id, name }) => option(id, name, runCount(deck, id), !outputDeck(deck, id).segments.length))];
 	return new Response(`<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 		<title>발표 구성</title><style>
@@ -55,41 +54,41 @@ function choices(deck: DeckJson, page: string, message: string, { outputDeck, ru
 
 type Source = { opened: OpenDeckJson; tag?: string };
 type Scope = { contentRoot: string; page?: string; address?: RunAddress; text?: string };
-type Selection = { original?: Source; source: Source; address: RunAddress; choice?: Response };
-// 카드처럼 최근 판만 보관한다. 순서가 같으면 노트를 저장한 최신 원문으로 다시 연다.
-const orders = new Map<string, { page: string; root: string; run: string; original: Source; source: Source }>();
+type Selection = { source: Source; address: RunAddress; choice?: Response };
 
 export function selectRun(source: Source, project: Projection, scope: Scope, ask = false): Selection {
-	const { contentRoot: root, page = '', address = {}, text: copyText } = scope;
+	const { page = '', address = {} } = scope;
 	const { forOutput } = project;
 	const { opened } = source;
 	if (!opened.ok) return { source, address };
 	const { deck } = opened;
 	const { run, order } = address;
-	const refuse = (message: string) => ({
+	const refuse = (message: string, response = choices(deck, page, message, project)) => ({
 		source: { opened: { ok: false as const, errors: [{ rule: 'deck-empty', path: '/runs', message }] } },
-		address, choice: choices(deck, page, message, project)
+		address, choice: response
 	});
+	if (order !== undefined) {
+		const fixed = run && readOrder(order);
+		const shown = fixed && forOutput(opened, fixed);
+		if (shown && shown.ok) return { source: { ...source, opened: shown }, address };
+		const message = fixed ? '발표할 슬라이드가 남아 있지 않습니다.' : '발표 순서를 읽을 수 없습니다.';
+		const edit = ask ? '' : '<p><a href="' + escape(page) + '/edit">편집기에서 발표 구성 고치기</a></p>';
+		return refuse(message, new Response('<!doctype html><html lang="ko"><meta charset="utf-8"><p role="alert">' + message + '</p>' + edit, {
+			status: fixed ? 410 : 400, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }
+		}));
+	}
 	if (ask && run === undefined && deck.runs?.length) return refuse('');
 	if (run && !deck.runs?.some(row => row.id === run)) return refuse(project.missing);
 	if (!run) return { source: { ...source, opened: forOutput(opened) }, address };
 	const shown = forOutput(opened, run);
-	const key = createHash('sha256').update(JSON.stringify([root, page, run, shown.ok && shown.sourceStops,
-		shown.ok && shown.deck.segments.map(row => [row.id, row.beats.map(beat => beat.at)])])).digest('hex');
-	if (order && key !== order) {
-		const kept = copyText === undefined ? orders.get(order) : undefined;
-		if (kept?.root === root && kept.page === page && kept.run === run) return { source: kept.source, original: kept.original, address };
-		return refuse('이 발표의 순서가 바뀌었습니다. 다시 시작할 발표 구성을 고르세요.');
-	}
-	if (!shown.ok) return refuse(project.empty);
-	const selected = { ...source, opened: shown };
-	// 미저장 사본은 자체 주소로 다시 연다. 같은 순서의 저장본을 사본의 내용으로 덮지 않는다.
-	if (copyText !== undefined) return { source: selected, address: { run, order: key } };
-	orders.delete(key);
-	orders.set(key, { root, page, run, source: selected, original: source });
-	if (orders.size > 32) {
-		const oldest = orders.keys().next().value;
-		if (oldest !== undefined) orders.delete(oldest);
-	}
-	return { source: selected, address: { run, order: key } };
+	if (!shown.ok || !shown.sourceStops) return refuse(project.empty);
+	const starts = shown.sourceStops;
+	let at = 0;
+	const text = JSON.stringify(shown.deck.segments.map(row => {
+		const start = starts[at];
+		at += 1 + row.beats.length;
+		return [row.id, start, ...row.beats.map(beat => beat.at)];
+	}));
+	if (!readOrder(text)) return refuse('발표 순서가 주소에 담기에는 너무 깁니다. 슬라이드를 줄인 구성을 고르세요.');
+	return { source: { ...source, opened: shown }, address: { run, order: text } };
 }
