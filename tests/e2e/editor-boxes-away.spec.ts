@@ -11,7 +11,7 @@ const words = (text: string, x: number, width = 100) => ({
 	kind: 'text', x, y: 120, width, height: 80, text, rotation: 0, appear: 0, color: '--color-text-primary', font: '--font-sans'
 });
 const three = [words('A', 100), words('B', 460), words('C', 800)];
-const free = (id: string, boxes: object[], more: object = {}) => ({ id, scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [], ...more });
+const free = (id: string, boxes: object[], more: object = {}) => ({ id, scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [], ...more });
 
 const tools = (page: Page) => page.locator('[data-slot="free-layout-tools"]');
 const cover = (page: Page) => page.getByRole('application', { name: '편집 화면' });
@@ -127,7 +127,7 @@ test.describe('상자를 고른 채 도구가 내려가면', () => {
 				const beats = [{ at: 0.5, auto: 60_000 }, { at: 0.9 }];
 				deck.segments = [free('two', []), free('one', three, { beats, takes: [
 					{ id: 'one', name: '버전 1', use: true },
-					{ id: 'one-b', name: '버전 2', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: [words('D', 300)] }, beats }
+					{ id: 'one-b', name: '버전 2', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: [words('D', 300)] }, beats }
 				] })];
 			});
 			await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
