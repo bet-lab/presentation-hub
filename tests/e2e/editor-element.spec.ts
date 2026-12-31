@@ -71,6 +71,141 @@ async function columns(page: Page, controls: Controls, more = 0) {
 	await expect(page.locator('[data-element-hint]')).toBeVisible();
 }
 
+const COVER = '작은 규칙이 만드는 무늬';
+const CAPTION = '규칙 30을 한 칸에서 시작해 아래로 펼친 모습';
+const fixed = { font: 'mono', weight: 700, size: 31, align: 'center' } as const;
+const captionPosition = { at: '/caption', move: [5, 8] as [number, number], width: 480 };
+const copyButton = (page: Page) => button(panel(page), '서식 복사');
+const copying = (page: Page) => page.locator('[data-copy-format]');
+
+async function formatDeck(controls: Controls) {
+	return controls.open(async (deck) => {
+		const two = deck.segments.find(({ id }) => id === 'rule-30');
+		if (!two) throw new Error('두 단 구간이 없다');
+		const first = { id: 'cover', scene: 'cover', sceneVersion: 1, seed: 1, props: await preview('cover'), beats: [] };
+		two.adjust = [captionPosition];
+		two.marks = [{ at: '/caption', text: '규칙', bold: true }];
+		deck.segments = [
+			{ ...first, adjust: [{ at: '/title', ...fixed, move: [0, -15], width: 720 }] }, two,
+			{ ...first, id: 'plain' }, { ...two, id: 'second', adjust: [{ ...captionPosition, size: 35 }] }
+		];
+	});
+}
+
+test('서식 복사로 표지에서 다른 슬라이드 한 칸에만 적용하고 발표한 뒤 한 번에 되돌린다', async ({ page, controls }) => {
+	const initial = await formatDeck(controls);
+	await pick(page, COVER);
+	await copyButton(page).click();
+	await expect(copying(page)).toBeVisible();
+	await select(page, 'rule-30');
+	await page.keyboard.press('Escape');
+	await expect(copying(page)).toBeHidden();
+	await pick(page, CAPTION);
+	await controls.unchanged();
+	const beside = await box(said(page, POINT));
+	await select(page, 'cover');
+	await pick(page, COVER);
+	await copyButton(page).click();
+	await select(page, 'rule-30');
+	await controls.save('setAdjust', async () => {
+		await pick(page, CAPTION);
+		await expect(copying(page)).toBeHidden();
+	}, async (_, deck) => {
+		const expected = structuredClone(initial);
+		expected.segments[1].adjust = [{ ...captionPosition, ...fixed }];
+		expect(deck).toEqual(expected);
+		const talk = await controls.present(1);
+		try {
+			const text = talk.locator('.ph-stage:not([inert])').getByText(CAPTION, { exact: true });
+			await expect(text).toHaveCSS('font-size', '31px');
+			await expect(text).toHaveCSS('font-weight', '700');
+			await expect(text).toHaveCSS('font-family', /monospace/);
+			await expect(text).toHaveCSS('text-align', 'center');
+			await expect(text).toHaveCSS('width', '480px');
+		} finally { await talk.close(); }
+	});
+	expect(await box(said(page, POINT))).toEqual(beside);
+	await controls.save('undo', () => button(page, '되돌리기').click(), async (_, deck) => {
+		expect(deck).toEqual(initial);
+		await expect(said(page, CAPTION)).toHaveCSS('font-size', '20px');
+	});
+});
+
+test('서식 복사에서 키보드로 글을 고르고 테마를 바꾼 뒤 직접 지정한 서식만 복원한다', async ({ page, controls }) => {
+	const initial = await formatDeck(controls);
+	await cover(page).press('Enter');
+	await expect(panel(page)).toContainText(COVER);
+	await copyButton(page).press('Enter');
+	await expect(cover(page)).toBeFocused();
+	await cover(page).press('PageDown');
+	await expect(said(page, CAPTION)).toBeVisible();
+	for (const text of [TITLE, ...initial.segments[1].props.points as string[], CAPTION]) {
+		await cover(page).press('Enter');
+		await expect(panel(page)).toContainText(text);
+	}
+	await controls.save('setAdjust', () => cover(page).press('Space'), async (_, deck) => {
+		expect(adjust(deck)).toEqual([{ ...captionPosition, ...fixed }]);
+		await expect(copying(page)).toBeHidden();
+	});
+	await select(page, 'plain');
+	await pick(page, COVER);
+	await copyButton(page).click();
+	await select(page, 'second');
+	await controls.save('setAdjust', async () => { await pick(page, CAPTION); }, async (_, deck) => {
+		expect(adjust(deck, 'second')).toEqual([captionPosition]);
+		await expect(said(page, CAPTION)).toHaveCSS('font-size', '20px');
+	});
+	await page.locator('[data-inspector]').getByText('덱 설정', { exact: true }).click();
+	await controls.save('setDeck', async () => {
+		await page.locator('[data-field="theme"]').click();
+		await page.getByRole('option', { name: '밤의 시야 · 후보' }).click();
+	}, async () => {
+		await expect(said(page, CAPTION)).toHaveCSS('font-size', '22px');
+		await select(page, 'rule-30');
+		await expect(said(page, CAPTION)).toHaveCSS('font-size', '31px');
+	});
+	await page.locator('[data-inspector]').getByText('내용', { exact: true }).first().click();
+	await pick(page, CAPTION);
+	await controls.save('setAdjust', () => button(panel(page), '테마 기본값으로 복원').click(), async (_, deck) => {
+		expect(deck.segments[1]).toEqual(initial.segments[1]);
+		await expect(said(page, CAPTION)).toHaveCSS('font-size', '22px');
+	});
+});
+
+test('서식 복사는 테마의 제목 글꼴과 상위 요소가 정한 크기를 옮긴다', async ({ page, controls }) => {
+	await controls.open(async (deck) => {
+		deck.theme = 'night-field';
+		const cover = { id: 'cover', scene: 'cover', sceneVersion: 1, seed: 1, props: await preview('cover'), beats: [] };
+		deck.segments = [cover, ...deck.segments.filter(({ id }) => id === 'rule-30')];
+	});
+	await pick(page, COVER);
+	await copyButton(page).click();
+	await select(page, 'rule-30');
+	await controls.save('setAdjust', async () => {
+		await pick(page, CAPTION);
+		await expect(said(page, CAPTION)).toHaveCSS('font-family', /night-field__heading/);
+	}, async (tab, deck) => {
+		expect(adjust(deck)).toEqual([{ at: '/caption', font: 'heading' }]);
+		await select(tab, 'rule-30');
+		await expect(said(tab, CAPTION)).toHaveCSS('font-size', '22px');
+	});
+	await button(panel(page), '상위 요소').click();
+	await expect(outline(page)).toBeVisible();
+	await controls.save('setAdjust', async () => {
+		await field(page, 'size').fill('44');
+		await field(page, 'size').press('Enter');
+	}, async () => {
+		await expect(said(page, CAPTION)).toHaveCSS('font-size', '44px');
+	});
+	await pick(page, CAPTION);
+	await copyButton(page).click();
+	await select(page, 'cover');
+	await controls.save('setAdjust', async () => { await pick(page, COVER); }, async (tab, deck) => {
+		expect(adjust(deck, 'cover')).toEqual([{ at: '/title', size: 44 }]);
+		await expect(said(tab, COVER)).toHaveCSS('font-size', '44px');
+	});
+});
+
 test('제목의 크기와 굵기를 바꾸면 적는 동안에는 무대에만 보이고, 확정한 값은 다시 열어도 같다', async ({ page, controls }) => {
 	await columns(page, controls);
 	const title = said(page, TITLE);
@@ -904,6 +1039,42 @@ test('폭 손잡이와 단 경계에서 위아래 화살표는 값도 멈춤점�
 
 test.describe('손가락으로 쓰는 좁은 화면', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+	test('서식 복사로 자유 배치의 글 상자에만 붙이고, 정렬을 받지 못하는 글은 알린다', async ({ page, controls }) => {
+		const boxes = (await preview('free-layout')).boxes.slice(0, 2);
+		await controls.open(async (deck) => {
+			deck.segments = [
+				{ id: 'cover', scene: 'cover', sceneVersion: 1, seed: 1, props: await preview('cover'), beats: [], adjust: [{ at: '/title', ...fixed }] },
+				{ id: 'boxes', scene: 'free-layout', sceneVersion: 1, seed: 2, props: { boxes }, beats: [] },
+				{ id: 'number', scene: 'big-number', sceneVersion: 1, seed: 3, props: await preview('big-number'), beats: [] }
+			];
+		});
+		async function tap(text: string) {
+			await page.locator('[data-canvas-wrap]').evaluate((node) => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+			const at = await middle(said(page, text));
+			await page.touchscreen.tap(at.x, at.y);
+			await expect(panel(page)).toContainText(text);
+		}
+		async function start() {
+			await tap(COVER);
+			await copyButton(page).tap();
+			await expect(copying(page)).toBeVisible();
+		}
+		await start();
+		await select(page, 'boxes');
+		await controls.save('setAdjust', () => tap(TITLE), async (_, deck) => {
+			expect(deck.segments[1].props.boxes).toEqual(boxes);
+			expect(adjust(deck, 'boxes')).toEqual([{ at: '/boxes/0', text: TITLE, ...fixed }]);
+			await expect(copying(page)).toBeHidden();
+		});
+		await select(page, 'cover');
+		await start();
+		await select(page, 'number');
+		await controls.save('setAdjust', () => tap('가지'), async (_, deck) => {
+			expect(adjust(deck, 'number')).toEqual([{ at: '/unit', font: fixed.font, weight: fixed.weight, size: fixed.size }]);
+			await expect(page.getByRole('status').filter({ hasText: '정렬은 적용할 수 없어 제외했습니다.' })).toBeVisible();
+		});
+	});
 
 	test('톡 눌러 고르고 바꾼 값을 저장한다. 누르는 자리는 44px 이상이고 화면 밖으로 나가지 않는다', async ({ page, controls }) => {
 		await columns(page, controls, 1);
