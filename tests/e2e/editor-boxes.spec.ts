@@ -232,6 +232,27 @@ test('새 그림을 기다리지 않고 잇따라 누른 ⌘D와 ⌘X도 방금 
 	await expect(button(page, '되돌리기')).toBeDisabled();
 });
 
+test('전체 보기를 열면 덮인 무대에서 고른 상자를 고치지 않는다', async ({ page }) => {
+	await select(page, 'one');
+	await pick(page, 1);
+	await page.keyboard.press('ControlOrMeta+c');
+	await expect(page.getByText('상자를 복사했습니다.')).toBeVisible();
+	await button(page, '전체 보기').click();
+	const panel = page.locator('[data-slide-grid]');
+	await expect(panel.locator('[data-segment-id="one"]')).toBeFocused();
+	await page.keyboard.press('ControlOrMeta+v');
+	await expect(panel.getByRole('status').filter({ hasText: '전체 보기를 닫은 뒤 상자를 붙여넣으세요.' })).toBeVisible();
+	await panel.locator('[data-segment-id="two"]').click();
+	await panel.locator('[data-segment-id="one"]').click();
+	await page.keyboard.press('ControlOrMeta+d');
+	await expect(panel.locator('[data-segment-id]')).toHaveCount(5);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(panel.locator('[data-segment-id]')).toHaveCount(4);
+	await panel.locator('[data-segment-id="one"]').dblclick();
+	await expect(stage(page).locator('[data-box]')).toHaveCount(3);
+	await expect(button(page, '되돌리기')).toBeDisabled();
+});
+
 test.describe('손가락으로 쓰는 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test('상자 목록의 단추는 44px 이상이고 누를 자리가 겹치지 않으며, 390px과 320px에서 한 줄에 들어간다', async ({ page }, info) => {

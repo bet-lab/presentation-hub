@@ -68,6 +68,16 @@ const hint = (page: Page) => page.locator('[data-picture-drop]');
 const cover = (page: Page) => page.getByRole('application', { name: '편집 화면' });
 const notice = (page: Page, text: string) => expect(page.getByRole('status').filter({ hasText: text })).toBeVisible();
 
+test('전체 보기를 연 동안 붙여넣은 그림은 덮인 슬라이드에 들어가지 않는다', async ({ page }) => {
+	await select(page, 'rule-30');
+	await button(page, '전체 보기').click();
+	const panel = page.locator('[data-slide-grid]');
+	await expect(panel.locator('[data-segment-id="rule-30"]')).toBeFocused();
+	await paste(page, png(12).buffer);
+	await expect(panel.getByRole('status').filter({ hasText: '전체 보기를 닫은 뒤 그림을 붙여넣으세요.' })).toBeVisible();
+	await expect(button(page, '되돌리기')).toBeDisabled();
+});
+
 test('그림 칸이 하나면 놓거나 붙인 그림으로 바꾸고, 저장한 뒤 다시 열어도 보이며 되돌리기 한 번으로 돌아온다', async ({ page, controls }, info) => {
 	await select(page, 'rule-30');
 	const file = info.outputPath('무늬.png');
