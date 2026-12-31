@@ -1007,6 +1007,10 @@ html[data-zoom='drag'] * {
 		bottom: 100%;
 		margin: 0 0 0.25rem;
 	}
+	/* 단추를 누른 결과는 되돌리는 단추의 윗줄에 뜬다 */
+	.ph-control-note:has(~ .ph-zoom-back:not([hidden])) {
+		margin-bottom: 3rem;
+	}
 }
 /* 세로 휴대폰에서는 무대 아래에 제목, 두 후보와 본문이 함께 들어간다. */
 @media (orientation: portrait) and (max-width: 40rem) {

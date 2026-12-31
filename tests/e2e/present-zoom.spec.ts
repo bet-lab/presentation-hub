@@ -449,6 +449,28 @@ test('발표자 창의 안내는 슬라이드 밖에 있고, 휴대폰의 확대
 	}
 });
 
+test('좁은 청중 화면에서 확대한 동안 주소를 복사하면 결과가 되돌리는 단추와 겹치지 않는다', async ({ browser }) => {
+	const context = await browser.newContext({ viewport: PHONE, hasTouch: true, isMobile: true });
+	try {
+		const page = await context.newPage();
+		await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } }));
+		await open(page, 1, '6', { width: 320, height: 700 });
+		await page.keyboard.press('z');
+		await page.touchscreen.tap(160, 350);
+		await page.locator('.ph-slide-reference').tap();
+		const note = page.locator('.ph-control-note');
+		await expect(note).toHaveText('2번 슬라이드의 주소를 복사했습니다');
+		for (const width of [320, 360, 361, 390]) {
+			await page.setViewportSize({ width, height: 700 });
+			const [a, b] = [await boxOf(note), await boxOf(back(page))];
+			const apart = a.y + a.height <= b.y || b.y + b.height <= a.y || a.x + a.width <= b.x || b.x + b.width <= a.x;
+			expect([width, apart, await inside(page, note)]).toEqual([width, true, true]);
+		}
+	} finally {
+		await context.close();
+	}
+});
+
 test('내보낸 파일에서 자동 넘김 도중에 확대하면 멈췄다가 남은 시간을 잇고, 직접 넘기면 원래 크기다', async ({ page }) => {
 	const work = await tempDir('ph-zoom-');
 	try {
