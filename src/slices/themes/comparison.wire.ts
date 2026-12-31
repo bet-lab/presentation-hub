@@ -23,6 +23,7 @@ const deckList = v.object({
 });
 const slideStopCount = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const position = v.object({
+	balance: v.exactOptional(v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(0)))),
 	title: v.exactOptional(v.string()),
 	stops: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
 	/** 슬라이드별 실제 장면 수(기본 장면 포함). 응답에 없거나 잘못된 총합이면 총 장면 번호로 후퇴한다. */

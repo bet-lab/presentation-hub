@@ -6,6 +6,7 @@ import type { InspectScreen, MeasureBody, ReadTextSizes, ScreenRequest, ScreenRe
 import { describe, expect, it } from 'vitest';
 import { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS } from '../../src/scene-kit/core.ts';
 import {
+	bodyInPage,
 	measureBody,
 	overflowsInPage,
 	textSizes,
@@ -37,9 +38,9 @@ const sameResult: Same<Awaited<ReturnType<CaptureScreens>>, ScreenResult> = true
 const sameInspect: Same<typeof overflowsInPage, InspectScreen> = true;
 const sameMedia: Same<ServeMedia, CaptureMedia> = true;
 // 덱 검사의 배선(src/apps/cli/print-deck.ts)이 본문의 균형을 재는 두 함수를 capture 로 넘긴다
-const balancePort: MeasureBody = measureBody;
-const sameClip: Same<NonNullable<ReturnType<typeof measureBody.find>>, NonNullable<ReturnType<MeasureBody['find']>>> = true;
-const sameGaps: Same<Awaited<ReturnType<typeof measureBody.measure>>, Awaited<ReturnType<MeasureBody['measure']>>> = true;
+const balancePort: MeasureBody = { find: bodyInPage, measure: measureBody };
+const sameClip: Same<NonNullable<ReturnType<typeof bodyInPage>>, NonNullable<ReturnType<MeasureBody['find']>>> = true;
+const sameGaps: Same<Awaited<ReturnType<typeof measureBody>>, Awaited<ReturnType<MeasureBody['measure']>>> = true;
 // 글의 크기를 읽는 함수와 테마의 글자 크기 이름도 같은 배선이 넘긴다
 const typePort: ReadTextSizes = textSizes([...THEME_CONTRACT, ...Object.keys(THEME_CONTRACT_DEFAULTS)]);
 const sameType: Same<NonNullable<ReturnType<typeof typePort.read>>, NonNullable<ReturnType<ReturnType<typeof textSizes>['read']>>> = true;
@@ -59,7 +60,7 @@ const capturePort = (generation: Pick<SceneCheckInputJson, 'generationDir' | 'ma
 describe('그려 보는 검사의 포트 계약', () => {
 	it('촬영 순서와 판정, 자리 실패 및 매체 응답이 capture와 양방향으로 맞는다', () => {
 		expect([sameRequest, sameResult, sameInspect, sameMedia, sameClip, sameGaps, sameType]).toEqual(Array(7).fill(true));
-		expect(balancePort).toBe(measureBody);
+		expect(balancePort).toEqual({ find: bodyInPage, measure: measureBody });
 	});
 
 	it('글자 크기로 읽는 테마의 이름은 단계 열셋, 역할 넷과 쪽 번호, 출처, 차트의 크기다', () => {

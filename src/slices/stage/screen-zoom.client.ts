@@ -325,6 +325,7 @@ export function createScreenZoom(o: {
 		},
 		aim: (win, at, seen) => {
 			if (late(seen) || at !== o.at() || o.blocked() || region !== null) return;
+			o.took();
 			aims.get(win)?.cancel();
 			aims.set(win, { at, cancel: o.effects.after(AIM_LEFT_MS, () => unaim([win])) });
 			hold();

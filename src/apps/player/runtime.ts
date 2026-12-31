@@ -7,8 +7,8 @@ import './presenter-review.css';
 import './presenter-desk.css';
 import { initialPlayback, keyCommand, stepPlayback } from '../../slices/playback/index.ts';
 import { startPresenterLink, startStageLink } from '../../slices/presenter-link/index.ts';
-import type { LinkState } from '../../slices/presenter-view/index.ts';
-import type { LinkSource } from '../../slices/stage/index.ts';
+import type { LinkState, Trace } from '../../slices/presenter-view/index.ts';
+import { createDrawing, type LinkSource } from '../../slices/stage/index.ts';
 import { ease, expandDeck, moveProgress } from '../../slices/timeline/index.ts';
 
 /** 타임라인과 재생 슬라이스에서 무대가 받는 포트. */
@@ -19,4 +19,7 @@ export const linkStage = (source: LinkSource, presenter: string | null = null, i
 	startStageLink(window, source, presenter, input);
 
 /** 두 문서가 같은 단축키와 명령, 상태의 형식을 쓴다. */
-export const presenterOptions = { connect: (onState: (state: LinkState) => void) => startPresenterLink(window, { onState }) };
+export const presenterOptions = {
+	createDrawing,
+	connect: (onState: (state: LinkState) => void, onTrace: (data: Trace) => void) => startPresenterLink(window, { onState, onTrace })
+};

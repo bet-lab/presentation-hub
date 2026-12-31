@@ -172,6 +172,7 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 	const page = { contentRoot: content.root, generations: current, id, shelf, base: '/decks/' + id };
 	const ports: ComparisonPorts = {
 		open: () => mediaOpeners.openDeckWithMedia(folder, shelf),
+		inspection: () => mediaOpeners.openInspectionWithMedia(folder, shelf),
 		openVersion: (_, commit) => versionOpeners.openVersionWithMedia({ ...folder, checkout: content.root, commit }, shelf),
 		expand: (deck) => expandDeck(deck, scenes)
 	};
@@ -196,6 +197,7 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 		},
 		card: () => text(card(page)),
 		capture: () => compared('capture'),
+		inspection: () => compared('capture', 'inspect=all&applied=1'),
 		stops: () => compared('stops'),
 		thumbnail: () => picture(),
 		'version-capture': () => compared('capture', past),
@@ -274,7 +276,11 @@ describe('쓰지 않는 버전', () => {
 		const answer = await openExit(ID)[exit]();
 		expect(answer).toContain(SEEN);
 		if (exit === 'stops' || exit === 'version-stops') expect(JSON.parse(answer).sourceStops).toEqual([0, 4]);
-		if (exit !== 'slides' && exit !== 'review') {
+		if (exit === 'inspection') {
+			expect(answer).toContain(excluded.props.title);
+			expect(answer).not.toContain(excluded.notes);
+			expect(answer).not.toContain('private-beat');
+		} else if (exit !== 'slides' && exit !== 'review') {
 			for (const value of [excluded.id, excluded.props.title, excluded.notes, 'private-beat', 'e1'.repeat(32)]) {
 				expect(answer.includes(value), value).toBe(false);
 			}

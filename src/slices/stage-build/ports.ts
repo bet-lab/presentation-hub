@@ -121,7 +121,7 @@ export type ExpandThumbnail = (deck: JsonValue) => {
 	/** 덧씌운 값(type, canvas, adjust)은 적은 덱에만 있다. */
 	type?: JsonValue;
 	segments: {
-		scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number];
+		scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number]; continueFrom?: number | null;
 		canvas?: JsonValue; adjust?: JsonValue;
 	}[];
 	stops: { segment: number; progress: number; at: number; pageFrame: { page: number | null; source: string | null } | null }[];

@@ -472,3 +472,36 @@ describe('허브의 채널 운반', () => {
 		expect(bus.openCount()).toBe(0);
 	});
 });
+
+it('점 묶음은 넘김·가림의 일련번호를 쓰지 않고, 지난 발표에서 온 점은 버린다', async () => {
+	const bus = fakeBus();
+	const orders: Order[] = [];
+	const received: unknown[] = [];
+	const link = startStageLink(hubWindow(bus, `#s=${TOKEN}&at=0`), {
+		state: () => ({ at: 0, total: 3, time: 0, elapsedMs: 0, zoomTurn: 2, tool: 'pen' }),
+		onCommand: (order) => orders.push(order),
+		onTrace: (_, turn, data) => received.push([turn, data])
+	});
+	teardown.push(link.close);
+	link.publish();
+	const v = presenter(bus);
+	await run(300);
+	const count = sentBy(bus, 'state');
+	const points = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+	v.p.send('next');
+	for (let i = 0; i < 40; i++) v.p.trace?.({ kind: 'add', points });
+	v.p.send('coverBlack');
+	await settle();
+	expect(received).toHaveLength(40);
+	expect(received[0]).toEqual([2, { kind: 'add', points }]);
+	expect(orders).toEqual([{ action: 'next' }, { action: 'coverBlack' }]);
+	expect(sentBy(bus, 'state') - count).toBe(2);
+	const messages = bus.sent.map((m) => parseMessage(m.data));
+	expect(messages.filter((m) => m instanceof CommandMessage).map((m) => m.command.seq.value)).toEqual([1, 2]);
+	const token = SessionToken.parse(TOKEN);
+	if (token instanceof InvalidToken) throw new Error('토큰이 아니다');
+	const first = messages.find((m) => m instanceof CommandMessage);
+	bus.inject(channelName(token), { t: 'trace', win: first?.command.win.value, restart: 'earlier', turn: 2, data: { kind: 'add', points } });
+	await settle();
+	expect(received).toHaveLength(40);
+});

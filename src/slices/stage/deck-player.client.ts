@@ -84,7 +84,7 @@ export type DeckPlayerOptions = {
 	keyCommand: KeyCommand;
 	/** 장면에 줄 mode. 문서의 모드가 정한다 */
 	sceneMode: Mode;
-	onlyVisible?: boolean;
+	onlyCurrent?: boolean;
 	/** 재생이 낸 자동 진행 대기를 건다. 화면을 찍는 문서는 걸지 않아 청한 자리에 그대로 선다 */
 	advances: boolean;
 	/** 그리지 못한 자리 뒤의 다음과 이전을 청중이 보는 자리에서 다시 센다(audience.client.ts). 발표 문서만 그렇게 한다 */
@@ -265,7 +265,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		moveProgress: o.moveProgress,
 		ease: o.ease,
 		sceneMode: o.sceneMode,
-		onlyVisible: o.onlyVisible ?? false,
+		onlyCurrent: !!o.onlyCurrent,
 		readiness: o.readiness,
 		begin: () => o.begin(),
 		release: () => o.release(),
@@ -703,6 +703,6 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		},
 		forget,
 		clear: () => drawing.clear(),
-		fit: () => { drawing.fit(); editing.fit(); }
+		fit: () => { drawing.fit(); editing.fit(); o.watch.fitted?.(); }
 	};
 }

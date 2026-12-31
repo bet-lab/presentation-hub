@@ -1,6 +1,6 @@
 // 허브의 발표·카드·캡처와 PDF가 같은 세대의 장면 칸을 보고 같은 파생본을 고른다.
 import { forOutput, runOutput, selectRun, type RunAddress } from '../slices/deck-editing/index.server.ts';
-import { openDeckSource, openOriginalSource } from './decks.server.ts';
+import { openDeckSource, openInspectionDeck, openOriginalSource } from './decks.server.ts';
 import { missingSlides, openedDeckMediaUses, presenterDeck } from '../slices/deck-catalog/index.server.ts';
 import type { MediaShelf } from '../slices/media/index.server.ts';
 import type { SceneMetaListJson } from '../slices/stage-build/index.server.ts';
@@ -11,13 +11,19 @@ type MediaUses = ReturnType<typeof openedDeckMediaUses>;
 const derivable = (uses: MediaUses, originals: readonly string[] = []) =>
 	uses.filter(({ ref }) => !originals.includes(ref.slice('media:'.length)));
 
+async function withMedia(o: OpenInput, shelf: MediaShelf, opened: Awaited<ReturnType<typeof openInspectionDeck>>) {
+	const uses = openedDeckMediaUses(opened, o.scenes);
+	const derived = await shelf.derived({ contentRoot: o.contentRoot, uses: derivable(uses, o.originals) });
+	return { opened, uses, derived };
+}
+
 export async function openDeckWithMedia(o: OpenInput, shelf: MediaShelf) {
 	const original = await openOriginalSource(o);
 	const { source: { opened } } = selectRun(original, runOutput, o);
-	const uses = openedDeckMediaUses(opened, o.scenes);
-	const derived = await shelf.derived({ contentRoot: o.contentRoot, uses: derivable(uses, o.originals) });
-	return { opened, tag: original.tag, uses, derived };
+	return { ...await withMedia(o, shelf, opened), tag: original.tag };
 }
+
+export const openInspectionWithMedia = async (o: OpenInput, shelf: MediaShelf) => withMedia(o, shelf, await openInspectionDeck(o));
 
 /** PDF를 찍는 바로 그 덱에서 창에 알릴 누락을 찾는다. */
 export async function openPdfDeck(input: OpenInput, shelf: MediaShelf) {

@@ -14,6 +14,8 @@
 	import { SPECIMEN_LANGUAGES, SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
 	import { themeSpecs } from './theme-spec.svelte.ts';
 	import SpecimenOptions from './SpecimenOptions.svelte';
+	import ThemeDiff from './ThemeDiff.svelte';
+	import { themeDiff } from './theme-diff.svelte.ts';
 	import ThemeGallery from './ThemeGallery.svelte';
 	import LayoutFacts from './LayoutFacts.svelte';
 	import ThemeSpec from './ThemeSpec.svelte';
@@ -206,8 +208,11 @@
 		deckError && '덱 목록을 불러오지 못했습니다.'
 	].filter(Boolean).join(' '));
 	const stopsSynced = $derived(!!info && !failure && stopsConfirmed?.url === stopsUrl && stopsConfirmed.reload === reload);
+	const diff = themeDiff(() => info && deck && using && selected && using !== selected.id
+		? { base, deckUrl, info, using, candidate: selected.id } : undefined, () => reload);
 	const applyBlockedReason = $derived.by(() => {
 		if (!deck || !catalog?.deckWritable) return '';
+		if (diff.blocked) return '지난 비교 결과를 닫거나 다시 비교한 뒤 적용해 주세요.';
 		if (stopsLoading || session.refreshing || connection === 'waiting') return '최신 덱 정보를 확인하는 중입니다.';
 		if (session.problem) return '테마 목록을 다시 불러오기 전까지 적용할 수 없습니다.';
 		if (failure) return loaded?.url === stopsUrl
@@ -221,6 +226,7 @@
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
 	const refusalOf = (themeId: string): string => {
 		const theme = themes.find(({ id }) => id === themeId);
+		if (diff.status && themeId !== selectedId && themeId !== using) return '이 테마를 먼저 선택해 주세요.';
 		return theme ? applyRefusal(theme) : '';
 	};
 	const isApplyLocked = (themeId: string): boolean =>
@@ -429,23 +435,25 @@
 	const applied = deckThemes(async (theme) => {
 		await session.refresh();
 		await tick();
+		if (using === theme) diff.clear();
 		if (using !== theme || document.activeElement !== document.body) return;
 		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
 	}, {
 		current: ({ url, target, from, to }) => !left && deckUrl === url && deck === target.id && title === target.title &&
-			slideCount === target.slides && using === from.id && themes.some((theme) => theme.id === to.id) && !isApplyLocked(to.id),
+			(diff.snapshot?.slides ?? slideCount) === target.slides && using === from.id && themes.some((theme) => theme.id === to.id) && !isApplyLocked(to.id),
 		reload: ({ url }) => {
 			if (left || deckUrl !== url) return false;
 			reread();
 			return true;
 		},
-		refusal: refusalOf
+		refusal: (id) => diff.blocked ? applyBlockedReason : refusalOf(id)
 	});
 	function apply(theme: ThemeMeta) {
 		if (!deck || !using || slideCount === null || isApplyLocked(theme.id)) return;
+		if (diff.status && theme.id !== selectedId) return;
 		void choose(theme.id);
 		void applied.change({
-			url: deckUrl, title: deckToastTitle, target: { id: deck, title, slides: slideCount },
+			url: deckUrl, title: deckToastTitle, target: { id: deck, title, slides: slideCount, ...diff.snapshot },
 			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name }
 		});
 	}
@@ -499,7 +507,7 @@
 	{#if deck && using}
 		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
 			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
-			refusal={applyRefusal(theme)} locked={isApplyLocked(theme.id)} />
+			refusal={refusalOf(theme.id)} locked={isApplyLocked(theme.id)} />
 	{/if}
 {/snippet}
 
@@ -507,7 +515,7 @@
 	{#if deck && using}
 		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
 			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
-			refusal={applyRefusal(theme)} locked={isApplyLocked(theme.id)} />
+			refusal={refusalOf(theme.id)} locked={isApplyLocked(theme.id)} />
 	{/if}
 {/snippet}
 
@@ -622,7 +630,11 @@
 	{#if using && !rows.some((theme) => theme.id === using)}
 		<p data-using-elsewhere>‘{deckToastTitle}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
 	{/if}
-	{#if info?.withoutType && !applying && !inspecting}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
+	{#if diff.blocked || (!large && deck && (diff.status || (selected && using && selected.id !== using)))}
+		<ThemeDiff {diff} current={using ? nameOf(using) : ''} candidate={selected?.name ?? ''} {canvas} {check}
+			enabled={!!using && !!selected && using !== selected.id && stopsSynced && !errorFor(selected.id) && !applied.busy} />
+	{/if}
+	{#if info?.withoutType && !applying && !inspecting}<p class="text-muted-foreground" data-without-type>아래 미리보기에는 덱 전체 글자 설정을 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
 		{#if !catalog || (!info && !failure)}
 			{#if !session.problem}<p role="status">테마를 준비하고 있습니다.</p>{/if}
