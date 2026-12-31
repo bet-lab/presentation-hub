@@ -6,6 +6,8 @@ type Asked = { frame: HTMLIFrameElement; stop: number; canvas: { w: number; h: n
 
 /** 무대가 답할 때까지 기다리는 시간(ms) */
 const WAIT = 5000;
+/** 답이 이보다 늦으면 앞 요소의 값을 거둔다(ms). 곧 오는 답에는 표가 깜박이지 않게 둔다 */
+const STALE = 300;
 let serial = 0;
 
 export function themeInspection() {
@@ -14,24 +16,34 @@ export function themeInspection() {
 	let failed = $state(false);
 	let chosen: { at: number; name: string; text: string } | null = null;
 	let ask: ((pick: Pick | null) => void) | undefined;
+	/** 마지막으로 물은 것. 답을 받지 못하면 그대로 다시 묻는다 */
+	let asked: Pick | null = null;
 
 	/** 그려진 틀에 붙는다. 돌려준 함수를 부르면 뗀다 */
 	function connect(of: string, { frame, stop, canvas }: Asked) {
 		let waiting = 0;
 		let picking = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		let timers: ReturnType<typeof setTimeout>[] = [];
+		const settle = () => { for (const timer of timers) clearTimeout(timer); };
 		const send = (pick: Pick | null) => {
 			waiting = ++serial;
-			clearTimeout(timer);
-			timer = setTimeout(() => { failed = true; }, WAIT);
+			asked = pick;
+			failed = false;
+			settle();
+			timers = [
+				setTimeout(() => { if (reading) reading = { ...reading, value: { ...reading.value, picked: null } }; }, STALE),
+				setTimeout(() => {
+					failed = true;
+					reading = undefined;
+				}, WAIT)
+			];
 			frame.contentWindow?.postMessage(inspectQuery(waiting, stop, canvas, pick), location.origin);
 		};
 		const receive = (event: MessageEvent<unknown>) => {
 			if (event.origin !== location.origin || event.source !== frame.contentWindow) return;
 			const value = readInspection(event.data);
 			if (!value || value.serial !== waiting || value.stop !== stop) return;
-			clearTimeout(timer);
-			failed = false;
+			settle();
 			const picked = value.picked && 'at' in value.picked ? value.picked : null;
 			// 다시 그린 화면의 같은 차례에 다른 요소가 있으면 고른 것을 거둔다
 			const lost = !picking && chosen !== null && !(picked && isSameElement(chosen, picked));
@@ -48,7 +60,7 @@ export function themeInspection() {
 		send(chosen && { at: chosen.at });
 		return () => {
 			removeEventListener('message', receive);
-			clearTimeout(timer);
+			settle();
 			ask = undefined;
 		};
 	}
@@ -58,7 +70,9 @@ export function themeInspection() {
 		get failed() { return failed; },
 		connect,
 		/** 요소를 고른다. null 이면 고른 것을 거두고 안내선만 다시 잰다 */
-		pick(at: Pick | null) { ask?.(at); }
+		pick(at: Pick | null) { ask?.(at); },
+		/** 답을 받지 못한 물음을 다시 보낸다 */
+		retry() { ask?.(asked); }
 	};
 }
 

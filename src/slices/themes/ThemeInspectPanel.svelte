@@ -36,8 +36,8 @@
 
 <section aria-label="여백·글꼴 검사" class="min-w-0 space-y-4 text-xs" data-inspect-panel={seen ? 'ready' : 'pending'}>
 	<p class="text-muted-foreground" data-inspect-basis>{basis}</p>
-	{#if inspection.failed && !seen}
-		<LoadFailure inline message="그림의 값을 재지 못했습니다." retry={() => inspection.pick(null)} />
+	{#if inspection.failed}
+		<LoadFailure inline message="그림의 값을 재지 못했습니다." retry={inspection.retry} />
 	{:else if !seen}
 		<p role="status">그림에서 값을 재고 있습니다.</p>
 	{:else}
