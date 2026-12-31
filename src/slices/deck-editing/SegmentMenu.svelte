@@ -7,6 +7,7 @@
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import FolderOutput from '@lucide/svelte/icons/folder-output';
+	import ImageDown from '@lucide/svelte/icons/image-down';
 	import LayersMinus from '@lucide/svelte/icons/layers-minus';
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import Trash from '@lucide/svelte/icons/trash-2';
@@ -26,13 +27,13 @@
 	import SkipItems from './SkipItems.svelte';
 	import { entrances } from './timeline-controls.client.ts';
 
-	let { view, actions, open = $bindable(), from, at, aimed, restore, send }: EditorPart & {
+	let { view, actions, open = $bindable(), from, at, aimed, restore, send, png }: EditorPart & {
 		/** 메뉴를 연 때의 덱 */
 		from: DeckJson | undefined;
-		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void;
+		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void; png(): void;
 	} = $props();
-	/** 보내기 창을 열었으면 초점은 그 창의 것이다. */
-	let sending = false;
+	/** 메뉴에서 창을 열었으면 초점은 그 창의 것이다. */
+	let openedDialog = false;
 	const anchor = $derived(!at || at instanceof HTMLElement ? at : {
 		getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y })
 	});
@@ -49,7 +50,7 @@
 	const part = () => ({ view: actions.current(), actions });
 	/** 연 때의 대상이 아니면 명령을 버린다. */
 	const onAimed = (command: () => unknown) => () => { if (aimed()) command(); };
-	const sendOnAimed = (way: SendWay) => onAimed(() => { sending = true; send(way); });
+	const sendOnAimed = (way: SendWay) => onAimed(() => { openedDialog = true; send(way); });
 
 	/** 고른 구간 모두의 전환을 한 번에 바꾼다. */
 	function enter(kind: string) {
@@ -70,8 +71,8 @@
 {/snippet}
 
 <DropdownMenu.Root bind:open>
-	<DropdownMenu.Content class="w-56 outline-none" align="start" collisionPadding={8} customAnchor={anchor} aria-label="슬라이드 메뉴" data-segment-menu
-		onCloseAutoFocus={(event) => { event.preventDefault(); if (sending) sending = false; else restore(); }}>
+	<DropdownMenu.Content class={['w-56 outline-none', view.chosen.length === 1 && '[@media(hover:none)]:[&_[data-slot=dropdown-menu-separator]]:my-0']} align="start" collisionPadding={8} customAnchor={anchor} aria-label="슬라이드 메뉴" data-segment-menu
+		onCloseAutoFocus={(event) => { event.preventDefault(); if (openedDialog) openedDialog = false; else restore(); }}>
 		<DropdownMenu.Group>
 			{#if view.chosen.length > 1}<DropdownMenu.GroupHeading>슬라이드 {view.chosen.length}장</DropdownMenu.GroupHeading>{/if}
 			<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={onAimed(() => duplicateSelection(part()))}>
@@ -108,6 +109,11 @@
 		<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={sendOnAimed('move')}>
 			<FolderOutput aria-hidden="true" />다른 덱으로 이동…
 		</DropdownMenu.Item>
+		{#if view.chosen.length === 1}
+			<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => { openedDialog = true; png(); })}>
+				<ImageDown aria-hidden="true" />PNG로 저장
+			</DropdownMenu.Item>
+		{/if}
 		<DropdownMenu.Separator />
 		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><AtSign aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />

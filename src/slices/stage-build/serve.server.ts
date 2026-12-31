@@ -87,7 +87,7 @@ function streamOf(bytes: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> 
 
 /** 덱의 파일을 내려받는 답. 파일 이름은 덱의 id 와 형식이다. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
 export const deckFile = (
-	id: string, format: 'html' | 'zip' | 'pdf', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
+	id: string, format: 'html' | 'zip' | 'pdf' | 'png', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
 ): Response =>
 	new Response(bytes instanceof Uint8Array ? bytes : streamOf(bytes), {
 		headers: {

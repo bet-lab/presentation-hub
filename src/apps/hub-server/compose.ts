@@ -20,7 +20,7 @@ import { onBattery } from '../../platform/power.server.ts';
 import { autoSaveDelay, cleanupSettings, liveBakeSettings, picturesAhead, warmsUp, readHubSettings } from '../../platform/settings.server.ts';
 import { createWriteService, followRename, guardWorkspaceBuild, presentationTag, requestPictures, savedPicture, writeSettings } from '../../slices/content-landing/index.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
-import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, samePlaybacks, type ReadThumbnail } from '../../slices/capture/index.server.ts';
+import { capturePdf, capturePng, createBakeVerifier, createPicturesAhead, createThumbnails, samePlaybacks, type ReadThumbnail } from '../../slices/capture/index.server.ts';
 import { hubUpdate } from '../../slices/hub-shell/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
@@ -46,7 +46,7 @@ import {
 	comparisonResponse,
 	type ComparisonPorts,
 	createDeckExport,
-	createDeckPdf,
+	createDeckPrint,
 	createGenerationPool,
 	createLiveBakes,
 	createPresenterCards,
@@ -562,9 +562,11 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		const opened = await requireWorkspace(gate, name);
 		return { name: opened.name, generations: await pool.current(opened) };
 	};
-	const pdf = createDeckPdf({
+	const print = createDeckPrint({
 		hubRoot, expandDeck, engine: settings.captureEngine,
 		openDeck: (input) => shelf.openHeld(() => openPdfDeck(input, shelf)),
+		readCopy: copyOf,
+		capturePng: (input, signal) => capturePng(input, { serveMedia: captureMedia(media.serve), signal }),
 		capturePdf: (input, signal) => capturePdf(input, { serveMedia: captureMedia(media.serve), signal })
 	});
 	// 다시 켠 허브는 첫 세대부터 훑는다. 캐시에서 꺼낸 세대는 알림이 오지 않는다.
@@ -613,7 +615,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id }))),
 		offline: (id, options) => live.read((active) => active.offline(id, options)),
 		exportDeck: createDeckExport({
-			hubRoot, deckIdIssue, pdf, live: liveSnapshot,
+			hubRoot, deckIdIssue, print, live: liveSnapshot,
 			workspace: (name, signal) => (use) => readWorkspace(name, ({ generations, contentRoot }) => use(generations, contentRoot), { signal, watchedOnly: false })
 		}),
 		events: () => notifier.subscribe(live.read((active) => active.greeting(), () => [])),

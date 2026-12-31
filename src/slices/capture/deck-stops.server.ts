@@ -17,13 +17,13 @@ export type DeckStopsInputJson = {
 	documents: { document: string; indices: number[]; settled: number | null }[];
 };
 
-const missingInPage = (): MissingJson[] => {
+export const missingInPage = (): MissingJson[] => {
 	const deck: { missing(): readonly MissingJson[] } = Reflect.get(window, '__deck');
 	return deck.missing().map(({ segment, item, font }) => ({ segment, item, font }));
 };
 
 /** 옮기지 못한 구간에 무대가 놓는 상자(stage 의 unmigratedBox). 제목 줄과 까닭 줄을 잇는다 */
-const unmigratedInPage = (): string | null => {
+export const unmigratedInPage = (): string | null => {
 	const box = document.querySelector('[data-unmigrated-scene]');
 	return box && [...box.querySelectorAll('p')].map((line) => line.textContent).join('. ');
 };
