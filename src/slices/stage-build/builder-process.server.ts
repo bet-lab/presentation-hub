@@ -39,7 +39,7 @@ const cleanupFailed = (message: string, interrupted: Interruption): BuildJson =>
 	errors: [{ rule: 'builder-cleanup-failed', scene: null, message }]
 });
 
-type BuilderOptions = { builderJs: string; timeoutMs: number; signal?: AbortSignal; scope?: PathScopeJson };
+type BuilderOptions = { builderJs: string; timeoutMs: number; priority?: number; signal?: AbortSignal; scope?: PathScopeJson };
 
 /**
  * 빌더 한 번의 결과. lingering 은 그룹의 기한 안에 비지 않은 빌더의 프로세스 그룹이다. 그때 reply 는 builder-cleanup-failed
@@ -62,6 +62,7 @@ export async function runBuilder(req: BuildRequestJson, o: BuilderOptions): Prom
 		args: [o.builderJs],
 		input: req,
 		timeoutMs: o.timeoutMs,
+		priority: o.priority,
 		signal: o.signal,
 		// 빌더가 띄운 설치(pnpm)도 함께 끝내야, 다음 빌드의 설치가 남은 설치와 겹치지 않는다
 		ownGroup: true

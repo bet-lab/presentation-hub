@@ -6,8 +6,8 @@ import { readGeneration } from './shell-generation.wire.ts';
 const library = '/(hub)/(live)/library';
 const decks = '/(hub)/(live)/decks';
 const workspaceLibrary = '/(hub)/w/[name]/library';
-const ready = { id: 'abc', scenes: ['board'], sceneNames: ['보드'], themeErrors: [] };
-const none = { id: null, scenes: [], sceneNames: [], themeErrors: [] };
+const ready = { id: 'abc', scenes: ['board'], sceneNames: ['보드'], themeErrors: [], themeStyles: { default: '/g/abc/themes/default/theme-1.css' } };
+const none = { id: null, scenes: [], sceneNames: [], themeErrors: [], themeStyles: {} };
 
 it('라이브 참고는 빌드보다 먼저 열리고, 장면이 없는 세대도 대기와 구별한다', async () => {
 	const build = Promise.withResolvers<typeof ready | typeof none>();
@@ -45,6 +45,7 @@ it('예비 요청에서 받은 테마 오류와 장면을 그대로 쓰고 대�
 	expect(readGeneration({ generation: { ...summary, scenes: [35] } })).toBeNull();
 	expect(readGeneration({ generation: { ...summary, sceneNames: [] } })).toBeNull();
 	expect(readGeneration({ generation: { ...summary, themeErrors: [{}] } })).toBeNull();
+	expect(readGeneration({ generation: { ...summary, themeStyles: { dark: 1 } } })).toBeNull();
 });
 
 it('다른 화면은 세대 조회 오류와 지금 세대를 그대로 받는다', async () => {

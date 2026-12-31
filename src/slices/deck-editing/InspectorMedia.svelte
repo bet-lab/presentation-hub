@@ -6,7 +6,9 @@
 	import type { EditorView } from './editor.client.ts';
 	import { compatible, sameSelection, type Change, type InspectorContext, type MediaKind } from './inspector.client.ts';
 	import type { InspectorAsset } from './inspector.wire.ts';
+	import { typesFor } from './media-kinds.client.ts';
 	import PictureCrop from './PictureCrop.svelte';
+	import { pastedFiles } from './picture-insert.client.ts';
 
 	let { context, label, kind, value, change: put, description, crop }: {
 		context: InspectorContext; label: string; kind: MediaKind; value: string; change: Change; description?: string | null;
@@ -20,7 +22,7 @@
 	const id = $props.id();
 	const described = $derived(description ? id + '-description' : undefined);
 	const choices = $derived(compatible(context.library?.assets ?? [], kind, view.asset));
-	const accept = $derived(kind === 'either' ? 'image/*,video/*' : kind + '/*');
+	const accept = $derived(actions.formats && typesFor(kind, actions.formats).join(','));
 	let fileInput = $state<HTMLInputElement>();
 	let picker: EditorView | undefined;
 	let request = $state.raw<{ controller: AbortController; start: EditorView } | null>(null);
@@ -65,14 +67,10 @@
 		if (!file || !sameSelection(origin, actions.current())) return;
 		cancel();
 		issue = '';
-		if (!accept.split(',').some((pattern) => file.type.startsWith(pattern.slice(0, -1)))) {
-			issue = kind === 'either' ? '그림이나 영상 파일을 고르세요.' : kind === 'video' ? '영상 파일을 고르세요.' : '그림 파일을 고르세요.';
-			return;
-		}
 		const controller = new AbortController();
 		request = { controller, start: origin };
 		try {
-			const ready = await actions.media(file, controller.signal);
+			const ready = await actions.media(file, controller.signal, kind);
 			if (controller.signal.aborted || !sameSelection(origin, actions.current())) return;
 			if (!ready.ok) { issue = ready.message; return; }
 			if (ready.ref === value) return;
@@ -90,6 +88,14 @@
 		if (!view.writable) return;
 		if (event.dataTransfer?.files.length !== 1) { issue = '파일 한 개를 놓으세요.'; return; }
 		void upload(event.dataTransfer.files[0]);
+	}
+	/** 초점이 이 칸에 있으면 무대가 정하는 칸이 아니라 여기에 넣는다. */
+	function paste(event: ClipboardEvent) {
+		const files = view.writable && event.clipboardData ? pastedFiles(event.clipboardData) : null;
+		if (!files) return;
+		event.preventDefault();
+		if (files.length === 1) void upload(files[0]);
+		else issue = '파일을 하나씩 붙여넣으세요.';
 	}
 	function toggle(next: boolean) {
 		open = next;
@@ -132,7 +138,7 @@
 	<Button variant="outline" class="h-auto w-full flex-wrap gap-2 border-dashed px-2 py-2 whitespace-normal data-[hover=true]:bg-accent"
 		disabled={!view.writable} data-drop-zone data-hover={hovering} aria-describedby={described}
 		onclick={() => { cancel(); picker = view; fileInput?.click(); }} ondragover={(event) => { event.preventDefault(); hovering = true; }}
-		ondragleave={() => hovering = false} ondrop={drop}>
+		ondragleave={() => hovering = false} ondrop={drop} onpaste={paste}>
 		{#if value}
 			{#if video}
 				<video class="h-12 w-20 rounded-sm object-contain" src={source} muted playsinline preload="metadata" aria-hidden="true"></video>

@@ -1,4 +1,4 @@
-/** 허브를 켜면 첫 빌드 뒤에 쓰기 차례 밖에서 지금 판을 미리 빌드한다. 저장을 막지 않고, 끄면 바로 그만둔다. */
+/** 허브를 켜면 첫 빌드와 함께 쓰기 차례 밖에서 지금 판을 미리 빌드한다. 저장을 막지 않고, 끄면 바로 그만둔다. */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
@@ -40,14 +40,14 @@ async function fixture() {
 	return { hubRoot, start, built, firstBuild };
 }
 
-it('첫 빌드가 끝난 뒤 한 번 부르고, 그동안 쓰기 차례를 쥐지 않으며, 실패해도 서비스는 그대로다', async () => {
+it('첫 빌드와 함께 한 번 부르고, 그동안 쓰기 차례를 쥐지 않으며, 실패해도 서비스는 그대로다', async () => {
 	const { start, built, firstBuild } = await fixture();
 	const job = Promise.withResolvers<void>();
 	const prepare = vi.fn(() => job.promise);
 	const service = start(prepare);
 	expect(await service.ready).toEqual({});
 	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledOnce(); }, { timeout: 20_000 });
-	expect(prepare).not.toHaveBeenCalled();
+	expect(prepare).toHaveBeenCalledOnce();
 	built.resolve();
 	await vi.waitFor(() => { expect(prepare).toHaveBeenCalledOnce(); }, { timeout: 20_000 });
 	expect(await inWriteQueue(async () => '다른 쓰기')).toBe('다른 쓰기');
@@ -56,7 +56,7 @@ it('첫 빌드가 끝난 뒤 한 번 부르고, 그동안 쓰기 차례를 쥐�
 	expect(prepare).toHaveBeenCalledOnce();
 });
 
-it('끄면 도는 미리 빌드에 알리고, 첫 빌드를 기다리는 중이면 시작하지 않고 닫는다', async () => {
+it('시작 복구 중에 끄면 미리 빌드하지 않고, 시작 뒤에는 첫 빌드 중에도 그만둔다', async () => {
 	const { start, built, firstBuild } = await fixture();
 	const waiting = vi.fn(async () => {});
 	// 켜자마자 끄는 경우와, 첫 빌드를 기다리는 중에 끄는 경우
@@ -65,7 +65,7 @@ it('끄면 도는 미리 빌드에 알리고, 첫 빌드를 기다리는 중이�
 	const early = start(waiting);
 	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledOnce(); }, { timeout: 20_000 });
 	await early.close();
-	expect(waiting).not.toHaveBeenCalled();
+	expect(waiting).toHaveBeenCalledOnce();
 	built.resolve();
 	const prepare = vi.fn((signal: AbortSignal) => new Promise<void>((resolve) => { signal.addEventListener('abort', () => resolve()); }));
 	const service = start(prepare);
@@ -87,8 +87,12 @@ it('첫 빌드를 기다린 쓰기는 그 시간을 단계로 적고, 다음 쓰
 		body: JSON.stringify({ action: 'accept' })
 	}));
 	const first = write();
-	// 미리 빌드와 쓰기가 하나씩 기다린다
+	onTestFinished(() => built.resolve());
+	// 미리 빌드와 쓰기가 하나씩 기다리며 다른 작업에 차례를 내준다.
 	await vi.waitFor(() => { expect(firstBuild).toHaveBeenCalledTimes(2); }, { timeout: 20_000 });
+	expect(await Promise.race([
+		inWriteQueue(async () => '다른 쓰기'), new Promise((resolve) => setTimeout(resolve, 1500))
+	])).toBe('다른 쓰기');
 	passed = 60_000;
 	built.resolve();
 	expect((await first).status).toBe(412);

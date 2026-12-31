@@ -2,6 +2,7 @@ import { applyEdit, type EditJson, type ItemShift } from './edit.client.ts';
 import type { BoxPick, EditorPart, EditorView } from './editor.client.ts';
 import type { JsonObject, JsonValue } from './format.wire.ts';
 import type { InspectorAsset, InspectorLibrary } from './inspector.wire.ts';
+import type { MediaKind } from './media-kinds.client.ts';
 import { pathOf, pointerOf, textHolders } from './overlay.values.ts';
 import type { ElementTool } from './element-tool.svelte.ts';
 import type { FieldJson } from './ports.ts';
@@ -20,7 +21,7 @@ export type InspectorContext = EditorPart & {
 };
 /** shift는 목록 칸에서 끼우거나 빼거나 옮긴 항목이다. 덧씌운 값이 그 항목을 따라간다 */
 export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift) => string;
-export type MediaKind = 'image' | 'video' | 'either';
+export type { MediaKind };
 
 export function sameSelection(start: EditorView, current: EditorView) {
 	return current.writable && start.writable && start.workspace === current.workspace &&

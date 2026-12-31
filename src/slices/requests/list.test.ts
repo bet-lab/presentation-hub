@@ -112,6 +112,8 @@ it('비슬라이드의 실제 장면이나 쪽을 열되 그림 파일 주소 �
 	const samples: [RequestTargetJson, string][] = [
 		[{ scene: 'chart', focus: { ...focus, picture: 'scene:ink:1280/800:1:abc' } }, 'theme=ink&ratio=16%3A10&progress=0.6&solo=1'],
 		[{ theme: 'ink', focus: { ...focus, picture: 'theme:slides:12:abc:def' } }, 'large=1&stop=12&deck=slides'],
+		[{ theme: 'ink', focus: { ...focus, picture: 'theme::11:abc:def:en' } }, 'large=1&stop=11&lang=en&height=800'],
+		[{ theme: 'ink', focus: { ...focus, canvas: { w: 1280, h: 720 }, picture: 'theme::11:abc:def' } }, 'large=1&stop=11&lang=ko&'],
 		[{ item: 'deck-cellular', focus: { ...focus, picture: 'page:4:/image.png' } }, 'sheet=4'],
 		[{ item: 'asset-picture', focus: { ...focus, picture: 'capture:7:/original.png' } }, 'capture=7']
 	];

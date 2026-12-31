@@ -246,7 +246,7 @@ const command = (hub: Hub, endpoint: string, payload: object) => fetch(hub.url +
 	body: JSON.stringify(payload)
 });
 
-it('반영 검사 중 들어온 저장은 반영한 커밋에서 판정을 다시 대조한다', async () => {
+it('반영 검사 중 다른 판정을 먼저 저장하고 합친 뒤에는 낡은 항목 태그를 거절한다', async () => {
 	const { startWithBarrier, git, addWorktree } = await fixture();
 	const draft = await addWorktree('outside', 'feature/sea');
 	await writeFile(join(draft, file), JSON.stringify({ ...site, title: '다른 바다' }));
@@ -258,13 +258,15 @@ it('반영 검사 중 들어온 저장은 반영한 커밋에서 판정을 다�
 	await barrier.hold();
 	const landing = command(hub, 'land', { branch: 'feature/sea' });
 	await barrier.started(builds + 1);
-	const stale = put(hub, api + item, firstTag, { favorite: true });
 	const keep = put(hub, api + statement, before.tag, { state: 'confirmed' });
+	await barrier.started(builds + 2);
+	await barrier.release(builds + 2);
+	expect((await keep).status, hub.output()).toBe(204);
+	const saved = (await git('rev-parse', 'HEAD')).trim();
 	await barrier.open();
 	expect((await landing).status, hub.output()).toBe(200);
-	expect((await stale).status).toBe(412);
-	expect((await keep).status, hub.output()).toBe(204);
-	expect((await git('rev-parse', 'HEAD^')).trim()).toBe(merged);
+	expect((await put(hub, api + item, firstTag, { favorite: true })).status).toBe(412);
+	expect((await git('log', '-1', '--format=%P')).trim()).toBe(saved + ' ' + merged);
 	expect((await get(hub, api + item)).value).toEqual({ ...site, title: '다른 바다' });
 	expect((await get(hub, api + statement)).value.state).toBe('confirmed');
 	expect(await git('status', '--porcelain')).toBe('');

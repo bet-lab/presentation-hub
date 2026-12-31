@@ -215,6 +215,11 @@ function pictureQuery(target: RequestTargetJson, params: URLSearchParams) {
 		params.set('large', '1');
 		params.set('stop', theme[2]);
 		if (theme[1]) params.set('deck', theme[1]);
+		else {
+			// 견본은 말과 비율까지 같아야 표시한 그림이다. 테마의 기본 말과 다르게 골라 남겼을 수 있어 한국어도 적는다.
+			params.set('lang', picture.endsWith(':en') ? 'en' : 'ko');
+			if (canvas.h === 800) params.set('height', '800');
+		}
 	} else if ('scene' in target) {
 		const scene = /^scene:([^:]*):\d+\/\d+:([01]):/.exec(picture);
 		if (!scene) return;

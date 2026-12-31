@@ -11,7 +11,7 @@
 	import SaveStatus from './SaveStatus.svelte';
 	import PresentSetup from './PresentSetup.svelte';
 
-	let { snapshot, actions, offline, run, pause, rename, pinActive, pinExpanded, past, setPast, trips, outline, stage, details }: {
+	let { snapshot, actions, offline, run, pause, rename, pinActive, pinExpanded, past, setPast, trips, outline, stage, details, overview }: {
 		snapshot: EditorSnapshot;
 		actions: EditorActions;
 		offline: boolean;
@@ -29,6 +29,8 @@
 		/** 칸을 위아래로 쌓은 좁은 화면인지 넘긴다 */
 		stage: Snippet<[stacked: boolean]>;
 		details: Snippet;
+		/** 세 칸을 덮는 전체 보기. 없으면 덮지 않는다. 덮인 칸은 그대로 두어 무대를 다시 싣지 않는다 */
+		overview: Snippet<[stacked: boolean]> | null;
 	} = $props();
 
 	const Keeper = editorFinals();
@@ -119,7 +121,7 @@
 	}
 </script>
 
-<div class={['panels min-w-0', { small }]} style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
+<div class={['panels min-w-0', { small, covered: overview }]} style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
 	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class={['bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2', { phone: small }]}>
 		<h2 class="mr-auto min-w-0 text-sm font-semibold" aria-label={title} {title}>
@@ -148,11 +150,11 @@
 		{/if}
 		{#if !small}
 			<Button variant={wide ? 'secondary' : 'ghost'} size="icon" aria-label="넓게 보기" title={wide ? '넓게 보기 끝내기' : '넓게 보기'}
-				aria-pressed={wide} disabled={pinActive} onclick={widen}>
+				aria-pressed={wide} disabled={pinActive || !!overview} onclick={widen}>
 				<PanelLeftRightDashed aria-hidden="true" />
 			</Button>
 			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
-				aria-controls="editor-details" disabled={pinExpanded} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
+				aria-controls="editor-details" disabled={pinExpanded || !!overview} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
 				<PanelRight aria-hidden="true" />
 			</Button>
 		{/if}
@@ -171,7 +173,7 @@
 		</div>
 	</div>
 
-	<div class="columns min-h-0">
+	<div class="columns min-h-0" inert={!!overview}>
 		<Resizable.PaneGroup direction="horizontal" autoSaveId="deck-editor" keyboardResizeBy={2}
 			onLayoutChange={arranged}>
 			<Resizable.Pane id="editor-outline" bind:this={list} collapsible defaultSize={23} minSize={17} maxSize={38} class="min-w-0" order={1}
@@ -190,6 +192,7 @@
 			</Resizable.Pane>
 		</Resizable.PaneGroup>
 	</div>
+	{#if overview}<div class="overview min-h-0 min-w-0 bg-background">{@render overview(small)}</div>{/if}
 </div>
 
 <style>
@@ -208,8 +211,11 @@
 	.scroll { position: relative; height: 100%; overflow: auto; }
 	/* 무대가 칸의 남은 높이를 채워, 슬라이드가 그 안에 다 들어온다. */
 	.stage { display: flex; flex-direction: column; }
+	.columns, .overview { grid-area: 2 / 1; }
+	.covered .columns { isolation: isolate; overflow: hidden; }
+	.overview { z-index: 1; }
 	/* 작은 폭에서도 같은 칸과 iframe을 그대로 쓴다. 크기를 바꾸며 쓰던 글과 초점이 남는다. */
-	.small { display: block; height: auto; }
+	.small:not(.covered) { display: block; height: auto; }
 	.small .columns :global([data-pane-group]) {
 		display: grid !important;
 		grid-template-columns: minmax(0, 1fr);
