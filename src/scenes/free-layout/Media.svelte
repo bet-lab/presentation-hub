@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { followClip, mediaReady, mediaUrl, pictureView, useHold, type Clip, type SceneInput } from '@presentation-hub/scene-kit';
+	import { followClip, mediaReady, mediaUrl, pictureBorder, pictureFold, pictureSized, pictureView, useHold, type Clip, type SceneInput } from '@presentation-hub/scene-kit';
 	import type { Props } from './scene.ts';
 
 	type MediaBox = Extract<Props['boxes'][number], { kind: 'image' | 'video' }>;
@@ -18,6 +18,10 @@
 	let ratio = $state(0);
 	const filled = $derived(box.kind === 'image' && box.fit === 'fill');
 	const view = $derived(box.kind === 'image' && filled ? pictureView(box, ratio, `${box.width}px`, `${box.height}px`) : undefined);
+	// 비율을 알기 전에도 자르는 그림인지 안다
+	const cropped = $derived(box.kind === 'image' && filled && pictureView(box, 1) !== undefined);
+	// 폭이나 높이를 적지 않은 SVG 는 거짓이다
+	let sized = $state(true);
 	let video: HTMLVideoElement | null = $state(null);
 	let still: HTMLCanvasElement | null = $state(null);
 	let clip: Clip | undefined = $state.raw();
@@ -44,7 +48,10 @@
 	$effect(() => {
 		if (!image) return;
 		const shown = image;
-		const task = prepareMedia(shown.decode(), () => {
+		const cut = cropped;
+		let known = true;
+		const task = prepareMedia(shown.decode().then(async () => { if (cut) known = await pictureSized(shown); }), () => {
+			sized = known;
 			ratio = shown.naturalHeight > 0 ? shown.naturalWidth / shown.naturalHeight : 0;
 			decoded = true;
 		});
@@ -114,7 +121,10 @@
 		{src}
 		alt={box.alt}
 		class:filled
-		style:object-view-box={view}
+		class:redrawn={view !== undefined && !sized}
+		style:object-view-box={sized ? view : undefined}
+		style:padding-left={view && !sized ? pictureFold : undefined}
+		style:border-image={view && !sized ? pictureBorder(view, src) : undefined}
 		data-decoding={mode === 'capture' && !decoded ? '' : undefined}
 		data-object-상자={number}
 		data-object-설명={box.alt || undefined}
@@ -149,6 +159,11 @@
 
 	.filled {
 		object-fit: cover;
+	}
+
+	/* 보일 부분을 테두리 그림이 그리므로 그림 요소의 내용은 접는다 */
+	.redrawn {
+		box-sizing: border-box;
 	}
 
 	/* 첫 탐색 중에는 배경을 그대로 보인다. 캡처에서는 캔버스만 인쇄한다. */

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { mediaReady, mediaUrl, pictureView, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+	import { mediaReady, mediaUrl, pictureBorder, pictureFold, pictureSized, pictureView, useHold, type SceneInput } from '@presentation-hub/scene-kit';
 
 	let { props, mode, canvas }: SceneInput = $props();
 	const hold = useHold();
@@ -18,11 +18,11 @@
 	let ratio = $state(16 / 9);
 
 	// 자른 그림에서 보일 부분. 자르지 않았으면 없다
-	const view = $derived(
-		whole
-			? undefined
-			: pictureView({ zoom: Number(props.zoom), centerX: Number(props.centerX), centerY: Number(props.centerY) }, ratio)
-	);
+	const crop = $derived({ zoom: Number(props.zoom), centerX: Number(props.centerX), centerY: Number(props.centerY) });
+	const view = $derived(whole ? undefined : pictureView(crop, ratio));
+	const cropped = $derived(view !== undefined);
+	// 폭이나 높이를 적지 않은 SVG 는 거짓이다
+	let sized = $state(true);
 
 	// 방식이나 주소가 바뀌면 앞의 실패를 잊고 새로 읽는다
 	$effect(() => {
@@ -36,6 +36,7 @@
 		if (picture === null || image === '') return;
 		const from = key;
 		const shown = picture;
+		const cut = cropped;
 		let live = true;
 		const decoding = shown.decode().then(
 			() => undefined,
@@ -45,7 +46,9 @@
 		);
 		hold(
 			mediaReady(decoding, mode).then(async (read) => {
+				const known = !read || !cut || (await pictureSized(shown));
 				if (!live) return;
+				sized = known;
 				if (!read) unread = from;
 				else if (shown.naturalHeight > 0) ratio = shown.naturalWidth / shown.naturalHeight;
 				await tick();
@@ -64,12 +67,21 @@
 	그림의 설명은 figcaption 이 읽는다. 같은 글을 대체 글로 또 두면 두 번 읽히므로 alt 는 비운다
 -->
 <figure class="full-image" class:whole class:plain={caption === ''} style:--scene-ratio={whole ? ratio : undefined} style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<div class="frame" class:cropped={view !== undefined}>
+	<div class="frame" class:cropped>
 		{#if image !== ''}
 			{#if unread === key}
 				<div class="unread" data-media-unread data-object-from="/image"></div>
 			{:else}
-				<img bind:this={picture} src={image} alt="" style:object-view-box={view} data-object-from="/image" />
+				<img
+					bind:this={picture}
+					src={image}
+					alt=""
+					class:redrawn={cropped && !sized}
+					style:object-view-box={sized ? view : undefined}
+					style:padding-left={cropped && !sized ? pictureFold : undefined}
+					style:border-image={view && !sized ? pictureBorder(view, image) : undefined}
+					data-object-from="/image"
+				/>
 			{/if}
 		{/if}
 	</div>
@@ -104,6 +116,11 @@
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+
+	/* 보일 부분을 테두리 그림이 그리므로 그림 요소의 내용은 접는다 */
+	.redrawn {
+		box-sizing: border-box;
 	}
 
 	/* 읽지 못한 그림의 자리. 그림이 채울 자리를 면 색 그대로 비워 둔다 */

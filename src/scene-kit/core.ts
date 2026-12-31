@@ -33,7 +33,7 @@ export type { ObjectLabel } from './draw-object.ts';
 export { drawObject } from './draw-object.ts';
 export { centeredBody } from './centered-body.ts';
 export type { PictureCrop } from './crop.ts';
-export { pictureView } from './crop.ts';
+export { pictureBorder, pictureFold, pictureSized, pictureView } from './crop.ts';
 export type { FieldJson, SceneMetaJson } from './meta.ts';
 export { sceneMeta } from './meta.ts';
 

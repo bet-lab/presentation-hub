@@ -21,3 +21,22 @@ export function pictureView(
 	const share = (value: string): string => `calc((${value}) * 100%)`;
 	return `inset(${share(top)} ${share(`1 - ${w} - ${left}`)} ${share(`1 - ${h} - ${top}`)} ${share(left)})`;
 }
+
+/**
+ * 해독한 그림에 고유 크기가 있는지. 폭이나 높이를 적지 않은 SVG 는 비율만 있어 브라우저가 `object-view-box` 를 무시하는데,
+ * `naturalWidth` 에는 대신 셈한 값이 들어 가려내지 못한다.
+ */
+export async function pictureSized(image: HTMLImageElement): Promise<boolean> {
+	try {
+		(await createImageBitmap(image, 0, 0, 1, 1)).close();
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/** 고유 크기가 없는 그림에서 `pictureView` 와 같은 부분을 그리는 `border-image` 값. 그림 요소의 내용은 `pictureFold` 로 접는다 */
+export const pictureBorder = (view: string, url: string): string => `url(${JSON.stringify(url)}) ${view.slice('inset('.length, -1)} fill / 0 stretch`;
+
+/** 그림 요소의 크기를 두고 내용만 접는 왼쪽 안쪽 여백(`box-sizing: border-box`). 무대가 폭을 바꾼 그림에서는 그 폭이다 */
+export const pictureFold = 'var(--ph-width, 100%)';
