@@ -1,4 +1,4 @@
-/** 덱의 언어와 테마의 지원 언어를 견주는 규칙. 새 덱, 테마 적용, 슬라이드 모으기와 서버의 저장이 모두 여기에만 묻는다. */
+/** 덱의 언어와 테마의 지원 언어를 견주는 규칙. 새 덱, 테마 적용, 슬라이드 모으기와 서버의 새 덱 요청이 모두 여기에만 묻는다. */
 import { languagesText, type SpecimenLanguage } from './specimen-layouts.values.ts';
 
 export type DeckLanguage = SpecimenLanguage | 'mixed';

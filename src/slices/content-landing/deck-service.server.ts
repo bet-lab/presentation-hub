@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
-import { readDeckFolder, readMediaFiles } from './committed-files.server.ts';
+import { readCatalogFiles, readDeckFolder, readMediaFiles } from './committed-files.server.ts';
 import { createDeckHistory } from './deck-history.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
@@ -20,7 +20,6 @@ import { validWorkspace } from './library.wire.ts';
 import type { DeckSavePorts, EditorMediaPorts, FinalPorts, RequestPorts } from './ports.ts';
 import { inboxTrailer } from './request-inbox.server.ts';
 import type { Access, ResourceAccess } from './resource-access.server.ts';
-import { saveRefusal } from './theme-language.server.ts';
 import { regularFile } from './worktree.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { conditionalJson, decode, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -36,8 +35,6 @@ function absent() {
 	response.headers.set('x-deck-missing', '1');
 	return response;
 }
-/** 앞 모습으로 돌아간다고 적은 저장이다. 그사이 덱의 언어가 바뀌었어도 쓰던 테마로 돌아갈 수 있다. 쓰던 테마인지는 이력에서 확인한다. */
-const returning = (request: Request) => /(?:^|,)(?:undo|redo|restoreDeck)(?:,|$)/.test(request.headers.get('x-deck-operations') ?? '');
 const deckPath = (id: string) => 'decks/' + id + '/deck.json';
 
 const closed: Access = { writable: false, held: null };
@@ -223,11 +220,11 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			if (!result.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: result.issues }, {
 				status: 422, headers: responseHeaders()
 			});
-			// 복제와 최종본은 원본이 쓰던 테마를 그대로 이어받는다.
-			if (ports.themeRefusal && !copy) {
-				const reason = await saveRefusal(ports.themeRefusal, writer.root, head, {
-					id, before: previous, after: decode(result.bytes) ?? '', returning: !create && returning(request)
-				});
+			// 고친 덱은 언어 때문에 거절하지 않는다. 거절하면 사람이 쓴 것을 잃는다. 복제와 최종본은 원본의 테마를 그대로 이어받는다.
+			if (create && !copy && ports.themeRefusal) {
+				const { themes } = await readCatalogFiles(await bindCheckout(writer), head);
+				const reason = ports.themeRefusal(
+					themes.map(({ path, bytes }) => ({ path, text: decode(bytes) ?? '' })), JSON.parse(decode(result.bytes) ?? '{}'));
 				if (reason) return refused(422, reason);
 			}
 			const tag = fileTag(result.bytes);

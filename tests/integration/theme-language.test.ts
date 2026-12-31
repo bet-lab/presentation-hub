@@ -1,5 +1,5 @@
-/** 덱의 언어와 맞지 않는 테마를 새로 적용하는 저장과 반영만 거절하는지, 언어를 적지 않은 파일이 그대로 남는지 빌드한 허브와 실제 Git으로 본다. */
-import { readFile } from 'node:fs/promises';
+/** 덱의 언어와 맞지 않는 테마로 새 덱을 만드는 요청만 거절하고 저장과 반영은 받는지, 언어를 적지 않은 파일이 그대로 남는지 빌드한 허브와 실제 Git으로 본다. */
+import { readFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Hub } from '../helpers/hub.ts';
@@ -36,21 +36,21 @@ async function prepared() {
 }
 
 describe('덱의 언어와 테마의 저장', { timeout: 150_000 }, () => {
-	it('맞지 않는 테마를 새로 적용할 때만 거절하고, 이미 쓰는 덱의 편집과 되돌리기는 받는다', async () => {
+	it('덱의 저장은 언어 때문에 거절하지 않고, 맞지 않는 테마로 새 덱을 만드는 요청만 거절한다', async () => {
 		const repo = await prepared();
 		const hub = await repo.start();
-		const head = await repo.head();
-		const refused = await save(hub, 'english', (current) => ({ ...current, theme: 'ink' }));
-		expect(refused.status).toBe(422);
-		expect(await refused.text()).toContain(REFUSED);
-		const both = await save(hub, 'unset', (current) => ({ ...current, language: 'en', theme: 'ink' }));
-		expect([both.status, await both.text()]).toEqual([422, expect.stringContaining(REFUSED)]);
-		// 되돌린다고 적기만 한 저장이다. 이 덱은 그 테마를 쓴 적이 없다.
-		for (const operations of ['undo', 'redo', 'restoreDeck', 'setDeck,undo']) {
-			const claimed = await save(hub, 'english', (current) => ({ ...current, theme: 'ink' }), operations);
-			expect([claimed.status, await claimed.text()], operations).toEqual([422, expect.stringContaining(REFUSED)]);
+		const accept = async (id: string, edit: (deck: Deck) => object, operations?: string) => {
+			const answer = await save(hub, id, edit, operations);
+			expect(answer.status, operations + await answer.text()).toBe(204);
+		};
+		// 테마를 고른 직후 언어를 바꾸면 두 편집이 한 번에 저장된다. 되돌리기와 다시 실행, 지난 판 복원도 같은 길이다
+		await accept('unset', (current) => ({ ...current, theme: 'ink', language: 'en' }), 'setDeck,setDeck');
+		expect(JSON.parse(await repo.text(deckFile('unset')))).toMatchObject({ theme: 'ink', language: 'en' });
+		for (const operations of ['setDeck', 'undo', 'redo', 'restoreDeck']) {
+			await accept('english', (current) => ({ ...current, theme: 'ink' }), operations);
+			await accept('english', (current) => ({ ...current, theme: 'default' }));
 		}
-		// 슬라이드를 옮기는 저장도 덱의 내용을 통째로 받는다.
+		// 슬라이드를 옮기는 저장도 두 덱의 내용을 통째로 받는다
 		const read = async (id: string) => {
 			const answer = await fetch(`${hub.url}/api/decks/${id}`);
 			return { etag: answer.headers.get('etag') ?? '', deck: await answer.json() };
@@ -59,37 +59,22 @@ describe('덱의 언어와 테마의 저장', { timeout: 150_000 }, () => {
 		const moved = await fetch(hub.url + '/api/decks/both/move', {
 			method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': from.etag },
 			body: JSON.stringify({
-				to: { id: 'english', etag: to.etag }, count: 1, undo: true, from: { ...from.deck, segments: [] },
+				to: { id: 'english', etag: to.etag }, count: 1, undo: false, from: { ...from.deck, segments: [] },
 				deck: { ...to.deck, theme: 'ink', segments: [...to.deck.segments, { ...segment('Moved'), id: 'second' }] }
 			})
 		});
-		expect([moved.status, await moved.json()]).toEqual([422, expect.objectContaining({
-			issues: [{ deck: 'to', rule: 'theme-language', path: '/theme', message: expect.stringContaining(REFUSED) }]
-		})]);
-		expect(await repo.head()).toBe(head);
+		expect(moved.ok, await moved.text()).toBe(true);
+		expect(JSON.parse(await repo.text(deckFile('english')))).toMatchObject({ theme: 'ink', language: 'en' });
 
-		const accept = async (id: string, edit: (deck: Deck) => object, operations?: string) => {
-			const answer = await save(hub, id, edit, operations);
-			expect(answer.status, await answer.text()).toBe(204);
-		};
-		await accept('kept', (current) => ({ ...current, title: '이미 쓰는 덱' }));
-		await accept('kept', (current) => ({ ...current, theme: 'default' }));
-		await accept('kept', (current) => ({ ...current, theme: 'ink' }), 'undo');
-		await accept('both', (current) => ({ ...current, theme: 'ink' }));
-		await accept('unset', (current) => ({ ...current, theme: 'ink' }));
-		await accept('unset', (current) => ({ ...current, language: 'en' }));
-		expect(JSON.parse(await repo.text(deckFile('unset')))).toMatchObject({ theme: 'ink', language: 'en' });
-
-		const made = async (body: object, operations?: string) => fetch(hub.url + '/api/decks/fresh', {
-			method: 'POST', body: JSON.stringify(body),
-			headers: { origin: hub.url, 'content-type': 'application/json', 'if-none-match': '*', ...(operations && { 'x-deck-operations': operations }) }
+		const made = async (body: object) => fetch(hub.url + '/api/decks/fresh', {
+			method: 'POST', body: JSON.stringify(body), headers: { origin: hub.url, 'content-type': 'application/json', 'if-none-match': '*' }
 		});
-		for (const operations of [undefined, 'undo']) {
-			const blank = await made({ deck: deck('fresh', { theme: 'ink', language: 'en' }) }, operations);
-			expect([blank.status, await blank.text()], operations).toEqual([422, expect.stringContaining(REFUSED)]);
-		}
-		const etag = (await fetch(hub.url + '/api/decks/kept')).headers.get('etag');
-		const copied = await made({ from: 'kept', etag });
+		const head = await repo.head();
+		const blank = await made({ deck: deck('fresh', { theme: 'ink', language: 'en' }) });
+		expect([blank.status, await blank.text()]).toEqual([422, expect.stringContaining(REFUSED)]);
+		expect(await repo.head()).toBe(head);
+		// 복제한 덱은 원본의 테마를 그대로 쓴다
+		const copied = await made({ from: 'kept', etag: (await read('kept')).etag });
 		expect(copied.status, await copied.text()).toBe(201);
 	});
 
@@ -119,21 +104,16 @@ describe('덱의 언어와 테마의 저장', { timeout: 150_000 }, () => {
 		expect(JSON.parse(await repo.text(old))).toEqual({ ...JSON.parse(before.theme), status: 'candidate', languages: ['en'] });
 	});
 
-	it('실험에서 손으로 고친 덱도 반영할 때 거절하고, 맞는 테마로 바꾸면 받는다', async () => {
+	it('실험의 덱은 테마가 언어와 맞지 않거나 파일 이름이 바뀌었어도 반영한다', async () => {
 		const repo = await prepared();
 		const hub = await repo.start();
 		await cli(hub, repo.dir, 0, 'try', 'language');
 		const draft = repo.root + '.workspaces/language';
-		const live = await repo.head();
 		await put(draft, deckFile('english'), deck('english', { language: 'en', theme: 'ink' }));
-		await put(draft, deckFile('kept'), { ...deck('kept', { theme: 'ink', language: 'en' }), title: '이미 쓰는 덱' });
-		const output = await cli(hub, draft, 1, 'land');
-		expect(output).toContain('덱 english · ' + REFUSED);
-		expect(output).not.toContain('덱 kept');
-		expect(await repo.head()).toBe(live);
-		await put(draft, deckFile('english'), deck('english', { language: 'en', theme: 'old' }));
+		await rename(join(draft, 'decks/kept'), join(draft, 'decks/renamed'));
+		await put(draft, deckFile('renamed'), deck('renamed', { language: 'en', theme: 'ink' }));
 		await cli(hub, draft, 0, 'land');
-		expect(JSON.parse(await repo.text(deckFile('english'))).theme).toBe('old');
-		expect(JSON.parse(await repo.text(deckFile('kept'))).title).toBe('이미 쓰는 덱');
+		expect(JSON.parse(await repo.text(deckFile('english'))).theme).toBe('ink');
+		expect(JSON.parse(await repo.text(deckFile('renamed')))).toMatchObject({ language: 'en', theme: 'ink' });
 	});
 });

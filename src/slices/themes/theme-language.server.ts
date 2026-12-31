@@ -1,4 +1,4 @@
-/** 저장하거나 합치거나 검사할 때 같은 판의 테마 파일로 언어를 견준다. 읽지 못한 테마는 테마 검사가 알리므로 여기서는 막지 않는다. */
+/** 새 덱을 만들거나 덱을 검사할 때 같은 판의 테마 파일로 언어를 견준다. 읽지 못한 테마는 테마 검사가 알리므로 여기서는 막지 않는다. */
 import { DECK_LANGUAGES, languageRefusal, languageWarning, type LanguageTheme } from './theme-language.wire.ts';
 import { builtInTheme, readThemeLanguages } from './theme.wire.ts';
 

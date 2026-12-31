@@ -11,8 +11,6 @@ export type ThemeChange = {
 	to: string;
 	/** 새 테마를 지금 적용할 수 없는 까닭. 덱을 읽는 사이에 다른 탭이 상태를 바꿀 수 있어 보내기 직전마다 묻는다. 되돌릴 때는 주지 않는다 */
 	refusal?: () => string;
-	/** 방금 한 적용을 되돌린다. 저장한 뒤 덱의 언어가 바뀌었어도 앞의 테마로 돌아갈 수 있다 */
-	undo?: boolean;
 };
 type Outcome = { ok: true } | { ok: false; message: string; changed?: true };
 export const checkTarget = '덱과 슬라이드 수를 다시 확인한 뒤 적용해 주세요.';
@@ -24,7 +22,7 @@ const failed = (message: string): Outcome => ({ ok: false, message });
  * 다른 탭이 같은 덱을 고쳐 태그가 어긋나면 그 판을 다시 읽어 테마만 바꾼다. 다른 탭이 테마를 바꿨으면 덮지 않는다.
  * 답을 받지 못한 저장도 같은 태그로만 다시 보내므로 두 번 반영되지 않는다.
  */
-export async function changeDeckTheme({ url, target, from, to, refusal, undo }: ThemeChange, request: typeof fetch = fetch): Promise<Outcome> {
+export async function changeDeckTheme({ url, target, from, to, refusal }: ThemeChange, request: typeof fetch = fetch): Promise<Outcome> {
 	let last = '';
 	for (let attempt = 0; attempt <= ATTEMPTS; attempt++) {
 		const read = await request(url, { redirect: 'error', cache: 'no-store' }).catch(() => null);
@@ -47,7 +45,7 @@ export async function changeDeckTheme({ url, target, from, to, refusal, undo }: 
 		if (refused) return failed(refused);
 		const answer = await request(url, {
 			method: 'PUT', redirect: 'error', body: JSON.stringify({ ...deck, theme: to }),
-			headers: { 'Content-Type': 'application/json', 'If-Match': tag, 'X-Deck-Operations': undo ? 'undo' : 'setDeck' }
+			headers: { 'Content-Type': 'application/json', 'If-Match': tag, 'X-Deck-Operations': 'setDeck' }
 		}).catch(() => null);
 		if (answer?.status === 204) return { ok: true };
 		if (answer?.status === 412) last = '다른 곳에서 이 덱을 고치고 있습니다. 잠시 뒤 다시 시도해 주세요.';

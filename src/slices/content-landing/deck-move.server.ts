@@ -3,7 +3,6 @@ import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { readDeckMove } from './deck-move.wire.ts';
 import type { DeckSavePorts } from './ports.ts';
 import { saveProblem, type ResourceAccess } from './resource-access.server.ts';
-import { saveRefusal } from './theme-language.server.ts';
 import { conditionalJson, decode, fileTag, refused, responseHeaders } from './write-request.server.ts';
 import { uniqueLibraryFields } from './write-request.wire.ts';
 import type { FileChange } from './write.wire.ts';
@@ -25,7 +24,7 @@ export async function moveSegments(
 		{ side: 'to', id: to.id, path: file(to.id), tag: to.etag, content: body.deck }
 	] as const;
 
-	return access.write(name, sides.map(({ path }) => path), async ({ writer, tx, head }) => {
+	return access.write(name, sides.map(({ path }) => path), async ({ tx, head }) => {
 		const originals = new Map<string, string>();
 		/** 화면이 읽은 판과 다른 덱을 답한다. 커밋을 주지 않으면 지금 HEAD에서 읽는다. */
 		const changedIn = async (commit?: string) => {
@@ -46,15 +45,8 @@ export async function moveSegments(
 		const issues = [];
 		for (const { side, id, path, content } of sides) {
 			const result = await ports.encode({ id, text: JSON.stringify(content), create: false, previous: originals.get(path) }, name);
-			if (!result.ok) {
-				issues.push(...result.issues.map(({ rule, path, message }) => ({ deck: side, rule, path, message })));
-				continue;
-			}
-			changes.push({ path, bytes: result.bytes });
-			const message = ports.themeRefusal ? await saveRefusal(ports.themeRefusal, writer.root, head, {
-				id, before: originals.get(path), after: decode(result.bytes) ?? '', returning: undo
-			}) : '';
-			if (message) issues.push({ deck: side, rule: 'theme-language', path: '/theme', message });
+			if (result.ok) changes.push({ path, bytes: result.bytes });
+			else issues.push(...result.issues.map(({ rule, path, message }) => ({ deck: side, rule, path, message })));
 		}
 		if (issues.length) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues }, {
 			status: 422, headers: responseHeaders()

@@ -129,7 +129,7 @@ type NoteField = {
 };
 export type NoteScenes = { scenes: readonly { id: string; version: number; fields: Record<string, NoteField> }[] };
 
-/** 덱에 새로 적용한 테마가 덱의 언어와 맞지 않는 까닭과 쓸 수 있는 테마다. 맞거나 어느 한쪽의 언어를 모르면 빈 글이다. */
+/** 새 덱의 테마가 덱의 언어와 맞지 않는 까닭과 쓸 수 있는 테마다. 맞거나 어느 한쪽의 언어를 모르면 빈 글이다. */
 export type ThemeRefusal = (
 	themes: readonly { path: string; text: string }[], deck: { theme: string; language?: 'ko' | 'en' | 'mixed' | undefined }
 ) => string;

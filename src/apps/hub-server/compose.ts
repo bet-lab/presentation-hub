@@ -450,8 +450,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				...candidate(commit), remote, reportLibrary, interrupted, report: (_, brief, deck, failure) => report?.(brief, deck, failure)
 			}, use, undefined, base),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
-			keepLooks: (landed) => keepFormerLooks(landed, lookCodes),
-			themeRefusal: deckThemeRefusal
+			keepLooks: (landed) => keepFormerLooks(landed, lookCodes)
 		}
 	}, { ...options, building, noteRequests: { dataDir: baking.dataDir } });
 	// 라이브의 목록만 미리 찍는다. 작업 공간은 연 사람이 볼 것만 찍는다.

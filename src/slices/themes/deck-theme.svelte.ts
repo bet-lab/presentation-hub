@@ -54,7 +54,7 @@ export function deckThemes(settled: (theme: string) => Promise<unknown>, review:
 	async function save(job: Job, undo: boolean) {
 		const { url, title, from, to, target } = job;
 		const id = 'deck-theme:' + url;
-		const outcome = await changeDeckTheme({ url, target, from: from.id, to: to.id, ...(undo ? { undo } : { refusal: () => review.refusal(to.id) }) });
+		const outcome = await changeDeckTheme({ url, target, from: from.id, to: to.id, ...(!undo && { refusal: () => review.refusal(to.id) }) });
 		if (!outcome.ok && outcome.changed) {
 			hideResult(undoing(job));
 			return changed(job);
