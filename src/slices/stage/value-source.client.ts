@@ -122,6 +122,8 @@ export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, 
 		const deck = writtenOn(root);
 		return { kind: all.some((name) => deck.has(name)) ? 'deck' : 'theme', tokens: nearest, exact: nearest.length === 1 && nearest.every(exactly) };
 	}
+	// 덱 전체 글자는 뿌리의 인라인 스타일에 걸려, 같은 뿌리에 테마가 적은 규칙을 이긴다
+	if (found.some(({ author }) => author === 'deck')) return { kind: 'deck', tokens: [], exact: true };
 	const [first, ...rest] = found;
 	if (first === undefined) return { kind: 'browser' };
 	if (first.author === 'other' || rest.some(({ author }) => author !== first.author) || found.some(({ text }) => isRelative(text))) return { kind: 'unknown' };

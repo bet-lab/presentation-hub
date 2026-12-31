@@ -1,4 +1,4 @@
-import { createRuler, elementAt, firstText, isEmpty, nameOf, readSight, trying, type Ruler, type Sight } from './element-read.client.ts';
+import { createRuler, elementAt, firstText, nameOf, readSight, trying, type Ruler, type Sight } from './element-read.client.ts';
 import type { BoxJson } from './element-tool.wire.ts';
 import type {
 	GuideJson, GuidesJson, InspectedElementJson, InspectionJson, InspectLettersJson, InspectQueryJson, ValueSourceJson
@@ -13,6 +13,7 @@ import { sourceOf, tokensOf, type Tracked } from './value-source.client.ts';
 
 const hundredths = (value: number): number => Math.round(value * 100) / 100;
 const isSame = (a: number, b: number): boolean => Math.abs(a - b) <= 0.05;
+const pixels = (text: string): number | null => (/^-?[\d.]+px$/.test(text) ? Number.parseFloat(text) : null);
 
 /** 장면의 상자를 덱 캔버스로 옮기고, 테마의 길이를 px 로 읽는 자 */
 type Scale = { readonly ruler: Ruler; readonly root: HTMLElement; readonly times: number; boxOf(place: Element | DOMRect): BoxJson; lengthOf(token: string): number | null };
@@ -45,41 +46,77 @@ const guide = (scale: Scale, drawn: number, token: string): GuideJson => ({ draw
 
 // ---------- 안내선 ----------
 
-/** 넘친 부분을 자르는 조상 안에서 보이는 만큼. 다 잘렸으면 null 이다 */
-function shownBox(element: Element, frame: StageFrame, scale: Scale): BoxJson | null {
-	const box = scale.boxOf(element);
-	let [left, top, right, bottom] = [box.x, box.y, box.x + box.w, box.y + box.h];
-	for (let at = element.parentElement; at !== null && at !== frame.target; at = at.parentElement) {
-		const { overflowX, overflowY } = getComputedStyle(at);
-		if (overflowX === 'visible' && overflowY === 'visible') continue;
-		const outer = scale.boxOf(at);
-		if (overflowX !== 'visible') [left, right] = [Math.max(left, outer.x), Math.min(right, outer.x + outer.w)];
-		if (overflowY !== 'visible') [top, bottom] = [Math.max(top, outer.y), Math.min(bottom, outer.y + outer.h)];
-	}
-	return right > left && bottom > top ? { x: left, y: top, w: hundredths(right - left), h: hundredths(bottom - top) } : null;
-}
+type Line = { readonly box: BoxJson; /** 글자가 선 높이 */ readonly baseline: number };
 
-/** 줄마다 글자가 선 높이. 글 줄의 상자는 글꼴의 위아래 길이이므로 그 비로 가른다 */
-function baselinesOf(element: Element, scale: Scale): readonly number[] {
+/** 보이는 글의 줄. 위아래는 줄 높이까지다. 글 줄의 상자는 글꼴의 위아래 길이이므로 글자가 선 높이는 그 비로 가른다 */
+function linesOf(element: Element, scale: Scale): readonly Line[] {
 	const doc = element.ownerDocument;
 	const pen = doc.createElement('canvas').getContext('2d');
 	const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
 	const range = doc.createRange();
-	const lines: number[] = [];
+	const lines: Line[] = [];
 	for (let node = walker.nextNode(); pen !== null && node !== null; node = walker.nextNode()) {
-		if (node.nodeValue?.trim() === '' || node.parentElement === null || !scale.ruler.isShown(node.parentElement)) continue;
-		const { fontStyle, fontWeight, fontSize, fontFamily } = getComputedStyle(node.parentElement);
+		const holder = node.parentElement;
+		if (node.nodeValue?.trim() === '' || holder === null || !scale.ruler.isShown(holder)) continue;
+		const { fontStyle, fontWeight, fontSize, fontFamily, lineHeight } = getComputedStyle(holder);
 		pen.font = `${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`;
 		const { fontBoundingBoxAscent, fontBoundingBoxDescent } = pen.measureText('x');
 		const [above, below] = [Math.round(fontBoundingBoxAscent), Math.round(fontBoundingBoxDescent)];
+		const unit = scale.ruler.unitOf(holder) * scale.times;
 		range.selectNodeContents(node);
 		for (const rect of range.getClientRects()) {
-			const { y, w, h } = scale.boxOf(rect);
+			const { x, y, w, h } = scale.boxOf(rect);
 			if (w <= 1 || h <= 1) continue;
-			const line = hundredths(y + h * above / (above + below));
-			if (!lines.some((other) => Math.abs(other - line) < 2)) lines.push(line);
+			// 도형 안의 글에는 줄 높이가 없고, 돌려 놓은 글은 높이가 글꼴의 길이와 달라 보이는 상자 그대로 둔다
+			const isFlat = !(holder instanceof SVGElement) && Math.abs(h - (above + below) * unit) <= 2;
+			// 남는 줄 높이를 위아래로 나눌 때 위쪽은 px 아래를 버린다. 브라우저가 줄을 놓는 셈과 같다
+			const spare = isFlat ? (pixels(lineHeight) ?? above + below) - above - below : 0;
+			lines.push({ box: { x, y: hundredths(y - Math.floor(spare / 2) * unit), w, h: hundredths(h + spare * unit) }, baseline: hundredths(y + h * above / (above + below)) });
 		}
 	}
+	return lines;
+}
+
+/** 요소가 글 앞에 놓은 글머리표의 왼쪽 끝. 없으면 null 이다 */
+function markLeft(element: Element, scale: Scale): number | null {
+	const mark = getComputedStyle(element, '::before');
+	if (/^(?:none|normal)$/.test(mark.content) || /^(?:absolute|fixed)$/.test(mark.position)) return null;
+	const { borderLeftWidth, paddingLeft } = getComputedStyle(element);
+	return scale.boxOf(element).x + (Number.parseFloat(borderLeftWidth) + Number.parseFloat(paddingLeft)) * scale.ruler.unitOf(element) * scale.times;
+}
+
+type Edges = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
+const edgesOf = ({ x, y, w, h }: BoxJson): Edges => ({ left: x, top: y, right: x + w, bottom: y + h });
+
+/** 요소의 그림이나 글이 화면에 보이는 만큼. 글은 상자가 아니라 줄의 끝까지다. 캔버스 밖이거나 다 잘렸으면 null 이다 */
+function shownBox({ element, picture }: Sight['choices'][number], frame: StageFrame, scale: Scale, { width, height }: ObjectStage['canvas']): BoxJson | null {
+	if (!scale.ruler.isShown(element)) return null;
+	let open: Edges = { left: 0, top: 0, right: width, bottom: height };
+	for (let at = picture ? element.parentElement : element; at !== null && at !== frame.target; at = at.parentElement) {
+		const { overflowX, overflowY } = getComputedStyle(at);
+		if (overflowX === 'visible' && overflowY === 'visible') continue;
+		const outer = edgesOf(scale.boxOf(at));
+		if (overflowX !== 'visible') open = { ...open, left: Math.max(open.left, outer.left), right: Math.min(open.right, outer.right) };
+		if (overflowY !== 'visible') open = { ...open, top: Math.max(open.top, outer.top), bottom: Math.min(open.bottom, outer.bottom) };
+	}
+	const parts = (picture ? [scale.boxOf(element)] : linesOf(element, scale).map(({ box }) => box)).map(edgesOf);
+	const mark = picture ? null : markLeft(element, scale);
+	const seen = parts.map((part) => ({
+		left: Math.max(open.left, Math.min(part.left, mark ?? part.left)), top: Math.max(open.top, part.top),
+		right: Math.min(open.right, part.right), bottom: Math.min(open.bottom, part.bottom)
+	})).filter(({ left, top, right, bottom }) => right > left && bottom > top);
+	if (seen.length === 0) return null;
+	const [x, y] = [Math.min(...seen.map(({ left }) => left)), Math.min(...seen.map(({ top }) => top))];
+	return {
+		x: hundredths(x), y: hundredths(y),
+		w: hundredths(Math.max(...seen.map(({ right }) => right)) - x), h: hundredths(Math.max(...seen.map(({ bottom }) => bottom)) - y)
+	};
+}
+
+/** 줄마다 글자가 선 높이. 한 줄에 놓인 조각은 하나로 센다 */
+function baselinesOf(element: Element, scale: Scale): readonly number[] {
+	const lines: number[] = [];
+	for (const { baseline } of linesOf(element, scale)) if (!lines.some((other) => Math.abs(other - baseline) < 2)) lines.push(baseline);
 	return lines.sort((a, b) => a - b);
 }
 
@@ -106,11 +143,15 @@ function columnsOf(sight: Sight, frame: StageFrame, scale: Scale): GuidesJson['c
 	return null;
 }
 
-function guidesOf(sight: Sight, frame: StageFrame, scale: Scale, { width, height }: ObjectStage['canvas']): GuidesJson {
+/** 화면에 보이는 요소와 그 보이는 만큼의 상자 */
+type Shown = ReadonlyMap<Element, BoxJson>;
+
+function guidesOf(sight: Sight, visible: Shown, frame: StageFrame, scale: Scale, { width, height }: ObjectStage['canvas']): GuidesJson {
 	const shown = sight.choices.flatMap(({ element, picture }) => {
-		const box = scale.ruler.isShown(element) ? shownBox(element, frame, scale) : null;
-		const isBackdrop = picture && box !== null && box.x <= 1 && box.y <= 1 && box.x + box.w >= width - 1 && box.y + box.h >= height - 1;
-		return box === null || isBackdrop ? [] : [{ element, box }];
+		const box = visible.get(element);
+		if (box === undefined) return [];
+		const isBackdrop = picture && box.x <= 1 && box.y <= 1 && box.x + box.w >= width - 1 && box.y + box.h >= height - 1;
+		return isBackdrop ? [] : [{ element, box }];
 	});
 	const title = shown.find(({ element }) => element.matches('h1')) ?? shown.find(({ element }) => element.matches('h2')) ?? null;
 	const top = Math.min(...shown.map(({ box }) => box.y));
@@ -133,7 +174,6 @@ function guidesOf(sight: Sight, frame: StageFrame, scale: Scale, { width, height
 
 // ---------- 고른 요소 ----------
 
-const pixels = (text: string): number | null => (/^-?[\d.]+px$/.test(text) ? Number.parseFloat(text) : null);
 const LAYOUT: readonly string[] = [
 	'--layout-margin-top', '--layout-margin-left', '--layout-margin-right', '--layout-margin-bottom',
 	'--layout-title-top', '--layout-title-gap', '--layout-title-max-width', '--layout-column-gap'
@@ -204,10 +244,10 @@ function spotSource(frame: StageFrame, scale: Scale, element: Element, side: 'pl
 	return { kind: 'theme', tokens: nearest, exact: nearest.length === sizes.length && sizes.every((size) => lengths.some((length) => length !== null && isSame(length, size))) };
 }
 
-function describe(at: number, sight: Sight, frame: StageFrame, scale: Scale): InspectedElementJson | null {
+function describe(at: number, sight: Sight, visible: Shown, frame: StageFrame, scale: Scale): InspectedElementJson | null {
 	const element = sight.choices[at]?.element ?? null;
 	const seen = sight.seenOf(element);
-	if (element === null || seen === null || !scale.ruler.isShown(element) || isEmpty(scale.boxOf(element))) return null;
+	if (element === null || seen === null || !visible.has(element)) return null;
 	const picture = sight.choices[at]?.picture === true;
 	const text = picture ? null : firstText(seen, scale.ruler);
 	return {
@@ -235,17 +275,23 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 		const sight = readSight(frame.target, props);
 		const scale = scaleOf(frame);
 		const { offset } = frame.within;
+		const visible: Shown = new Map(sight.choices.flatMap((choice) => {
+			const box = shownBox(choice, frame, scale, canvas);
+			return box === null ? [] : [[choice.element, box] as const];
+		}));
+		// 차례는 온 목록에서 센다. 보이는 것이 달라져도 고른 요소의 차례는 그대로다
+		const pickable: Sight = { ...sight, choices: sight.choices.filter(({ element }) => visible.has(element)) };
 		const chosen = pick === null ? -1 : 'at' in pick ? pick.at : sight.choices.findIndex(({ element }) =>
-			element === elementAt(sight, scale.ruler, { x: (pick.x - offset.x) / scale.times, y: (pick.y - offset.y) / scale.times }));
+			element === elementAt(pickable, scale.ruler, { x: (pick.x - offset.x) / scale.times, y: (pick.y - offset.y) / scale.times }));
 		const missed = pick !== null && 'x' in pick && isPageFrame(scale, pick) ? 'page-frame' : 'empty';
 		return {
-			guides: guidesOf(sight, frame, scale, canvas),
+			guides: guidesOf(sight, visible, frame, scale, canvas),
 			elements: sight.choices.map(({ element, picture }) => {
 				const seen = sight.seenOf(element);
-				const box = scale.ruler.isShown(element) ? scale.boxOf(element) : { x: 0, y: 0, w: 0, h: 0 };
+				const box = visible.has(element) ? scale.boxOf(element) : { x: 0, y: 0, w: 0, h: 0 };
 				return { name: seen ? nameOf(sight, seen) : '', text: seen && !picture ? sight.wordsOf(seen) : '', box };
 			}),
-			picked: pick && (describe(chosen, sight, frame, scale) ?? { missed })
+			picked: pick && (describe(chosen, sight, visible, frame, scale) ?? { missed })
 		};
 	});
 }
