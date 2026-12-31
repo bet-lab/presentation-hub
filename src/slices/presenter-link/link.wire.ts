@@ -15,6 +15,7 @@ import {
 	LateClaim,
 	LoadFailed,
 	Loading,
+	Looping,
 	MediaUnread,
 	NoRole,
 	StageGone,
@@ -88,6 +89,7 @@ const StateShape = v.object({
 	total: v.number(),
 	// 아직 재지 않는다. 그때 elapsedMs 는 0 이라, 이 칸을 모르는 앞 문서도 상태를 읽는다
 	clockWaiting: v.optional(v.literal(true)),
+	looping: v.optional(v.literal(true)),
 	time: v.number(),
 	elapsedMs: v.number(),
 	input: v.optional(v.string()),
@@ -179,7 +181,8 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const turn = readTurn(raw.zoomTurn);
 	if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber) return new InvalidMessage();
 	return new PresenterState(
-		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, raw.tool ? DrawingTool.of(raw.tool) : null
+		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, raw.tool ? DrawingTool.of(raw.tool) : null,
+		raw.looping ? new Looping() : null
 	);
 };
 
@@ -325,6 +328,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				...(s.media && { mediaUnread: true }),
 				...(s.spot && { spot: spotJson(s.spot) }),
 				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) }),
+				...(s.looping && { looping: true }),
 				...(s.tool && { tool: s.tool.value }),
 				...(s.zoom && { zoom: zoomJson(s.zoom) }),
 				...(s.turn && { zoomTurn: s.turn.value })

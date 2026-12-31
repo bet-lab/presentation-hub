@@ -11,6 +11,10 @@ export class CoveredWhite {
 	declare private readonly nominal: void;
 }
 
+export class Looping {
+	declare private readonly nominal: void;
+}
+
 export class MediaUnread {
 	declare private readonly nominal: void;
 }
@@ -69,7 +73,8 @@ export class PresenterState {
 		readonly turn: ZoomTurn | null = null,
 		/** 발표를 다시 열 때 쓸 파일의 정지 자리. 이 값을 보내지 않는 옛 화면만 null이다. */
 		readonly sourceAt: StopIndex | null = null,
-		readonly tool: DrawingTool | null = null
+		readonly tool: DrawingTool | null = null,
+		readonly looping: Looping | null = null
 	) {}
 }
 

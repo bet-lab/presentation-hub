@@ -42,8 +42,8 @@ export function initialPlayback(timeline: JsonValue, at: number, now: number): P
 }
 
 /** 사건 하나를 받아 다음 상태와 효과를 정한다. 상태나 사건의 꼴이 틀리면 TypeError 를 던진다 */
-export function stepPlayback(state: JsonValue, event: PlaybackEventJson): { state: PlaybackJson; effects: PlaybackEffectJson[] } {
-	return stepJson(step(readPlayback(state), readEvent(event)));
+export function stepPlayback(state: JsonValue, event: PlaybackEventJson, loopMs?: number): { state: PlaybackJson; effects: PlaybackEffectJson[] } {
+	return stepJson(step(readPlayback(state, loopMs), readEvent(event)));
 }
 
 /** 키(물리 키의 code)가 일으키는 사건. 되풀이되는 키와 목록 밖의 키는 null 이다. 꼴이 틀리면 TypeError 를 던진다 */

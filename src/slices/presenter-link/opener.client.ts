@@ -4,7 +4,7 @@ import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
 import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
 import { coverJson, parseHash, presenterHash, readCover, readTurn, readUnseen, spotJson, stageHash, traceJson, traceMessage, type Trace, turnJson, unseenJson, zoomJson } from './link.wire.ts';
-import { CommandMessage, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage, type TraceMessage } from './message.model.ts';
+import { CommandMessage, Looping, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage, type TraceMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
 import { claimToken } from './claim.client.ts';
 import { sessionClock, type ClockStorage } from './clock.client.ts';
@@ -55,6 +55,7 @@ export type StageSnapshot = {
 	total: number;
 	// 발표 시계를 아직 재지 않는다. 그때 elapsedMs 는 0 이다
 	clockWaiting?: true;
+	looping?: true;
 	time: number;
 	elapsedMs: number;
 	/** 작업 공간에서 노트를 뺀 화면 서명 */
@@ -224,7 +225,8 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		const sourceAt = originalAt(at);
 		if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber || sourceAt instanceof InvalidNumber) return null;
 		return new StateMessage(new PresenterState(
-			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, s.tool ? DrawingTool.of(s.tool) : null
+			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, s.tool ? DrawingTool.of(s.tool) : null,
+			s.looping ? new Looping() : null
 		));
 	};
 
@@ -392,7 +394,10 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
 			remember();
 			// 토큰마다 이름이 하나라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
-			return popup.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), presenterName(token));
+			// 같은 파일로 여는 발표자 창도 반복 여부는 발표 화면의 최신 상태로만 안다.
+			const page = new URL(withoutHash(win.location.href));
+			if (page.searchParams.has('loop')) page.searchParams.delete('loop');
+			return popup.open((presenter ?? page.href) + presenterHash(token), presenterName(token));
 		},
 		remember,
 		publish, relay,
@@ -484,6 +489,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			...(last.input === null ? {} : { input: last.input.value }),
 			...(last.screen === null ? {} : { screen: last.screen.value }),
 			...coverJson(last.cover),
+			...(last.looping && { looping: true }),
 			...(last.media && { mediaUnread: true }),
 			// 주소와 채널의 세션 토큰을 넘기지 않는다. 한 발표 화면에 연결된 모든 창이 같은 회차다.
 			...(last.spot && { spot: spotJson(last.spot), run: last.restart.value }),

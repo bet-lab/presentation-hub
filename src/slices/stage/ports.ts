@@ -142,7 +142,7 @@ export type PlaybackEffectJson = { frame: FrameJson } | { settle: number } | { a
 export type PlaybackInitial = (timeline: TimelineJson, at: number, now: number) => PlaybackJson;
 
 /** 사건 하나를 받아 다음 상태와 효과를 정한다. 효과가 없는 사건은 빈 효과다. 상태나 사건의 꼴이 틀리면 던진다 */
-export type PlaybackStep = (state: PlaybackJson, event: PlaybackEventJson) => { state: PlaybackJson; effects: PlaybackEffectJson[] };
+export type PlaybackStep = (state: PlaybackJson, event: PlaybackEventJson, loopMs?: number) => { state: PlaybackJson; effects: PlaybackEffectJson[] };
 
 /** 키(물리 키의 code)가 일으키는 사건. 되풀이되는 키와 목록 밖의 키는 null 이다 */
 export type KeyCommand = (key: { code: string; repeat: boolean }) => PlaybackEventJson | null;
@@ -164,6 +164,7 @@ export type LinkSnapshotJson = {
 	total: number;
 	/** 발표 시계를 아직 재지 않는다. 그때 elapsedMs 는 0 이다 */
 	clockWaiting?: true;
+	looping?: true;
 	time: number;
 	elapsedMs: number;
 	/** 작업 공간에서 노트를 뺀 화면 서명 */

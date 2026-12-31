@@ -790,3 +790,16 @@ describe('오류 화면', () => {
 		expect(h.replies).toEqual([{ type: 'deck-rejected', seq: 1, message: '이 덱에는 정지 자리가 하나도 없다' }]);
 	});
 });
+
+it.each(['0', '-1', 'Infinity', '5&loop=2', '', '잘못된값'])('잘못된 자동 반복 주소(%s)는 일반 발표로 연다', async (value) => {
+	const prior = location.href;
+	try {
+		history.replaceState(null, '', '?loop=' + value);
+		const h = await presenting(null);
+		expect(h.linkSource.state().looping).toBeUndefined();
+		expect(press('keydown', { code: 'KeyK' })).toBe(false);
+		h.close();
+	} finally {
+		history.replaceState(null, '', prior);
+	}
+});

@@ -287,3 +287,13 @@ describe('경과 시간의 글', () => {
 		]);
 	});
 });
+
+it('반복 중 마지막 장면의 다음은 첫 장면이고 그 자리에서 종료하면 다음이 사라진다', () => {
+	const v = open();
+	v.state({ at: 5, looping: true });
+	expect(v.next.disabled).toBe(false);
+	expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('슬라이드 1 · 1\u00a0/\u00a03');
+	v.state({ at: 5 });
+	expect(v.next.disabled).toBe(true);
+	expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('');
+});

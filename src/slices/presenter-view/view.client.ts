@@ -51,6 +51,7 @@ export type LinkState = {
 	total: number;
 	/** 발표 화면이 아직 시간을 재지 않는다 */
 	clockWaiting?: true;
+	looping?: true;
 	time: number;
 	elapsedMs: number;
 	connected: boolean;
@@ -269,7 +270,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		if (shownAt === null) return;
 		overview.updateNotes();
 		parts.main.dataset.notes = notes.draw(deck.stops[shownAt]) ? 'some' : 'none';
-		drawNextNotes(shownAt + 1 < deck.stops.length ? shownAt + 1 : null);
+		drawNextNotes(shownAt, shownNext);
 		agent?.draw();
 	});
 	const timer = createTimer(doc, {
@@ -302,6 +303,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	/** 마지막 상태를 받은 시각 */
 	let receivedAt = 0;
 	let shownAt: number | null = null;
+	let shownNext: number | null = null;
 	/** 끊긴 때. 이어져 있으면 null 이다 */
 	let lostAt: number | null = null;
 
@@ -340,21 +342,25 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${stop.segment.value + 1}번째${beat}`);
 	};
 
-	const drawNextNotes = (following: number | null): void => {
+	const drawNextNotes = (at: number, following: number | null): void => {
 		parts.cue.textContent = following === null ? '' :
-			nextCue(notes.read(deck.stops[following - 1]), notes.read(deck.stops[following]));
+			nextCue(notes.read(deck.stops[at]), notes.read(deck.stops[following]));
 	};
 
 	const revealStop = (at: number): void => centerItem(parts.strip, parts.stops[at]);
 
+	const followingAt = (at: number, total: number): number | null =>
+		at + 1 < total ? at + 1 : last?.looping && total > 1 ? 0 : null;
+
 	const drawPlace = (at: number, total: number): void => {
-		if (at === shownAt) return;
+		const following = followingAt(at, total);
+		if (at === shownAt && following === shownNext) return;
+		shownNext = following;
 		shownAt = at;
 		drawPlaceNumber(at);
 		parts.where.textContent = whereText(at);
-		const following = at + 1 < total ? at + 1 : null;
 		parts.nextWhere.textContent = following === null ? '' : whereText(following);
-		drawNextNotes(following);
+		drawNextNotes(at, following);
 		parts.main.dataset.last = following === null ? 'true' : 'false';
 		nowFrame.show(at);
 		nextFrame.show(following);
@@ -443,12 +449,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		notes.linked(usable && !different);
 		const place = markTarget(deck, usable && !state?.unseen?.blank ? state : null);
 		marks?.draw(place);
-		if (received || !place) rehearsal?.receive(place, !!state?.cover, !!state?.unseen, !!state?.unseen?.failed);
+		if (received || !place) rehearsal?.receive(place, !!state?.cover, !!state?.unseen, !!state?.unseen?.failed, !!state?.looping);
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
 		const covered = state?.cover !== undefined;
 		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);
 		// 마지막 자리를 불러오지 못했으면 다음이 그 자리를 다시 부른다
-		parts.next.disabled = !usable || state === null || (state.at >= state.total - 1 && !covered && state.unseen?.failed !== true);
+		parts.next.disabled = !usable || state === null || (followingAt(state.at, state.total) === null && !covered && state.unseen?.failed !== true);
 		parts.cover.disabled = !usable;
 		drawCover(usable ? state?.cover : null);
 		// 다시 이어졌을 때 가림을 먼저 되살리고 확대한 영역을 그 아래에 그린다

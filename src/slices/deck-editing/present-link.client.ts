@@ -104,7 +104,7 @@ export function presentPlace({ deck, generation, target }: Place, saved?: DeckJs
 }
 
 /** 발표 문서는 토큰이 있어야 자리를 읽는다. 연 창끼리 이어지지 않게 열 때마다 새로 짓는다. */
-export function presentUrl(id: string, workspace: string | undefined, at: number, source?: { copy: string } | { tag: string }, run?: string) {
+export function presentUrl(id: string, workspace: string | undefined, at: number, source?: { copy: string } | { tag: string }, run?: string, loop?: number) {
 	const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 	const query = !source ? '' : 'copy' in source ? `?copy=${source.copy}` as const : `?saved=${source.tag.slice(1, -1)}` as const;
 	const hash = `${query}#s=${token}&at=${at}` as const;
@@ -112,6 +112,7 @@ export function presentUrl(id: string, workspace: string | undefined, at: number
 		resolve(`/w/[name]/decks/[id]/present${hash}`, { name: workspace, id });
 	const url = new URL(path, location.href);
 	if (run !== undefined) url.searchParams.set('run', run);
+	if (loop !== undefined) url.searchParams.set('loop', String(loop));
 	return url.href;
 }
 
@@ -122,7 +123,7 @@ export function presentUrl(id: string, workspace: string | undefined, at: number
 export async function openPresent(
 	{ current, presentCopy, notify }: { current(): Shown } & Pick<EditorActions, 'presentCopy' | 'notify'>, from: 'here' | 'start',
 	open: (url: string, target: string, features?: string) => Tab | null = (...request) => window.open(...request),
-	prepared?: { run?: string; source: SavedSource | 'working'; signal: AbortSignal; request?: typeof fetch }
+	prepared?: { run?: string; loop?: number; source: SavedSource | 'working'; signal: AbortSignal; request?: typeof fetch }
 ) {
 	if (prepared?.signal.aborted) return;
 	const view = current();
@@ -166,7 +167,7 @@ export async function openPresent(
 				cancel();
 				return notify(issue);
 			}
-			tab.location.replace(presentUrl(deck.id, view.workspace, at, saved, run));
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, saved, run, prepared.loop));
 		} else {
 			const limit = AbortSignal.timeout(WAIT_MS);
 			const result = await presentCopy(prepared ? AbortSignal.any([limit, prepared.signal]) : limit);
@@ -175,7 +176,7 @@ export async function openPresent(
 				cancel();
 				return notify(result.message);
 			}
-			tab.location.replace(presentUrl(deck.id, view.workspace, at, result, run));
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, result, run, prepared?.loop));
 			releaseCopy(tab, result.copy, () => current().savedTag !== null);
 		}
 		return true;
