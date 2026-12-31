@@ -17,6 +17,7 @@ const linked = (view: Page) => expect(view.locator('main.ph-presenter')).toHaveA
 async function launch(page: Page, label: string) {
 	await button(page, '발표 준비').click();
 	await picker(page).selectOption({ label });
+	if (label === '전체 슬라이드') await expect(page.locator('[data-run-picker] p')).toHaveText('발표 4장');
 	const [stage] = await Promise.all([page.waitForEvent('popup'), button(page, '저장본으로 발표').click()]);
 	await expect(slide(stage)).toBeVisible(wait);
 	return stage;
@@ -52,6 +53,12 @@ test('요약과 상세를 저장하고 두 창에서 원본의 노트와 요청,
 	await button(page, '고른 슬라이드 메뉴').click();
 	await menu(page, '발표 구성으로 저장').click();
 	await button(page, 'C 위로').press('Enter');
+	await button(page, 'C 위로').press('Enter');
+	await expect(button(page, 'C 아래로')).toBeFocused();
+	await page.keyboard.press('Escape');
+	await expect(button(page, '변경 사항 버리기')).toBeVisible();
+	await button(page, '계속 편집').click();
+	await button(page, 'C 아래로').press('Enter');
 	await save('상세');
 	await button(page, '전체 보기 닫기').click();
 	const runs = (await file()).runs;
@@ -117,6 +124,11 @@ test('요약과 상세를 저장하고 두 창에서 원본의 노트와 요청,
 	await row(page, 'd').click({ button: 'right' });
 	await menu(page, '발표 구성 편집').click();
 	await button(page, 'A 구성에서 빼기').click();
+	await expect(button(page, '수정한 D 구성에서 빼기')).toBeFocused();
+	await expect(editor(page).getByRole('status')).toContainText('뺐습니다');
+	await editor(page).getByRole('combobox', { name: '편집할 발표 구성' }).selectOption({ label: '상세' });
+	await button(page, '계속 편집').click();
+	await expect(editor(page).getByRole('textbox')).toHaveValue('요약');
 	for (const id of ['b', 'c']) {
 		await editor(page).getByRole('combobox', { name: '추가할 슬라이드' }).selectOption(id);
 		await editor(page).getByRole('button', { name: '추가', exact: true }).click();
@@ -141,8 +153,18 @@ test('요약과 상세를 저장하고 두 창에서 원본의 노트와 요청,
 	await editor(page).getByRole('button', { name: '삭제', exact: true }).click();
 	await saved(page);
 	await stage.reload();
-	await expect(stage.getByRole('alert')).toContainText('삭제');
-	await expect(stage.getByRole('button', { name: /상세/ })).toBeVisible();
+	await linked(view);
+	await expect(slide(stage)).toHaveText('수정한 D');
+	await view.reload();
+	await linked(view);
+	await button(view, '전체 보기').click();
+	await expect.poll(() => view.locator('.ph-overview-tile img').evaluateAll(images =>
+		images.filter(image => image instanceof HTMLImageElement && image.naturalWidth > 0).length), wait).toBe(2);
+	await view.keyboard.press('Escape');
+	const missing = await page.context().newPage();
+	await missing.goto(site.url + '/decks/talk/present?run=' + runs[0].id);
+	await expect(missing.getByRole('alert')).toContainText('삭제');
+	await expect(missing.getByRole('button', { name: /상세/ })).toBeVisible();
 	await button(page, '되돌리기').click();
 	await saved(page);
 	expect((await file()).runs[0].segments).toEqual(['d', 'b', 'c']);
@@ -157,4 +179,105 @@ test('요약과 상세를 저장하고 두 창에서 원본의 노트와 요청,
 	await viewer.goto(site.url + '/decks/talk/present#s=0123456789abcdef0123456789abcdef&at=1');
 	await viewer.getByRole('button', { name: /다시 연 요약/ }).click();
 	await expect(slide(viewer)).toHaveText('B', wait);
+});
+
+test.describe('처음 발표한 순서', () => {
+	const run = { id: 'short', name: '요약', segments: ['d', 'a'] };
+	const original = { ...talk, runs: [run] };
+	const large = { ...talk, id: 'large', segments: Array.from({ length: 100 }, (_, i) => ({
+		...first, id: '00000000-0000-4000-8000-' + String(i).padStart(12, '0'), props: { title: String(i) }
+	})) };
+	test.use({ more: { decks: [original, { ...large, runs: [{ ...run, segments: large.segments.map(row => row.id) }] }] } });
+
+	test('덱 이름과 본문·구성을 바꾸고 허브를 다시 띄워도 같은 장에서 노트와 요청을 남긴다', async ({ page, site }) => {
+		await page.goto(site.url + '/decks/talk/present?run=short');
+		await expect(slide(page)).toHaveText('D', wait);
+		await page.keyboard.press('ArrowRight');
+		await expect(slide(page)).toHaveText('A');
+		const [view] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+		await linked(view);
+		const api = site.url + '/api/decks/talk';
+		const headers = async () => ({ origin: site.url, 'if-match': (await page.request.get(api)).headers().etag });
+		const data = { ...original, segments: [{ ...first, id: 'new' }, ...talk.segments.map(row =>
+			row.id === 'a' ? { ...row, props: { title: '새 제목' }, skip: true } : row)] };
+		expect((await page.request.put(api, { headers: { ...await headers(), 'x-deck-operations': 'setDeck' }, data })).status()).toBe(204);
+		await Promise.all([page.reload(), view.reload()]);
+		await expect(slide(page)).toHaveText('새 제목', wait);
+		await linked(view);
+		await expect(button(view, '노트 편집')).toBeVisible(wait);
+		expect((await page.request.post(api + '/rename', { headers: await headers(), data: { to: 'next' } })).ok()).toBeTruthy();
+		await site.restart();
+		await Promise.all([page.reload(), view.reload()]);
+		await expect(page).toHaveURL(/\/decks\/next\/present\?/);
+		await expect(view).toHaveURL(/\/decks\/next\/presenter\?/);
+		await expect(slide(page)).toHaveText('새 제목', wait);
+		await linked(view);
+		await button(view, '노트 편집').click();
+		await view.getByRole('textbox', { name: '슬라이드 노트' }).fill('재시작 뒤');
+		await button(view, '저장').click();
+		await expect(view.locator('.ph-presenter-note')).toHaveText('재시작 뒤', wait);
+		const next = await (await page.request.get(site.url + '/api/decks/next')).json();
+		expect(next.segments[1]).toMatchObject({ id: 'a', notes: '재시작 뒤', skip: true });
+		await view.locator('#nr-open').click();
+		await view.locator('#nr-prompt').fill('더 짧게 써 주세요.');
+		await view.locator('#nr-send').click();
+		await expect(view.locator('#nr-inbox')).toBeVisible(wait);
+		const list = await view.request.get(site.url + '/api/decks/next/note-requests' + new URL(view.url()).search, { headers: { origin: site.url } });
+		expect(await list.json()).toMatchObject({ items: [{ segment: 1, segmentId: 'a', beat: 0, source: '재시작 뒤' }] });
+		await view.keyboard.press('Escape');
+		await page.bringToFront();
+		await page.keyboard.press('r');
+		await page.getByRole('textbox', { name: '요청 내용' }).fill('글자 크기를 확인해 주세요.');
+		const [sent] = await Promise.all([page.waitForResponse(res => res.url().endsWith('/api/requests') && res.request().method() === 'POST'),
+			button(page, '남기기').click()]);
+		expect(sent.status()).toBe(201);
+		expect(sent.request().postDataJSON().target.segment).toBe('a');
+	});
+
+	test('저장 전 사본과 청중 창에서 구성이 바뀌어도 처음 순서를 유지한다', async ({ page, site }) => {
+		await open(page, site, original);
+		const pending = Promise.withResolvers<void>();
+		await page.route('**/api/decks/talk', async route => {
+			if (route.request().method() === 'PUT') await pending.promise;
+			await route.continue();
+		});
+		await row(page, 'a').click();
+		const title = page.getByRole('textbox', { name: '제목', exact: true });
+		await title.fill('편집한 A');
+		await title.blur();
+		await button(page, '발표 준비').click();
+		await page.getByText('현재 편집본', { exact: true }).click();
+		await picker(page).selectOption('short');
+		const [stage] = await Promise.all([page.waitForEvent('popup'), button(page, '편집본으로 발표').click()]);
+		await expect(slide(stage)).toHaveText('D', wait);
+		await expect(stage).toHaveURL(/copy=/);
+		const [view] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
+		await linked(view);
+		pending.resolve();
+		await saved(page);
+		await expect(stage).not.toHaveURL(/copy=/, wait);
+		await expect(view).not.toHaveURL(/copy=/, wait);
+		await row(page, 'a').click({ button: 'right' });
+		await menu(page, '발표 구성 편집').click();
+		await button(page, 'D 아래로').click();
+		await button(page, '구성 저장').click();
+		await saved(page);
+		await stage.reload();
+		await expect(slide(stage)).toHaveText('D', wait);
+		await linked(view);
+		await view.keyboard.press('ArrowRight');
+		await expect(slide(stage)).toHaveText('편집한 A', wait);
+	});
+
+	test('100장 구성의 주소를 다시 열어도 마지막 장까지 간다', async ({ page, site }) => {
+		await page.goto(site.url + '/decks/large/present?run=short');
+		await expect(slide(page)).toHaveText('0', wait);
+		expect(new URL(page.url()).searchParams.has('order')).toBe(true);
+		console.log('100장 발표 주소 길이', page.url().length);
+		expect(page.url().length).toBeLessThan(10_500);
+		expect((await page.reload())?.status()).toBe(200);
+		await expect(slide(page)).toHaveText('0', wait);
+		await page.keyboard.press('End');
+		await expect(slide(page)).toHaveText('99', wait);
+	});
 });
