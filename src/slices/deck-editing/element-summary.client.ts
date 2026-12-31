@@ -89,6 +89,18 @@ export function lackOf(view: EditorView, index: number): string {
 	return counts && mine.length > 0 ? '이 장면에 없음' : '';
 }
 
+/** 아직 보이지 않는 링크는 다른 멈춤점에서 쓰일 수 있으므로 지금 장면의 결과만 보인다. */
+export function missingLinks({ segment, deck, missing, preview }: EditorView) {
+	if (!segment?.links) return [];
+	const current = preview?.result?.segment === segment.id && !preview.result.transition;
+	const at = deck.segments.indexOf(segment);
+	const absent = new Set(missing?.filter(item => item.segment === at).map(item => item.link));
+	return segment.links.flatMap((item, index) => {
+		const reason = isLost(item) ? '어느 글의 값인지 알 수 없음' : current && absent.has(index) ? '이 장면에 없음' : '';
+		return reason ? [{ item, reason, index }] : [];
+	});
+}
+
 /** 같은 장면과 버전의 다른 구간. 이어진 구간은 늘 함께 바뀌므로 뺀다 */
 export function twinsOf({ deck, segment }: EditorView): string[] {
 	if (!segment) return [];

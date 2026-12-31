@@ -16,7 +16,12 @@ function destination(to: JsonValue | undefined, decks: Decks) {
 	}
 	if ('url' in to && typeof to.url === 'string') {
 		const url = URL.parse(to.url);
-		if (url && ['http:', 'https:'].includes(url.protocol)) return { url: url.href, label: url.href + ' (새 탭)' };
+		if (url && ['http:', 'https:'].includes(url.protocol)) {
+			const href = url.href;
+			url.username = url.password = '';
+			const short = url.href.length > 80 ? url.href.slice(0, 79) + '…' : url.href;
+			return { url: href, label: short + ' (새 탭)' };
+		}
 	}
 	return null;
 }
@@ -60,10 +65,14 @@ export function elementLinks(root: HTMLElement, decks: Decks, blocked: () => boo
 			if (!to) node.setAttribute('aria-disabled', 'true');
 			const follow = (event?: Event) => {
 				if (event instanceof KeyboardEvent && !['Enter', 'NumpadEnter', 'Space'].includes(event.code)) return;
-				if (event?.defaultPrevented || (event?.target instanceof Element && event.target.closest('a, button, input, textarea, select'))) return;
+				if (blocked() || event?.defaultPrevented || (event?.target instanceof Element && event.target.closest('a, button, input, textarea, select'))) return;
 				event?.preventDefault();
 				event?.stopPropagation();
-				if (blocked() || (event instanceof KeyboardEvent && event.repeat) || decks.position()?.seen !== at) return;
+				if ((event instanceof KeyboardEvent && event.repeat) || decks.position()?.seen !== at) return;
+				const stageRoot = stage.segment.placed.frame.stage;
+				stageRoot.tabIndex = -1;
+				stageRoot.focus({ preventScroll: true });
+				stageRoot.removeAttribute('tabindex');
 				if (!to) {
 					if (!notice) {
 						notice = doc.createElement('div');
@@ -75,10 +84,6 @@ export function elementLinks(root: HTMLElement, decks: Decks, blocked: () => boo
 					}
 					return;
 				}
-				const stageRoot = stage.segment.placed.frame.stage;
-				stageRoot.tabIndex = -1;
-				stageRoot.focus({ preventScroll: true });
-				stageRoot.removeAttribute('tabindex');
 				if ('url' in to) doc.defaultView?.open(to.url, '_blank', 'noopener,noreferrer');
 				else if (at !== to.at) {
 					back = { from: at, to: to.at };

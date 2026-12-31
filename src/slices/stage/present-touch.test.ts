@@ -86,6 +86,24 @@ describe('손가락으로 누르기', () => {
 		expect(turns(h)).toEqual([]);
 	});
 
+	it('편집기에서 건 링크의 쓸기만 넘기고 장면의 링크와 단추는 그대로 둔다', async () => {
+		const h = await present();
+		const own = document.createElement('div');
+		own.setAttribute('role', 'link');
+		const button = document.createElement('button');
+		h.root.append(own, button);
+		for (const node of [own, button]) {
+			await tap(510, 510, node);
+			await tap(510, 230, node);
+		}
+		expect(turns(h)).toEqual([]);
+		own.dataset.phLink = '';
+		await tap(510, 510, own);
+		expect(turns(h)).toEqual([]);
+		await tap(510, 230, own);
+		expect(turns(h)).toEqual(['next']);
+	});
+
 	it('가운데에서 시작해도 가로로 쓸면 넘기고 단추는 보이지 않는다', async () => {
 		const h = await present();
 		await tap(300, 200);

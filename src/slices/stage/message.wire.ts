@@ -155,7 +155,7 @@ export type PreviewResultJson = PreviewStamp & {
  * 지금 화면에서 걸지 못한 덧씌운 값. segment 는 구간의 번호이고 null 이면 덱의 type 이다. item 은 adjust 의 번호다. 테마에 없는 글꼴이면
  * font 에 그 이름을 적는다
  */
-export type MissingValueJson = { segment: number | null; item: number | null; font: string | null };
+export type MissingValueJson = { link?: number; segment: number | null; item: number | null; font: string | null };
 export type PreviewReplyJson =
 	| (PreviewAddress & { type: 'preview-ready'; document: string })
 	| (PreviewStamp & { type: 'preview-failed'; message: string })

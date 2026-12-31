@@ -1171,3 +1171,47 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 		});
 	});
 });
+
+test.describe('그림 링크의 터치', () => {
+	test.use({ hasTouch: true, isMobile: true });
+
+	test('화면을 채운 그림에서 쓸거나 가장자리를 누르면 넘기고 가운데는 링크를 따른다', async ({ controls }) => {
+		const image = (await preview('free-layout')).boxes[3];
+		const props = { boxes: [{ ...image, x: 0, y: 0, width: 1280, height: 720 }] };
+		const slide = { scene: 'free-layout', sceneVersion: 2, seed: 1, props, beats: [] };
+		await controls.open(deck => {
+			deck.segments = [
+				{ ...slide, id: 'first', links: [{ at: '/boxes/0', to: { segment: 'last' } }] },
+				{ ...slide, id: 'middle', links: [{ at: '/boxes/0' }] },
+				{ ...slide, id: 'last' }
+			];
+		});
+		const page = await controls.present(0);
+		try {
+			await page.setViewportSize({ width: 390, height: 844 });
+			const finger = await page.context().newCDPSession(page);
+			const swipe = async (x: number) => {
+				await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 195, y: 422 }] });
+				await finger.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: 422 }] });
+				await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+			};
+			const at = async (stop: number) => {
+				await expect(page).toHaveURL(new RegExp('&at=' + stop + '$'));
+				await page.evaluate(() => window.__deck.ready());
+			};
+			await expect(page.locator('.ph-stage:not([inert]) [data-ph-link]')).toBeVisible();
+			await swipe(70);
+			await at(1);
+			await page.touchscreen.tap(195, 422);
+			await expect(page.locator('.ph-missing-notice')).toContainText('링크가 꺼져 있습니다.');
+			await swipe(320);
+			await at(0);
+			await page.touchscreen.tap(365, 422);
+			await at(1);
+			await page.touchscreen.tap(25, 422);
+			await at(0);
+			await page.touchscreen.tap(195, 422);
+			await at(2);
+		} finally { await page.close(); }
+	});
+});

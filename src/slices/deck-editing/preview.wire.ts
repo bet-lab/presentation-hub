@@ -48,7 +48,7 @@ const shape = v.variant('type', [
 	v.object({ type: v.literal('preview-played'), ...stamp, place }),
 	v.object({
 		type: v.literal('values-missing'), ...stamp,
-		missing: v.array(v.object({ segment: v.nullable(number), item: v.nullable(number), font: v.nullable(text) }))
+		missing: v.array(v.object({ link: v.optional(number), segment: v.nullable(number), item: v.nullable(number), font: v.nullable(text) }))
 	}),
 	v.object({
 		type: v.literal('preview-drawn'), ...stamp, layout, segment: text,

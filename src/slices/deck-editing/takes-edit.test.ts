@@ -190,6 +190,16 @@ describe('버전을 다루는 연산', () => {
 		return done.errors[0];
 	};
 
+	it('모양을 바꿔 자식 차례 링크를 떼도 남겨 둔 버전의 링크는 다시 쓸 수 있다', () => {
+		const links = [{ at: '1/2', tag: 'p', text: '표식 글', of: 1, to: { segment: 'b' } }];
+		const before = deckOf([{ ...versioned, links, takes: [{ ...kept, links }, used] }, plain]);
+		const swapped = apply(before, { kind: 'swapScene', id: 'a', scene: 'board--night' });
+		expect(swapped.segments[0]).not.toHaveProperty('links');
+		expect(swapped.segments[0].takes).toEqual(before.segments[0].takes);
+		const restored = apply(swapped, { kind: 'useTake', id: 'a', take: 'old', drawn, commit: now });
+		expect(restored.segments[0].links).toEqual(links);
+	});
+
 	it('짝까지 한 번에 바꾸고, 한 번 되돌리면 둘 다 돌아온다', () => {
 		const next = apply(deckOf([three, partner]), { kind: 'useTake', id: 'a', take: 'old', drawn, commit: now });
 		expect(next.segments).toMatchObject([

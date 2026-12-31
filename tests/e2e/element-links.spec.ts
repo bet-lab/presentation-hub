@@ -15,7 +15,19 @@ const talk = {
 		{ ...first, id: 'd', props: { title: '부록' } }
 	]
 };
-test.use({ more: { decks: [talk] }, actionTimeout: 15_000, viewport: { width: 1440, height: 900 } });
+const web = new URL('https://example.org/' + 'long/'.repeat(40));
+web.username = 'reader';
+web.password = 'fiction';
+const other = {
+	...book, id: 'other', segments: [
+		{ ...first, adjust: [{ at: '/title', size: 48 }], links: [
+			{ at: '1/2', tag: 'p', text: '사라진 글', of: 0 },
+			{ at: '1/3', tag: 'p', text: '변경 전', of: 2 },
+			{ at: '/title', to: { url: web.href } }
+		] }
+	]
+};
+test.use({ more: { decks: [talk, other] }, actionTimeout: 15_000, viewport: { width: 1440, height: 900 } });
 test.setTimeout(180_000);
 const heading = (page: Page) => page.locator('.ph-stage:not([inert]) h1');
 const wait = { timeout: 45_000 };
@@ -77,6 +89,56 @@ test('구성 밖 링크를 눌러도 넘어가지 않는다', async ({ page, sit
 	await heading(page).click({ force: true });
 	await expect(page.locator('.ph-missing-notice[role=status]')).toContainText('링크가 꺼져 있습니다.');
 	await expect(page).toHaveURL(/&at=0$/);
+	await page.keyboard.press('Space');
+	await expect(page).toHaveURL(/&at=1$/);
+	await ready(page);
+	await heading(page).press('Enter');
+	await expect(heading(page)).not.toBeFocused();
+	await page.keyboard.press('Space');
+	await expect(page).toHaveURL(/&at=2$/);
+});
+
+test('링크에 초점을 두고 가리거나 레이저를 켜도 스페이스는 발표 화면이 받는다', async ({ page, site }) => {
+	await page.goto(site.url + '/decks/links/present?run=');
+	await ready(page);
+	await heading(page).focus();
+	await page.keyboard.press('b');
+	await expect(page.locator('.ph-cover')).toHaveCount(1);
+	await page.keyboard.press('Space');
+	await expect(page.locator('.ph-cover')).toHaveCount(0);
+	await expect(page).toHaveURL(/&at=0$/);
+	await page.keyboard.press('l');
+	await heading(page).focus();
+	await page.keyboard.press('Space');
+	await expect(page).toHaveURL(/&at=1$/);
+	await ready(page);
+	await page.keyboard.press('Escape');
+	await heading(page).press('Space');
+	await expect(page).toHaveURL(/&at=5$/);
+});
+
+test('웹 링크의 도움말과 읽어 주는 글은 계정 정보를 빼고 긴 주소를 줄인다', async ({ page, site }) => {
+	await page.goto(site.url + '/decks/other/present');
+	await ready(page);
+	for (const key of ['title', 'aria-description']) {
+		const label = await heading(page).getAttribute(key);
+		expect(label).toMatch(/^https:\/\/example\.org\/long\/.*… \(새 탭\)$/);
+		expect(label?.length).toBeLessThanOrEqual(90);
+	}
+});
+
+test('고친 요소 목록에서 자리를 잃은 링크와 이 장면에 없는 링크를 구별한다', async ({ page, site }) => {
+	await open(page, site, other);
+	const list = page.locator('[data-adjust-list]');
+	await list.locator('summary').click();
+	await expect(list).toContainText('사라진 글');
+	await expect(list).toContainText('어느 글의 값인지 알 수 없음');
+	await expect(list).toContainText('이 장면에 없음');
+	await expect(list.locator('li')).toHaveCount(3);
+	await button(list, '사라진 글 링크 삭제').click();
+	await expect(list.locator('li')).toHaveCount(2);
+	await expect(list).not.toContainText('사라진 글');
+	await expect(list).toContainText('변경 전');
 });
 
 test('제목 링크를 웹 주소로 바꾸고 지운 뒤 다시 연결한다', async ({ page, site }) => {

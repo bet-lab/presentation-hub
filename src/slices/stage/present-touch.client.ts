@@ -4,10 +4,20 @@
  */
 import type { DeckPlayer } from './deck-player.client.ts';
 
-const CONTROLS = 'button, a[href], input, select, textarea, label, summary, video[controls], audio[controls], [contenteditable], [role="button"], [role="link"], [role="slider"], .ph-request-dock, .ph-pointing, .ph-zoom-pick, .ph-drawing';
+const CONTROLS = 'button, a[href], input, select, textarea, label, summary, video[controls], audio[controls], [contenteditable], [role="button"], [role="link"]:not([data-ph-link]), [role="slider"], .ph-request-dock, .ph-pointing, .ph-zoom-pick, .ph-drawing';
 const TAP_RADIUS = 12;
 const TAP_MS = 500;
 const SWIPE_DISTANCE = 40;
+
+// 그림이 무대를 거의 채우면 링크를 누르지 않고 넘길 수 있는 여백이 없다.
+function fillsStage(link: Element): boolean {
+	const stage = link.closest('.ph-stage')?.getBoundingClientRect();
+	if (!stage || !stage.width || !stage.height) return false;
+	const box = link.getBoundingClientRect();
+	const width = Math.min(box.right, stage.right) - Math.max(box.left, stage.left);
+	const height = Math.min(box.bottom, stage.bottom) - Math.max(box.top, stage.top);
+	return width >= stage.width * 0.8 && height >= stage.height * 0.8;
+}
 
 /** 단추 등에서 시작한 동작과 확대·세로 이동은 브라우저에 맡긴다. 반환한 함수로 문서의 감시를 모두 거둔다. */
 export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next' | 'prev'> & {
@@ -40,11 +50,16 @@ export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next'
 		const dx = to.clientX - from.clientX;
 		const dy = to.clientY - from.clientY;
 		const tap = Math.hypot(dx, dy) <= TAP_RADIUS && event.timeStamp - first.timeStamp < TAP_MS;
-		if (!tap && !(Math.abs(dx) >= SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * 1.5)) return;
-		event.preventDefault();
-		if (tap && decks.link?.(from.clientX, from.clientY)) return;
+		const link = first.target instanceof Element && first.target.closest('[data-ph-link]');
 		const width = decks.width();
-		if (tap && from.clientX >= width / 3 && from.clientX < (width * 2) / 3) decks.middle();
+		const middle = from.clientX >= width / 3 && from.clientX < (width * 2) / 3;
+		// 직접 누른 링크는 브라우저의 클릭 한 번만 받는다. 쓸거나 오래 눌렀으면 뒤따르는 클릭을 막는다.
+		if (tap && link && (middle || !fillsStage(link))) return;
+		const swipe = Math.abs(dx) >= SWIPE_DISTANCE && Math.abs(dx) > Math.abs(dy) * 1.5;
+		if (tap || swipe || link) event.preventDefault();
+		if (!tap && !swipe) return;
+		if (tap && !link && decks.link?.(from.clientX, from.clientY)) return;
+		if (tap && middle) decks.middle();
 		else if (tap ? from.clientX >= width / 2 : dx < 0) decks.next();
 		else decks.prev();
 	};

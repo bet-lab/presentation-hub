@@ -625,7 +625,7 @@
 
 ### 6단계 편집기
 
-`tests/e2e/element-links.spec.ts`는 편집기 저장과 두 창의 링크 이동, 중간 멈춤으로 복귀, 발표 구성 밖 링크, 웹 주소, 오프라인 HTML·ZIP을 확인한다. `tests/contract/deck-keys.test.ts`는 복사 범위에 따른 대상과 재생 계획의 링크를 대조한다.
+`tests/e2e/element-links.spec.ts`는 편집기 저장과 두 창의 링크 이동, 중간 멈춤으로 복귀, 발표 구성 밖 링크와 실행 뒤 초점, 가림과 도구의 키 우선순위, 웹 주소 표시, 자리를 잃은 링크, 오프라인 HTML·ZIP을 확인한다. `tests/e2e/editor-element.spec.ts`는 그림 링크에서 쓸기와 가장자리·가운데 누르기를 구분한다. `tests/contract/deck-keys.test.ts`는 복사 범위에 따른 대상과 재생 계획의 링크를 대조한다.
 
 차례 11 A에서는 [편집 연산](domain.md#편집-연산)과 덱 검사를 다음과 같이 확인한다.
 

@@ -131,7 +131,7 @@ function fitted(deck: Revision, op: SetFit): Fields | SegmentGone | RepeatedSegm
 function rewritten({ segment, original }: Entry, from: Segment, op: SetProps | SwapScene | SetAdjust): Fields {
 	const { props, adjust, annotations } = segment.body;
 	if (op instanceof SetAdjust) return original.with(op.change);
-	if (op instanceof SwapScene) return original.with(op.change).withAdjust(adjust.keptIn(props));
+	if (op instanceof SwapScene) return original.with(op.change).withProps(props, annotations.keptIn(props)).withAdjust(adjust.keptIn(props));
 	const before = from.body.props;
 	return original.withProps(op.props, annotations.follow(before, op.props, op.list)).withAdjust(adjust.follow(before, op.props, op.list));
 }

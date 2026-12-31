@@ -3,6 +3,8 @@ import { DeckFileProblem, PlayerFault, type DeckMessage } from './deck.model.ts'
 import { Detail, Fraction } from './deck.values.ts';
 import { footerWarning } from './page-frame.client.ts';
 import { readFrame } from './frame.wire.ts';
+import { linkedElements } from './element-place.client.ts';
+import { readScreen } from './overlay-find.client.ts';
 import { createElementTool, type ElementTool } from './element-tool.client.ts';
 import { elementReply, type ElementCommandJson, type ElementStateJson } from './element-tool.wire.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
@@ -107,6 +109,18 @@ export function createPreviewDrawing(o: PreviewOptions) {
 	function tell(): void {
 		if (!active?.ready) return;
 		const missing = [...o.drawing.missing()];
+		const { frame } = active.selection;
+		const index = showing?.timeline.stops[frame.stop.value]?.segment;
+		if (showing && index !== undefined && !(frame.transition instanceof Transition)) {
+			const links = showing.timeline.segments[index]?.links;
+			const placed = links?.length && o.drawing.placed(showing, index)?.placed.frame;
+			if (links && placed && placed.overlay.props) {
+				const found = new Set(linkedElements(links, placed.overlay.props, readScreen(placed.target)).map(item => item.index));
+				links.forEach((_, link) => {
+					if (!found.has(link)) missing.push({ segment: index, link, item: null, font: null });
+				});
+			}
+		}
 		const text = JSON.stringify(missing);
 		if (text === told) return;
 		told = text;
