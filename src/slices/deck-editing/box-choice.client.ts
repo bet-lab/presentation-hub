@@ -65,9 +65,10 @@ export function createBoxChoice() {
 			resting = [];
 			wanted = undefined;
 		},
-		/** 무대의 표시만 거둔다. 다른 구간이나 버전으로 갔으면 고른 것도 잊는다 */
+		/** 무대의 표시만 거둔다. 다른 구간이나 버전으로 갔으면 고른 것도 잊는다. 그림을 기다리던 선택은 버리되 거기서 뺀 상자는 되살리지 않는다 */
 		park(forget: boolean) {
-			resting = forget ? [] : picks.length ? picks : resting;
+			const last = picks.length ? picks : resting;
+			resting = forget ? [] : last.filter((index) => !wanted || wanted.includes(index));
 			picks = [];
 			wanted = undefined;
 		},

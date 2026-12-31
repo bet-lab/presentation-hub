@@ -410,6 +410,29 @@ test('다른 곳에서 상자의 차례를 바꾸면 고른 것을 풀어, 이�
 	expect(await boxes()).toEqual(last);
 });
 
+test('한글을 조합하던 칸에서 Shift로 상자를 빼고 새 그림이 오기 전에 잘라도 뺀 상자는 남는다', async ({ page }) => {
+	await open(page, 'one');
+	await pick(page, 1, 0);
+	const text = page.locator('[data-field-group="list"] textarea');
+	await expect(text).toHaveValue('규칙');
+	await text.click();
+	// 조합하는 동안에는 미리보기를 보내지 않아, 무대를 누르는 순간에 글이 확정된다
+	await (await page.context().newCDPSession(page)).send('Input.imeSetComposition', { text: '글', selectionStart: 1, selectionEnd: 1 });
+	// 플레이어가 그렸다는 답을 막아 새 그림을 기다리는 상태를 붙든다
+	await page.evaluate(() => {
+		const send = window.postMessage.bind(window);
+		window.postMessage = (data: { type?: string }, to?: unknown) => { if (data.type !== 'preview-drawn') send(data, String(to)); };
+	});
+	await page.keyboard.down('Shift');
+	await press(page, 1);
+	await page.keyboard.up('Shift');
+	await expect(button(page, '격자 맞춤')).toBeDisabled();
+	await page.keyboard.press('ControlOrMeta+x');
+	await page.keyboard.press('ControlOrMeta+s');
+	const api = new URL(page.url()).origin + '/api/decks/demo';
+	await expect.poll(async () => (await (await page.request.get(api)).json()).segments[0].props.boxes, { timeout: 30_000 }).toEqual(photos);
+});
+
 test.describe('손가락으로 쓰는 화면', () => {
 	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
 	test('여러 개 고르기를 켜고 눌러 더하고 빼며, 단추와 메뉴는 44px 이상이고 화면을 넘지 않는다', async ({ page }) => {

@@ -645,13 +645,27 @@ describe('여러 상자 고르기', () => {
 			// 덮개가 초점을 받으면 앞의 칸이 수를 확정한다
 			h.cover.addEventListener('focus', () => h.update({ revision: 3, segment: typed, preview: null }), { once: true });
 			h.pointer('pointerdown', AT[0], 1, undefined, { shiftKey: true });
+			// 잘라내기와 복제는 새 그림을 기다리지 않고 chosen을 읽는다
+			expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [0, 1, 2], chosen: [1, 2] }));
 		}
 		h.sync({ revision: 3, segment: typed, preview: null });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [1, 2] }));
 		h.pointer('pointerup', AT[0], 1, undefined, { shiftKey: true });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [1, 2] }));
 		h.sync({ preview: h.preview });
 		expect(h.picks()).toEqual([1, 2]);
 		h.key('Delete');
 		expect(h.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ list: { at: '/boxes', remove: [1, 2] } }));
+	});
+	it('뺀 그림을 기다리는 사이 저장이 잠겼다 풀려도 뺀 상자는 돌아오지 않는다', () => {
+		const h = open();
+		h.tools.choose([0, 1, 2]);
+		h.cover.addEventListener('focus', () => h.update({ revision: 3, preview: null }), { once: true });
+		h.pointer('pointerdown', AT[0], 1, undefined, { shiftKey: true });
+		h.sync({ writable: false });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [1, 2] }));
+		h.sync({ writable: true, preview: h.preview });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [1, 2], chosen: [1, 2] }));
 	});
 	it('바깥에서 바뀐 목록에서는 내용까지 그대로인 상자만 고른 채로 둔다. 하나를 골랐어도 같다', () => {
 		const [a, b, c] = row, moved = { ...b, y: b.y + 25 };

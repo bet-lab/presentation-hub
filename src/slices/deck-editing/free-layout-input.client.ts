@@ -313,6 +313,9 @@ export function bindLayoutTools(
 		if (!fresh()) {
 			// 초점을 잃은 칸이 그 자리에서 글이나 수를 확정했다. 한글을 조합하던 중이면 늘 그렇다.
 			missed = { index: hit.index, picks: tap ?? next, items: items(), text: box.kind === 'text', again: false };
+			// 그림이 오기 전에 자르거나 복제해도 뺀 상자에는 걸리지 않는다
+			choice.want(missed.picks, missed.items);
+			show();
 			return;
 		}
 		choose(next);
