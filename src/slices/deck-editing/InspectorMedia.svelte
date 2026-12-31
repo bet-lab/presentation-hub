@@ -11,7 +11,7 @@
 	import { pointerOf } from './overlay.values.ts';
 	import PictureCrop from './PictureCrop.svelte';
 	import { pastedFiles } from './picture-insert.client.ts';
-	import { takeTurn } from './picture-turns.client.ts';
+	import { claim, OUTRUN, takeTurn, type Turn } from './picture-turns.client.ts';
 
 	let { context, label, kind, value, change: put, description, crop }: {
 		context: InspectorContext; label: string; kind: MediaKind; value: string; change: Change; description?: string | null;
@@ -20,10 +20,11 @@
 	} = $props();
 	const { view, actions } = $derived(context);
 	let cutter = $state<ReturnType<typeof PictureCrop>>();
-	const turn = () => crop ? takeTurn(pointerOf([...crop.path, crop.fields.media])) : () => true;
+	const turn = () => takeTurn(crop ? pointerOf([...crop.path, crop.fields.media]) : null);
 	/** 구도를 정해 둔 자리에서는 자르기 창이 새 그림을 먼저 보인다 */
-	function change(ref: string, latest: () => boolean) {
-		const swapped = cutter?.swap(ref, latest);
+	function change(ref: string, asked: Turn) {
+		if (!claim(asked)) return OUTRUN;
+		const swapped = cutter?.swap(ref, asked);
 		if (!swapped) return put(ref);
 		// 다른 슬라이드로 옮겨 갔으면 이 칸의 일이 아니다
 		const origin = view;
@@ -77,7 +78,7 @@
 	async function upload(file?: File, origin = view) {
 		if (!file || !sameSelection(origin, actions.current())) return;
 		cancel();
-		const latest = turn();
+		const asked = turn();
 		issue = '';
 		const controller = new AbortController();
 		request = { controller, start: origin };
@@ -85,8 +86,8 @@
 			const ready = await actions.media(file, controller.signal, kind);
 			if (controller.signal.aborted || !sameSelection(origin, actions.current())) return;
 			if (!ready.ok) { issue = ready.message; return; }
-			if (ready.ref === value || !latest()) return;
-			issue = change(ready.ref, latest);
+			if (ready.ref === value || !asked.latest()) return;
+			issue = change(ready.ref, asked);
 		} catch {
 			if (!controller.signal.aborted) issue = '파일을 읽지 못했습니다. 다시 고르세요.';
 		} finally {
@@ -121,8 +122,8 @@
 	function confirm() {
 		const now = actions.current();
 		if (!start || !available || stale || !sameSelection(start, now) || start.library !== now.library) return;
-		const latest = turn();
-		issue = available.ref === value ? '' : change(available.ref, latest);
+		const asked = turn();
+		issue = available.ref === value ? '' : change(available.ref, asked);
 		if (!issue) {
 			// 이 칸에서 확정한 변경도 편집 판을 올린다. 복귀할 때는 확정 직후의 판과 비교한다.
 			start = actions.current();

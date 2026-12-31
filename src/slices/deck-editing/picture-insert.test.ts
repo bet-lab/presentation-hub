@@ -59,7 +59,6 @@ async function open(first: string) {
 	const notify = vi.fn();
 	const choose = vi.fn();
 	const swap = vi.fn<Parameters<typeof createPictureInsert>[1]['swap']>(async () => null);
-	const turn = vi.fn<Parameters<typeof createPictureInsert>[1]['turn']>(() => () => true);
 	const state: { closed: string; picked: { at: string; tag?: string } | null } = { closed: '', picked: null };
 	const session = createEditorSession({
 		id: deck.id, workspace: undefined, position: null, previews: {}, library: 0, notify, tell() {}, generation, formats,
@@ -70,10 +69,10 @@ async function open(first: string) {
 	const { actions } = session;
 	await session.saving.refresh();
 	actions.select({ segment: first, beat: 0 });
-	const insert = createPictureInsert(actions, { closed: () => state.closed, picked: () => state.picked, box: () => null, choose, swap, turn, settle() {} });
+	const insert = createPictureInsert(actions, { closed: () => state.closed, picked: () => state.picked, box: () => null, choose, swap });
 	stops.push(session.dispose, insert.dispose);
 	return {
-		session, actions, notify, choose, swap, turn, state, insert,
+		session, actions, notify, choose, swap, state, insert,
 		now: (id = first) => session.now().segments.find((row) => row.id === id)?.props
 	};
 }
@@ -238,23 +237,13 @@ describe('그림 넣기', () => {
 		const { insert, now, notify, swap } = await open('poster');
 		swap.mockResolvedValueOnce('');
 		insert.put([png('a')]);
-		await vi.waitFor(() => expect(swap).toHaveBeenCalledExactlyOnceWith(['image'], ref, expect.any(Function)));
+		await vi.waitFor(() => expect(swap).toHaveBeenCalledExactlyOnceWith(['image'], ref, expect.objectContaining({ order: expect.any(Number) })));
 		expect(now()).toEqual(props.poster);
 		swap.mockResolvedValueOnce('까닭');
 		insert.put([png('b')]);
 		insert.put([png('c')]);
 		await vi.waitFor(() => expect(now()).toEqual({ title: '포스터', image: ref }));
 		expect(notify.mock.calls).toEqual([['까닭']]);
-	});
-	it('읽는 사이에 같은 칸의 그림을 다시 골랐으면 앞의 그림은 넣지 않고 알리지도 않는다', async () => {
-		const { insert, notify, turn, actions } = await open('poster');
-		const commit = vi.spyOn(actions, 'commit');
-		turn.mockReturnValueOnce(() => false);
-		insert.put([png('a')]);
-		insert.put([png('b')]);
-		await vi.waitFor(() => expect(commit).toHaveBeenCalled());
-		expect(commit).toHaveBeenCalledOnce();
-		expect(notify).not.toHaveBeenCalled();
 	});
 	it('이름과 형식을 그림이라고 적었어도 허브가 받지 않는 바이트면 덱을 바꾸지 않고 받는 형식을 알린다', async () => {
 		const { insert, now, notify } = await open('poster');

@@ -7,6 +7,7 @@ import { changeProp, mediaKind, propAt, sameSelection, type FieldPath } from './
 import { cropItem, type CropItem } from './picture-crop.client.ts';
 import { formatRefusal, typesFor, type MediaKind } from './media-kinds.client.ts';
 import { pointerOf } from './overlay.values.ts';
+import { claim, OUTRUN, takeTurn, type Turn } from './picture-turns.client.ts';
 import type { FieldJson, MediaFormats } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
 
@@ -104,12 +105,8 @@ type Stage = {
 	box(): number | null;
 	/** 새 상자를 고른다 */
 	choose(index: number): void;
-	/** 그 칸의 그림을 고른 차례를 매긴다. 돌려준 함수는 그 뒤에 구도가 있는 그 칸의 그림을 다시 고르지 않았는지 답한다 */
-	turn(path: FieldPath): () => boolean;
 	/** 구도를 정해 둔 칸이면 자르기 창이 새 그림을 맡는다. 맡지 않으면 null 이고, 넣거나 창을 연 뒤에 끝난다 */
-	swap(path: FieldPath, ref: string, latest: () => boolean): Promise<string | null>;
-	/** 앞서 넣은 그림을 자르기 창이 아직 묻고 있으면 그만둔다 */
-	settle(): void;
+	swap(path: FieldPath, ref: string, asked: Turn): Promise<string | null>;
 };
 
 type Waiting = { start: EditorView };
@@ -129,7 +126,7 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 	}
 
 	/** 넣지 못했으면 까닭을 낸다 */
-	async function insert(item: Waiting, file: File, spot: PictureSpot, latest: () => boolean, at?: Point): Promise<string> {
+	async function insert(item: Waiting, file: File, spot: PictureSpot, asked: Turn, at?: Point): Promise<string> {
 		if (!sameSelection(item.start, actions.current()) || stage.closed()) return CHANGED;
 		const ready = await actions.media(file, ended.signal, 'image');
 		const view = actions.current();
@@ -138,11 +135,11 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 		const closed = stage.closed();
 		if (closed) return closed;
 		if (!ready.ok) return ready.message;
-		if (!latest()) return '';
-		stage.settle();
+		if (!asked.latest()) return '';
+		if (spot.kind === 'cell' && propAt(view.segment.props, spot.path) === ready.ref) return '이미 들어 있는 그림입니다.';
+		if (!claim(asked)) return OUTRUN;
 		if (spot.kind === 'cell') {
-			return propAt(view.segment.props, spot.path) === ready.ref ? '이미 들어 있는 그림입니다.' :
-				put(view, async () => await stage.swap(spot.path, ready.ref, latest) ?? changeProp({ view, actions }, spot.path, ready.ref));
+			return put(view, async () => await stage.swap(spot.path, ready.ref, asked) ?? changeProp({ view, actions }, spot.path, ready.ref));
 		}
 		const { boxes } = view.segment.props;
 		if (!Array.isArray(boxes)) return CHANGED;
@@ -153,8 +150,8 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 	}
 
 	return {
-		/** 넣을 수 없으면 까닭을 알린다. at은 놓은 자리(장면의 px)이고, 붙여넣었으면 없다 */
-		put(files: readonly File[], at?: Point) {
+		/** 넣을 수 없으면 까닭을 알린다. point는 놓은 자리(장면의 px)이고, 붙여넣었으면 없다 */
+		put(files: readonly File[], point?: Point) {
 			const start = actions.current();
 			const spot = pictureSpot(start, stage.picked());
 			const problem = stage.closed() || fileProblem(files, actions.formats) || (typeof spot === 'string' ? spot : '');
@@ -164,10 +161,11 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 				return;
 			}
 			const item = { start };
-			const latest = spot.kind === 'cell' ? stage.turn(spot.path) : () => true;
+			const at = spot.kind === 'cell' ? pointerOf(spot.path) : null;
+			const asked = takeTurn(at !== null && cropAt(start, at) ? at : null);
 			waiting.add(item);
 			queue = queue.then(async () => {
-				const issue = await insert(item, file, spot, latest, at);
+				const issue = await insert(item, file, spot, asked, point);
 				waiting.delete(item);
 				if (issue && !ended.signal.aborted) actions.notify(issue);
 			});

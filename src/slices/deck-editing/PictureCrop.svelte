@@ -12,7 +12,7 @@
 		cropBorder, cropOf, dragCorner, isCropped, moveBy, reframe, resetCrop, sameCrop, sameShape, visiblePart, withCrop, zoomTo,
 		type Crop, type CropItem, type Part, type Size
 	} from './picture-crop.client.ts';
-	import { closeSwap, showSwap, swapClosed } from './picture-turns.client.ts';
+	import { ask, claim, OUTRUN, takeTurn, type Turn } from './picture-turns.client.ts';
 
 	/** 무대에 넣은 그림만 받는 창에는 여는 단추가 없다. 그때 leave 가 닫은 뒤의 초점을 맡는다 */
 	let { context, fields, item, path, wordsLabel, leave }: CropItem & {
@@ -50,6 +50,9 @@
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let local = $state.raw<{ ref: string; url: string } | null>(null);
 	let turn = 0;
+	/** 창이 닫혔음을 차례에 알린다 */
+	let settle: (() => void) | undefined;
+	let gone = false;
 
 	const ref = $derived(incoming ?? String(item[fields.media]));
 	const source = $derived(local?.ref === ref ? local.url : '/media/' + ref.slice(6));
@@ -159,13 +162,13 @@
 		untrack(() => { if (incoming || draft.fit !== 'fill') before = draft = reframe(draft, p, f); });
 	});
 
-	async function show(next: string | null) {
+	async function show(next: string | null, asked: Turn) {
 		const current = cropOf(item);
 		if (!current) return;
 		const now = ++turn;
 		start = view;
 		incoming = next;
-		if (next) showSwap(close);
+		settle = ask(asked, close);
 		before = draft = current;
 		words = fields.words ? String(item[fields.words]) : '';
 		issue = '';
@@ -179,7 +182,8 @@
 		if (!read) issue = '그림의 크기를 읽지 못해 자를 수 없습니다.';
 	}
 	function close() {
-		swapClosed(close);
+		settle?.();
+		settle = undefined;
 		open = false;
 		turn++;
 		clearTimeout(timer);
@@ -190,22 +194,25 @@
 		if (sought && tall !== null) context.tool?.clear();
 		sought = false;
 	}
-	onDestroy(close);
+	onDestroy(() => {
+		gone = true;
+		close();
+	});
 
 	/**
 	 * 구도를 정해 둔 자리에 비율이 다른 그림을 넣으면 창에서 먼저 보인다. 맡을 일이 아니면 null 이고, 맡았으면 넣거나 창을 연 뒤에
-	 * 끝난다. 넣지 못했으면 까닭을 준다. latest 는 takeTurn 이 준 것이다
+	 * 끝난다. 넣지 못했으면 까닭을 준다. asked 는 그림을 고른 차례다
 	 */
-	export function swap(next: string, latest: () => boolean): Promise<string> | null {
-		closeSwap();
+	export function swap(next: string, asked: Turn): Promise<string> | null {
 		const current = cropOf(item);
 		if (!current || !isCropped(current)) return null;
 		const origin = view, was = String(item[fields.media]);
 		return Promise.all([sizeOf(was), sizeOf(next)]).then(([old, fresh]) => {
-			if (!latest()) return '';
+			if (gone || !asked.latest()) return '';
 			if (!sameSelection(origin, actions.current())) return '그사이 편집 내용이 바뀌어 그림을 바꾸지 않았습니다. 다시 넣으세요.';
+			if (!claim(asked)) return OUTRUN;
 			if (old && fresh && sameShape(old, fresh)) return changeProp(context, [...path, fields.media], next);
-			void show(next);
+			void show(next, asked);
 			return '';
 		});
 	}
@@ -268,7 +275,7 @@
 </script>
 
 {#if !leave}
-	<Button variant="outline" class={['min-h-8 w-full bg-background hover:bg-accent', touch]} bind:ref={trigger} disabled={!view.writable} onclick={() => void show(null)}>자르기</Button>
+	<Button variant="outline" class={['min-h-8 w-full bg-background hover:bg-accent', touch]} bind:ref={trigger} disabled={!view.writable} onclick={() => void show(null, takeTurn(null))}>자르기</Button>
 {/if}
 <Dialog.Root bind:open={() => open, (next) => { if (!next) close(); }}>
 	<Dialog.Content onCloseAutoFocus={restoreFocus} showCloseButton={false} data-picture-crop

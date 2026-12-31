@@ -406,6 +406,75 @@ test('그림을 바꾸며 설명을 늘려도 창에서 본 결과가 발표와 
 	near((await shown(await controls.present(0))).spot, seen, '발표', 0.03);
 });
 
+test('구도가 있는 두 칸의 그림을 겹쳐 바꿔도 자르기 창은 하나고, 읽는 데 걸린 시간과 상관없이 나중에 고른 칸의 것이다', async ({ page, controls }) => {
+	const side = { image: ref(TALL), fit: 'fill', ...plain, zoom: 2 };
+	const props = { left: { kind: 'picture', ...side }, right: { kind: 'picture', ...side } };
+	await controls.open(async (deck) => {
+		await store(controls.repo.root, TALL);
+		const scene = join(controls.repo.root, 'scenes/two-pictures');
+		await mkdir(scene, { recursive: true });
+		await writeFile(join(scene, 'scene.ts'), `import { defineScene, media, number, select, variant } from '@presentation-hub/scene-kit';
+
+const picture = (label: string) => variant({ label, tag: 'kind', cases: { picture: {
+	image: media({ label }), fit: select({ label: '맞춤', options: ['fill', 'whole'] }),
+	zoom: number({ label: '배율', min: 1, max: 8 }), centerX: number({ label: '가로', min: 0, max: 1 }), centerY: number({ label: '세로', min: 0, max: 1 })
+} } });
+export default defineScene({ id: 'two-pictures', version: 1, name: '두 그림', kind: 'slide', props: { left: picture('왼쪽'), right: picture('오른쪽') } });
+`);
+		await writeFile(join(scene, 'preview.json'), JSON.stringify(props) + '\n');
+		await writeFile(join(scene, 'Scene.svelte'), `<script lang="ts">
+	import { mediaUrl, type SceneInput } from '@presentation-hub/scene-kit';
+	let { props }: SceneInput = $props();
+	const address = (side: unknown) => side && typeof side === 'object' && 'image' in side ? mediaUrl(String(side.image)) : '';
+</script>
+
+<div><img src={address(props.left)} alt="" data-object-from="/left/image" /><img src={address(props.right)} alt="" data-object-from="/right/image" /></div>
+
+<style>
+	div { display: flex; gap: 40px; padding: 60px; }
+	img { width: 400px; height: 300px; object-fit: cover; }
+</style>
+`);
+		deck.segments = [{ id: 'pair', scene: 'two-pictures', sceneVersion: 1, seed: 1, props, beats: [] }];
+	});
+	await expect(cutter(page)).toHaveCount(2);
+	const first = photo(480, 480, 30), window = frameOf(page);
+	for (const [slow, late] of [[0, 0], [0, 1200], [1200, 0]]) {
+		await page.evaluate((files) => {
+			for (const [at, input] of document.querySelectorAll<HTMLInputElement>('[data-inspector] input[type="file"]').entries()) {
+				const file = new File([new Uint8Array(files[at].bytes)], 'photo.png', { type: 'image/png' }), read = file.arrayBuffer.bind(file);
+				file.arrayBuffer = async () => { await new Promise((done) => setTimeout(done, files[at].wait)); return read(); };
+				Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+				input.dispatchEvent(new Event('change', { bubbles: true }));
+			}
+		}, [{ bytes: [...first], wait: slow }, { bytes: [...WIDE], wait: late }]);
+		await expect(page.locator('[data-inspector]').getByText('파일 확인 중')).toHaveCount(0);
+		await page.waitForTimeout(1000);
+		await expect(dialog(page)).toHaveCount(1);
+		await expect(window).toBeVisible({ timeout: 15_000 });
+		await expect(dialog(page).locator('[data-crop-result] img')).toHaveJSProperty('naturalWidth', 1200);
+		await button(dialog(page), '취소').click();
+		await expect(dialog(page)).toHaveCount(0);
+	}
+	// 읽는 동안 다른 칸의 창을 직접 열었으면 그 창이 남고, 늦게 읽힌 그림은 까닭을 남긴다
+	await page.evaluate((bytes) => {
+		const input = document.querySelector<HTMLInputElement>('[data-inspector] input[type="file"]');
+		if (!input) throw new Error('그림 칸이 없다');
+		const file = new File([new Uint8Array(bytes)], 'photo.png', { type: 'image/png' }), read = file.arrayBuffer.bind(file);
+		file.arrayBuffer = async () => { await new Promise((done) => setTimeout(done, 1500)); return read(); };
+		Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+	}, [...first]);
+	await cutter(page).nth(1).click();
+	await expect(window).toBeVisible({ timeout: 15_000 });
+	await expect(page.locator('[data-inspector]').getByText('이 그림은 넣지 않았습니다')).toHaveCount(1);
+	await expect(dialog(page)).toHaveCount(1);
+	await expect(dialog(page)).toContainText('그림 자르기');
+	await button(dialog(page), '취소').click();
+	await expect(dialog(page)).toHaveCount(0);
+	await controls.unchanged();
+});
+
 test.describe('휴대폰', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 	test('크게 확대해 보이는 부분이 작아도 가운데를 끌면 옮기고, 모서리는 바깥에서 44px 로 잡힌다', async ({ page, controls }) => {
