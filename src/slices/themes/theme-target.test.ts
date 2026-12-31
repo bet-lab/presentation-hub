@@ -947,3 +947,21 @@ it('보는 동안 사용 안 함으로 바뀐 테마는 새로 찾은 목록에�
 	expect(after.at(-1)).toContain('밤의 시야');
 	await close();
 });
+
+it.each(['missing', 'changed'])('실험에서 넘어온 후보가 사라지거나 같은 ID의 다른 판이면 대신 보이는 테마도 적용하지 않는다 · %s', async (state) => {
+	const screen = await mountScreen({
+		query: '?deck=pages&theme=night-field&large=1&candidate=' + 'a'.repeat(64),
+		onThemes: () => Response.json({
+			themes: [legacyTheme('default'), legacyTheme('paper-register'), ...(state === 'missing' ? [] : [legacyTheme('night-field')])],
+			folderTags: state === 'missing' ? [] : [{ id: 'night-field', tag: TAG }],
+			reasons: { v: 1, like: [], dislike: [] }, issues: [], decks: [{ id: 'pages', theme: 'default' }], writable: true
+		})
+	});
+	await vi.waitFor(() => expect(screen.target.querySelector('[data-apply-blocked]')?.textContent).toContain('실험에서 확인한 후보'));
+	const use = screen.target.querySelector<HTMLButtonElement>('[data-use]');
+	expect(use?.disabled).toBe(true);
+	use?.click();
+	expect(screen.puts).toEqual([]);
+	expect(screen.moves).toEqual([]);
+	await screen.close();
+});

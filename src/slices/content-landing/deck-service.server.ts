@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
-import { readCatalogFiles, readDeckFolder, readMediaFiles } from './committed-files.server.ts';
+import { readCatalogFiles, readDeckFolder, readMediaFiles, treeAt } from './committed-files.server.ts';
 import { createDeckHistory } from './deck-history.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
@@ -15,6 +15,7 @@ import { renameDeck } from './deck-rename.server.ts';
 import { createDeckUploads } from './deck-upload.server.ts';
 import { available } from './deleted-decks.server.ts';
 import { finalDeck } from './final-store.server.ts';
+import { folderTags } from './folder-removal.server.ts';
 import { isFinalId } from './final.wire.ts';
 import { validWorkspace } from './library.wire.ts';
 import type { DeckSavePorts, EditorMediaPorts, FinalPorts, RequestPorts } from './ports.ts';
@@ -220,6 +221,15 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			if (!result.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: result.issues }, {
 				status: 422, headers: responseHeaders()
 			});
+			// 목록을 다시 읽은 뒤에도 덱 저장이 차례를 기다리는 동안 후보가 교체될 수 있다.
+			const themeTag = request.headers.get('x-theme-tag');
+			if (themeTag !== null) {
+				const tree = await treeAt(await bindCheckout(writer), head);
+				const { theme } = JSON.parse(decode(result.bytes) ?? '{}');
+				if (folderTags(tree, 'themes').get(theme) !== themeTag) {
+					return refused(409, '테마가 바뀌었거나 삭제됐습니다. 다시 비교한 뒤 적용해 주세요.');
+				}
+			}
 			// 고친 덱은 언어 때문에 거절하지 않는다. 거절하면 사람이 쓴 것을 잃는다. 복제와 최종본은 원본의 테마를 그대로 이어받는다.
 			if (create && !copy && ports.themeRefusal) {
 				const { themes } = await readCatalogFiles(await bindCheckout(writer), head);

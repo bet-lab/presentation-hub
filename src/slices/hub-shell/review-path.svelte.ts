@@ -15,7 +15,7 @@ type Review = {
 const [currentReviewPath, provide] = createContext<{
 	place(place: Place | null): () => void;
 	Scope: typeof Scope;
-	manager: { attach(review: Review): () => void; open(trigger: HTMLElement): void };
+	manager: { attach(review: Review): () => void; open(trigger: HTMLElement, closed?: () => void): void };
 }>();
 export { currentReviewPath };
 
@@ -25,7 +25,7 @@ export const reviewInShell = () => getContext<{ readonly active: Review | null; 
 export function shareReviewPath(manage: () => void) {
 	let current = $state.raw<Place | null>(null);
 	let active = $state.raw<Review | null>(null);
-	let opener: HTMLElement | null = null;
+	let opener: { trigger: HTMLElement; closed?: (() => void) | undefined } | null = null;
 	provide({
 		Scope,
 		place(place) {
@@ -37,8 +37,8 @@ export function shareReviewPath(manage: () => void) {
 				active = review;
 				return () => { if (active === review) { active = null; opener = null; } };
 			},
-			open(trigger) {
-				opener = trigger;
+			open(trigger, closed) {
+				opener = { trigger, closed };
 				manage();
 			}
 		}
@@ -48,9 +48,10 @@ export function shareReviewPath(manage: () => void) {
 		refocus() {
 			const target = opener;
 			opener = null;
-			if (!target?.isConnected) return false;
-			target.focus();
-			return document.activeElement === target;
+			target?.closed?.();
+			if (!target?.trigger.isConnected) return false;
+			target.trigger.focus();
+			return document.activeElement === target.trigger;
 		}
 	});
 	return { get place() { return current; } };

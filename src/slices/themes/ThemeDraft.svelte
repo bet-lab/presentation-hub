@@ -6,8 +6,8 @@
 	import type { CandidateForm } from './theme-candidate.svelte.ts';
 	import type { ThemeSpec } from './theme-spec.client.ts';
 
-	let { spec, input, errors, notices, changed, restricted, fontMissing, change, cancel, candidate, previewReady, tag, accept, save, canOpen, open }: {
-		spec: ThemeSpec; input: Input; errors: Input; notices: Input; changed: boolean; restricted: string; fontMissing: boolean;
+	let { workspace, spec, input, errors, notices, changed, restricted, fontMissing, change, cancel, candidate, previewReady, tag, accept, save, canOpen, open }: {
+		workspace: string | null; spec: ThemeSpec; input: Input; errors: Input; notices: Input; changed: boolean; restricted: string; fontMissing: boolean;
 		candidate: CandidateForm; previewReady: boolean; canOpen: boolean; tag: string | null;
 		accept(): void; save(): void; open(id: string): void;
 		change(name: DraftName, text?: string): void; cancel(): void;
@@ -28,7 +28,7 @@
 	{#if restricted}<p class="text-muted-foreground">{restricted}</p>{/if}
 	{#if form.saved}
 		<div class="flex flex-wrap items-center justify-between gap-2">
-			<p role="status" class="min-w-0 wrap-anywhere">‘{form.name}’ 후보를 저장했습니다.</p>
+			<p role="status" class="min-w-0 wrap-anywhere">{workspace ? '‘' + workspace + '’ 실험' : '라이브'}에 ‘{form.name}’ 후보를 저장했습니다.</p>
 			<Button class="[@media(hover:none)]:min-h-11" disabled={!canOpen} onclick={() => open(form.saved)}>후보 열기</Button>
 		</div>
 	{:else if !restricted || form.id || form.name || form.problem}

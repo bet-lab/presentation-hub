@@ -172,6 +172,7 @@ export type WatchPicture = (image: HTMLImageElement, src: string) => () => void;
 
 export type Directory = { sets: { id: string; name: string }[] };
 export type PageProps<Book extends Directory> = {
+	manage?: (trigger: HTMLElement, closed: () => void) => void;
 	eventsUrl: string; query: string; move: (search: `?${string}`) => Promise<void>;
 	generation: { id: string | null; scenes: string[]; themeErrors: { theme: string; message: string }[]; themeStyles: Record<string, string> } | null;
 	pending: boolean; refresh: () => Promise<void>; openEditor: OpenEditor;
