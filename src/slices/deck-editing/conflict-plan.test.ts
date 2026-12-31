@@ -245,13 +245,13 @@ it('덱 전체 글자 선택에는 읽을 수 있는 크기와 기본값 복귀�
 });
 
 it('구역·발표 구성·바닥글 충돌에는 두 쪽의 이름과 값을 적는다', () => {
-	const value = (name: string) => deck([], {
+	const value = (name: string) => deck([slide('a', '결론')], {
 		sections: [{ id: 'a', name }, { id: 'b', name: '끝' }], runs: [{ id: 'r', name, segments: ['a'] }], footer: { text: name, date: '겨울' }
 	});
 	const plan = planConflict(deck([]), value('하나'), value('둘'), code);
 	expect(plan.choices).toMatchObject([
 		{ label: '구역', mineValue: '하나, 끝', theirsValue: '둘, 끝' },
-		{ label: '발표 구성', mineValue: '하나', theirsValue: '둘' },
+		{ label: '발표 구성', mineValue: '하나 (1번 결론)', theirsValue: '둘 (1번 결론)' },
 		{ label: '바닥글', mineValue: '하나 · 겨울', theirsValue: '둘 · 겨울' }
 	]);
 });
@@ -277,4 +277,17 @@ describe('발표 제외와 다른 곳의 편집', () => {
 			}
 		});
 	}
+});
+
+it('한 발표 구성의 순서가 충돌해도 나머지 두 구성에 한 편집은 양쪽에 남긴다', () => {
+	const runs = ['공통', '왼쪽', '오른쪽'].map(name => ({ id: name, name, segments: ['a'] }));
+	const base = deck([slide('a'), slide('b')], { runs });
+	const left = { ...runs[1], name: '요약' };
+	const right = { ...runs[2], name: '상세' };
+	const mine = { ...base, runs: [{ ...runs[0], segments: ['b', 'a'] }, left, runs[2]] };
+	const theirs = { ...base, runs: [{ ...runs[0], segments: ['a', 'b'] }, runs[1], right] };
+	const plan = planConflict(base, mine, theirs, code);
+	expect(plan.choices).toHaveLength(1);
+	expect(choose(plan, 'mine')?.runs).toEqual([mine.runs[0], left, right]);
+	expect(choose(plan, 'theirs')?.runs).toEqual([theirs.runs[0], left, right]);
 });

@@ -75,6 +75,7 @@ export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: st
 
 export type StageSource = {
 	sourceStops?: readonly number[];
+	fallbackStops?: readonly [number, number][];
 	state(): StageSnapshot;
 	onCommand(c: StageOrder): void;
 };
@@ -129,11 +130,16 @@ const withoutHash = (href: string): string => {
 };
 
 /** 서버가 확인해 연 두 문서만 첫 판의 조건을 소진한다. 다시 열 때도 저장본과 다른 작업 파일은 열지 않는다. */
-function enteredSavedPage(win: LinkWindow) {
+function enteredSavedPage(win: LinkWindow, presenter?: string) {
 	const url = new URL(win.location.href);
-	if (!['http:', 'https:'].includes(url.protocol) || !url.searchParams.has('saved')) return;
-	url.searchParams.delete('saved');
-	url.searchParams.set('source', 'saved');
+	if (!['http:', 'https:'].includes(url.protocol)) return;
+	const order = presenter && new URL(presenter, url).searchParams.get('order');
+	if (!url.searchParams.has('saved') && !order) return;
+	if (order) url.searchParams.set('order', order);
+	if (url.searchParams.has('saved')) {
+		url.searchParams.delete('saved');
+		url.searchParams.set('source', 'saved');
+	}
 	try {
 		win.history.replaceState(null, '', url.href);
 	} catch {
@@ -163,12 +169,15 @@ const INERT_STAGE: StageHandle = {
 export function startStageLink(win: LinkWindow, o: StageSource, presenter: string | null = null, input: string | null = null): StageHandle {
 	const role = parseHash(win.location.hash);
 	if (role instanceof PresenterRole && presenter === null) return INERT_STAGE;
-	if (presenter !== null) enteredSavedPage(win);
+	if (presenter !== null) enteredSavedPage(win, presenter);
 	let token = role instanceof StageRole ? role.token : SessionToken.random();
 	// 옛 발표자 창이 넘긴 shown=1만 발표 순번이다. 새 주소와 상태는 파일의 정지 자리를 쓴다.
 	const originalAt = (at: StopIndex) => StopIndex.parse(o.sourceStops?.[at.value] ?? at.value);
 	const address = (at: number) => {
 		if (!o.sourceStops || win.location.hash.split('&').includes('shown=1')) return at;
+		const exact = o.sourceStops.indexOf(at);
+		if (exact >= 0) return exact;
+		if (new URL(win.location.href).searchParams.get('run')) return o.fallbackStops?.find(([old]) => old === at)?.[1] ?? 0;
 		const next = o.sourceStops.findIndex((stop) => stop >= at);
 		return next < 0 ? Math.max(0, o.sourceStops.length - 1) : next;
 	};

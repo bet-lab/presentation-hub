@@ -2,7 +2,7 @@
 // 라이브는 내용 뿌리 하나를 감시 빌드한다. 작업 공간(/w/<이름>/)은 문(workspaces 의 WorkspaceGate)이 이름을 워크트리 경로로 풀어
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 문이 돌려준 이름과 경로로 풀의 세대를 잇는다.
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
-import { openBakeDeck, openDeckWithMedia, openPdfDeck } from '../open-deck.server.ts';
+import { openBakeDeck, openDeckWithMedia, openPdfDeck, openPresentation } from '../open-deck.server.ts';
 import { openVersionWithMedia } from '../deck-version.server.ts';
 import { openLookWithMedia } from '../look-picture.server.ts';
 import { requestApi } from '../requests.server.ts';
@@ -28,7 +28,7 @@ import { specimenDeck, specimenPictures } from '../../slices/themes/index.server
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
 	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck,
-	missingSavedPresenter, presentIfSaved, withSavedPresentation, type PresentationQuery, type SavedPresentation
+	missingSavedPresenter, presentIfSaved, runInput, runPage, runAddress, withRun, type RunAddress, withSavedPresentation, type PresentationQuery, type SavedPresentation
 } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, listSlides, openDeck } from '../decks.server.ts';
 import { readLibrary } from '../library.server.ts';
@@ -105,7 +105,7 @@ import {
 type DeckPageInput = {
 	contentRoot: string; generations: GenerationsJson; id: string; shelf: MediaShelf; base: string; workspace?: string;
 	copy?: { name: string; text: string; originals: string[] };
-	saved?: SavedPresentation;
+	saved?: SavedPresentation; address?: RunAddress;
 	frozen?: { root: string; commit: string };
 };
 
@@ -114,7 +114,7 @@ const liveDeckBase = (id: string): string => `/decks/${encodeURIComponent(id)}`;
 const workspaceDeckBase = (name: string, id: string): string => `/w/${encodeURIComponent(name)}/decks/${encodeURIComponent(id)}`;
 
 const deckInput = (o: DeckPageInput) => ({
-	contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations), text: o.copy?.text, originals: o.copy?.originals
+	contentRoot: o.contentRoot, id: o.id, scenes: sceneMetasOf(o.generations), text: o.copy?.text, originals: o.copy?.originals, page: o.base, address: o.address
 });
 
 /**
@@ -141,6 +141,17 @@ const silentHtml = async (html: Uint8Array) => (await import('../../slices/bake/
 const derivedInput = (o: DeckPageInput): DocumentInput =>
 	async (_, deck) => ({ derived: await o.shelf.derived({ contentRoot: o.contentRoot, uses: deck.uses }) });
 
+function presentationInput<T extends Awaited<ReturnType<DocumentInput>>>(
+	o: DeckPageInput, ask: boolean, read: (...args: Parameters<DocumentInput>) => Promise<T>
+) {
+	return o.shelf.openHeld(async () => {
+		const result = await openPresentation(deckInput(o), ask);
+		const { deck, all } = result;
+		const source = await runInput(await read(o.generations, deck), () => read(o.generations, all()), result.address);
+		return { ...result, source, uses: deck.held, derived: source.derived };
+	});
+}
+
 /**
  * 발표 주소(/decks/<id>/present)의 문서. 404·503 과 오류를 실은 문서의 갈림은 stage-build 의 presentDocument 가 한다.
  * 라이브 문서는 덱을 한 번만 열고 그 입력 판과 함께 고른 파생본을 쓴다. 작업 공간은 입력 판이 없다.
@@ -149,21 +160,17 @@ export async function present(
 	o: DeckPageInput,
 	documentInput: DocumentInput = derivedInput(o)
 ): Promise<Response> {
-	const { deck, source } = await o.shelf.openHeld(async () => {
-		const deck = await openBakeDeck(deckInput(o));
-		const source = await documentInput(o.generations, deck);
-		return { deck, source, uses: deck.held, derived: source.derived };
-	});
+	const { deck, source, address, choice, tag } = await presentationInput(o, true, documentInput);
 	const presenter = withCopy(`${o.base}/presenter`, o.copy?.name);
 	const references = deckReferences(deck.opened, sceneMetasOf(o.generations), { page: `${o.base}/edit`, workspace: o.workspace });
 	const requests = {
 		...slideRequests(o.id, o.workspace),
 		pictures: requestPictures(deck.opened, drawingNames(o.generations))
 	};
-	return presentIfSaved(o.saved, deck.tag, () => presentationTag(o), (query) => presentDocument({
+	return presentIfSaved(o.saved, tag, () => presentationTag(o), (query) => presentDocument({
 		generations: o.generations, opened: deck.opened, presenterDeck: deck.presenter,
-		presenter: presenter + query, references, requests, ...source
-	}));
+		presenter: withRun(presenter + query, address), references, requests, ...source
+	}), choice);
 }
 
 /**
@@ -176,16 +183,12 @@ export async function presenter(
 	head = false
 ): Promise<Response> {
 	// 카드는 이 판을 나중에 다시 읽는다. 그 사이 덱이 바뀌어도 처음 연 매체가 남아야 한다.
-	const { deck, source } = await o.shelf.openHeld(async () => {
-		const deck = await openBakeDeck(deckInput(o));
-		const source = await documentInput(o.generations, deck);
-		return { deck, source, uses: deck.held, derived: source.derived };
-	});
-	return presentIfSaved(o.saved, deck.tag, () => presentationTag(o), () => presenterDocument({
-		generations: o.generations, opened: deck.opened, deck: deck.presenter, tag: deck.tag, frame: withCopy(`${o.base}/card`, o.copy?.name),
+	const { deck, source, address, choice, tag } = await presentationInput(o, false, documentInput);
+	return presentIfSaved(o.saved, tag, () => presentationTag(o), () => presenterDocument({
+		generations: o.generations, opened: deck.opened, deck: deck.presenter, tag: deck.tag, frame: withRun(withCopy(`${o.base}/card`, o.copy?.name), address),
 		requestPictures: () => requestPictures(deck.opened, drawingNames(o.generations)),
-		thumbnails: { id: o.id, path: `${o.base}/thumbnails`, copy: o.copy?.name }, source, head
-	}));
+		thumbnails: { ...address, id: o.id, path: `${o.base}/thumbnails`, copy: o.copy?.name }, source, head
+	}), choice);
 }
 
 /** 덱 카드의 문서(/decks/<id>/card). 발표 주소와 같은 갈림으로 capture 모드의 문서를 낸다(stage-build 의 cardDocument) */
@@ -223,7 +226,7 @@ export type HubApp = {
 	/** 발표 주소의 문서. id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
 	present(id: string, query: PresentationQuery, move: (id: string) => never): Promise<Response>;
 	/** 발표자가 열었던 판의 카드. input을 생략한 주소는 지금 덱을 연다. */
-	card(id: string, inputs: string[], copy: string | null): Promise<Response>;
+	card(id: string, inputs: string[], copy: string | null, query?: URLSearchParams): Promise<Response>;
 	/** null은 견본 전용 주소다. 내용 덱은 id로 읽는다. */
 	capture(id: string | null, query: URLSearchParams, view: 'capture' | 'stops'): Promise<Response>;
 	/** 발표자 보기의 문서(presenter 모드). id 는 주소의 덱 id 다. 첫 빌드가 끝날 때까지 기다린다 */
@@ -275,7 +278,7 @@ export type HubApp = {
 	/** 작업 공간의 발표 주소의 문서. 그 워크트리의 덱을 그 작업 공간의 세대로 연다 */
 	workspacePresent(name: string, id: string, query: PresentationQuery): Promise<Response>;
 	/** 작업 공간의 덱 카드의 문서 */
-	workspaceCard(name: string, id: string, copy: string | null): Promise<Response>;
+	workspaceCard(name: string, id: string, copy: PresentationQuery): Promise<Response>;
 	/** 작업 공간의 캡처 문서. 덱과 주소에서 고른 테마 모두 그 작업 공간의 세대로 검사한다 */
 	workspaceCapture(name: string, id: string | null, query: URLSearchParams, view: 'capture' | 'stops'): Promise<Response>;
 	/** 작업 공간의 발표자 보기의 문서 */
@@ -502,9 +505,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	const saved: FindCopy = async () => undefined;
 	/** find 는 덱 파일 대신 열 발표 사본을 준다. 전체 보기의 그림만 쓴다. */
 	const comparison = (
-		contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout = contentRoot, find = saved
+		contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout = contentRoot, find = saved, query = new URLSearchParams(), workspace?: string
 	): ComparisonPorts => ({
-		open: async (id) => openDeckWithMedia({ ...await find(id), contentRoot, id, scenes }, shelf),
+		open: async (id) => openDeckWithMedia({ ...await find(id), contentRoot, id, scenes, address: runAddress(query), page: runPage(id, workspace) }, shelf),
 		openVersion: (id, commit) => openVersionWithMedia({ checkout, contentRoot, id, commit, scenes }, shelf),
 		specimen: (height, language) => openDeckText(specimenDeck(height, media.refs, language), scenes),
 		expand: (deck) => expandDeck(deck, scenes)
@@ -514,8 +517,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	/** 발표 사본의 그림은 문서와 같이 반영이 끝나기를 기다리지 않는다. */
 	const pictureSnapshot = ({ url }: Request): Snapshot => (use) =>
 		read((snapshot) => use(snapshot, contentRoot), !new URL(url).searchParams.has('copy'));
-	const thumbnailPorts = (contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout?: string, find?: FindCopy) => ({
-		...comparison(contentRoot, scenes, checkout, find),
+	const thumbnailPorts = (contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout?: string, find?: FindCopy, query?: URLSearchParams, workspace?: string) => ({
+		...comparison(contentRoot, scenes, checkout, find, query, workspace),
 		preview: previewDeck,
 		hashes: (segment: Parameters<typeof segmentMediaUses>[0][number]) =>
 			segmentMediaUses([segment], scenes).map(({ ref }) => ref.slice('media:'.length)),
@@ -527,7 +530,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	): ReadThumbnail => (document) => withSnapshot((snapshot, contentRoot) => {
 		const query = new URL(request.url).searchParams;
 		return thumbnailSource(snapshot, target, query, document, thumbnailPorts(
-			contentRoot, sceneMetasOf(snapshot), checkout, (id) => copyOf(id, query.get('copy'), workspace)
+			contentRoot, sceneMetasOf(snapshot), checkout, (id) => copyOf(id, query.get('copy'), workspace), query, workspace
 		));
 	});
 	/** 최종본에 함께 넣을 첫 정지 자리의 그림. 덱 목록의 썸네일과 같은 바이트다 */
@@ -555,8 +558,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	};
 	const readWorkspacePage = (
 		name: string, id: string, query: PresentationQuery, use: (page: DeckPageInput) => Promise<Response>
-	) => withSavedPresentation(query, (copy, saved) => readWorkspace(name, async (input) =>
-		use({ ...input, id, base: workspaceDeckBase(name, id), workspace: name, copy: await copyOf(id, copy, name), saved })));
+	) => withSavedPresentation(query, (copy, saved, address) => readWorkspace(name, async (input) =>
+		use({ ...input, id, base: workspaceDeckBase(name, id), workspace: name, copy: await copyOf(id, copy, name), saved, address })));
 	/** 작업 공간을 열고, 파일을 읽지 않는 화면에 지금 세대만 준다. */
 	const openWorkspace = async (name: string): Promise<{ name: string; generations: GenerationsJson }> => {
 		const opened = await requireWorkspace(gate, name);
@@ -597,19 +600,20 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				at,
 				notFound: () => error(404, 'Not Found')
 			})),
-		present: (id, query, move) => withSavedPresentation(query, async (copy, saved) =>
-			followRename(contentRoot, id, await readPage(id, await copyOf(id, copy), (page, input) => present({ ...page, saved }, input)),
+		present: (id, query, move) => withSavedPresentation(query, async (copy, saved, address) =>
+			followRename(contentRoot, id, await readPage(id, await copyOf(id, copy), (page, input) => present({ ...page, saved, address }, input)),
 				{ gone: ({ status }) => status === 404, move })),
-		card: async (id, inputs, name) => {
+		card: async (id, inputs, name, query = new URLSearchParams()) => {
+			const address = runAddress(query);
 			const copy = await copyOf(id, name);
-			return cards.serve(withCopy(`${liveDeckBase(id)}/card`, name), inputs, () => readPage(id, copy, card), copy !== undefined);
+			return cards.serve(withRun(withCopy(`${liveDeckBase(id)}/card`, name), address), inputs, () => readPage(id, copy, page => card({ ...page, address })), copy !== undefined);
 		},
 		capture: (id, query, view) => read((generations) =>
 			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations)))),
-		presenter: (id, query, head, move) => withSavedPresentation(query, async (copy, saved) =>
+		presenter: (id, query, head, move) => withSavedPresentation(query, async (copy, saved, address) =>
 			followRename(contentRoot, id, await readPage(id, await copyOf(id, copy), (page, input) =>
-				presenter({ ...page, saved }, async (generation, deck) => ({ ...await input(generation, deck), cards }), head)),
-				{ gone: (answer) => missingSavedPresenter(saved, answer), move })),
+				presenter({ ...page, saved, address }, async (generation, deck) => ({ ...await input(generation, deck), cards }), head)),
+				{ gone: (answer) => missingSavedPresenter(saved, answer, address), move })),
 		decks: () => live.read((active) => active.decks()),
 		slides: () => slideResponse(notifier.revision(), read((generations) =>
 			listSlides({ contentRoot, scenes: sceneMetasOf(generations), generation: generations.generation?.manifest.id }))),
@@ -639,7 +643,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		workspacePresent: (name, id, copy) => readWorkspacePage(name, id, copy, (page) => present(page)),
 		workspaceCard: (name, id, copy) => readWorkspacePage(name, id, copy, card),
 		workspaceCapture: (name, id, query, view) => readWorkspace(name, ({ generations, contentRoot }, checkout) =>
-			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations), checkout))),
+			comparisonResponse(generations, id, query, view, comparison(contentRoot, sceneMetasOf(generations), checkout, saved, query, name))),
 		workspacePresenter: (name, id, copy, head) => readWorkspacePage(name, id, copy, (page) => presenter(page, undefined, head)),
 		workspaceEvents: (name) => pool.events({ name }),
 		closeStreams: () => {

@@ -77,7 +77,7 @@ describe('발표 문서가 실제로 연 저장본', () => {
 		}
 	});
 
-	it.each(['saved=', 'saved=x', 'saved=' + saved.toUpperCase(), condition + '&saved=' + saved, condition + '&copy=', 'copy=x&saved=' + saved,
+	it.each(['run=a&run=b', 'order=old', 'run=&order=old', 'run=a&order=old&order=new', 'saved=', 'saved=x', 'saved=' + saved.toUpperCase(), condition + '&saved=' + saved, condition + '&copy=', 'copy=x&saved=' + saved,
 		condition + '&source=saved', latest + '&source=saved', latest + '&copy=x', latest + '&saved='])(
 		'잘못된 조건이거나 사본과 섞이면 덱이나 사본을 읽기 전에 막는다 (%s)', async (query) => {
 			const open = vi.fn(async () => new Response());

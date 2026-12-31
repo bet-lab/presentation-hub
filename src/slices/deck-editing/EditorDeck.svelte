@@ -79,7 +79,7 @@
 			chooseBoxes: (indexes) => canvas?.chooseBoxes(indexes)
 		},
 		overview: () => spread && grid ? grid : null,
-		fromHere: () => panels?.fromHere(),
+		fromHere: current => panels?.fromHere(current),
 		insert() {
 			spread = false;
 			panels?.showOutline();

@@ -782,7 +782,7 @@ const warningJson = (warning: DeckWarning): DeckIssueJson => {
 
 // ---------- 읽기 ----------
 
-export type ReadDeckResult = { ok: true; deck: ReadDeckJson; warnings: DeckIssueJson[]; sourceIndices?: number[]; sourceStops?: number[] } | { ok: false; errors: DeckIssueJson[]; unsupported?: true };
+export type ReadDeckResult = { ok: true; deck: ReadDeckJson; warnings: DeckIssueJson[]; sourceIndices?: number[]; sourceStops?: number[]; fallbackStops?: [number, number][] } | { ok: false; errors: DeckIssueJson[]; unsupported?: true };
 
 // 결함이 아주 많을 수 있어 인자로 펼치지 않고 배열로 받는다
 const rejected = (errors: DeckIssueJson[]): ReadDeckResult => ({ ok: false, errors });

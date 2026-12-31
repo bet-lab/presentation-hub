@@ -1,5 +1,5 @@
 // 슬라이드 쇼는 누른 순간의 편집본을, 발표 준비는 고른 판을 새 탭에서 연다.
-import { ALL_SKIPPED, originalStops, outputDeck } from './output.client.ts';
+import { ALL_SKIPPED, EMPTY_RUN, originalStops, outputDeck, runAddressOf } from './output.client.ts';
 import { resolve } from '$app/paths';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
@@ -75,11 +75,11 @@ export function startGuidance(index: number, start: number, title: string) {
 }
 
 /** 구간을 옮기거나 앞에 멈춤점을 넣었어도 원래 구간과 시각을 찾고, 저장본에 없으면 다른 장면으로 대신하지 않는다. */
-export function presentPlace({ deck, generation, target }: Place, saved?: DeckJson) {
+export function presentPlace({ deck, generation, target }: Place, saved?: DeckJson, run?: string) {
 	const source = saved ?? deck;
-	const { rows } = segmentRows({ deck: outputDeck(source), generation });
+	const { rows } = segmentRows({ deck: outputDeck(source, run), generation });
 	const index = source.segments.findIndex((row) => row.id === target?.segment);
-	if (source.segments[index]?.skip) {
+	if (!run && source.segments[index]?.skip) {
 		const to = startFrom(source.segments, index);
 		const start = rows.find((row) => row.id === source.segments[to]?.id);
 		if (!start) return null;
@@ -104,13 +104,15 @@ export function presentPlace({ deck, generation, target }: Place, saved?: DeckJs
 }
 
 /** 발표 문서는 토큰이 있어야 자리를 읽는다. 연 창끼리 이어지지 않게 열 때마다 새로 짓는다. */
-export function presentUrl(id: string, workspace: string | undefined, at: number, source?: { copy: string } | { tag: string }) {
+export function presentUrl(id: string, workspace: string | undefined, at: number, source?: { copy: string } | { tag: string }, run?: string) {
 	const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 	const query = !source ? '' : 'copy' in source ? `?copy=${source.copy}` as const : `?saved=${source.tag.slice(1, -1)}` as const;
 	const hash = `${query}#s=${token}&at=${at}` as const;
 	const path = workspace === undefined ? resolve(`/decks/[id]/present${hash}`, { id }) :
 		resolve(`/w/[name]/decks/[id]/present${hash}`, { name: workspace, id });
-	return new URL(path, location.href).href;
+	const url = new URL(path, location.href);
+	if (run !== undefined) url.searchParams.set('run', run);
+	return url.href;
 }
 
 /**
@@ -120,7 +122,7 @@ export function presentUrl(id: string, workspace: string | undefined, at: number
 export async function openPresent(
 	{ current, presentCopy, notify }: { current(): Shown } & Pick<EditorActions, 'presentCopy' | 'notify'>, from: 'here' | 'start',
 	open: (url: string, target: string, features?: string) => Tab | null = (...request) => window.open(...request),
-	prepared?: { source: SavedSource | 'working'; signal: AbortSignal; request?: typeof fetch }
+	prepared?: { run?: string; source: SavedSource | 'working'; signal: AbortSignal; request?: typeof fetch }
 ) {
 	if (prepared?.signal.aborted) return;
 	const view = current();
@@ -131,12 +133,15 @@ export async function openPresent(
 	if (saved && !saved.deck.segments.length) return notify('저장본에 슬라이드가 없습니다.');
 	if (!saved && !deck.segments.length) return notify('슬라이드가 없어 발표를 열지 않았습니다.');
 	const source = saved?.deck ?? deck;
-	const output = outputDeck(source);
-	if (!output.segments.length) return notify(ALL_SKIPPED);
+	const run = prepared?.run;
+	const output = outputDeck(source, run);
+	if (!output.segments.length) return notify(run ? EMPTY_RUN : ALL_SKIPPED);
+	const warning = run && runAddressOf(source, output).warning;
+	if (warning) return notify(warning);
 	if (prepared?.source === 'working' && savedTag) return notify('편집본이 저장됐습니다. 저장본을 다시 확인하세요.');
-	const shown = from === 'start' ? 0 : saved ? presentPlace(view, saved.deck)?.at : stopAt(view);
+	const shown = from === 'start' ? 0 : saved || run ? presentPlace(view, saved?.deck, run)?.at : stopAt(view);
 	if (shown === undefined) return notify(MISSING_PLACE);
-	const at = output === source ? shown : originalStops(source)[shown];
+	const at = output === source ? shown : originalStops(source, output)[shown];
 	if (!prepared && savedTag) {
 		open(presentUrl(deck.id, view.workspace, at), '_blank', 'noopener');
 		return true;
@@ -161,7 +166,7 @@ export async function openPresent(
 				cancel();
 				return notify(issue);
 			}
-			tab.location.replace(presentUrl(deck.id, view.workspace, at, saved));
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, saved, run));
 		} else {
 			const limit = AbortSignal.timeout(WAIT_MS);
 			const result = await presentCopy(prepared ? AbortSignal.any([limit, prepared.signal]) : limit);
@@ -170,7 +175,7 @@ export async function openPresent(
 				cancel();
 				return notify(result.message);
 			}
-			tab.location.replace(presentUrl(deck.id, view.workspace, at, result));
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, result, run));
 			releaseCopy(tab, result.copy, () => current().savedTag !== null);
 		}
 		return true;
@@ -195,7 +200,11 @@ function releaseCopy(tab: Tab, copy: string, saved: () => boolean) {
 			// 문서가 오기 전에는 아직 빈 탭의 주소다
 			if (!tab.closed && (!saved() || tab.location.href === 'about:blank')) return;
 			const { pathname, search, hash } = tab.location;
-			if (!tab.closed && search === '?copy=' + copy) tab.history.replaceState(null, '', pathname + hash);
+			const params = new URLSearchParams(search);
+			if (!tab.closed && params.get('copy') === copy) {
+				params.delete('copy');
+				tab.history.replaceState(null, '', pathname + (params.size ? '?' + params : '') + hash);
+			}
 		} catch {
 			// 그 탭에서 다른 사이트로 옮겨 갔다
 		}

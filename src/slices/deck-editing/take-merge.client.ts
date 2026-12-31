@@ -1,12 +1,29 @@
 // 여러 구간을 한 구간의 버전으로 합치고, 버전 하나를 다시 구간으로 꺼낸다. 비슷한 슬라이드가 버전이 아니라 따로따로 남은 덱을 사람이
 // 고른 대로 묶는 데 쓴다. 모두 순수 함수이고 받은 값을 바꾸지 않는다. 화면과 명령이 함께 쓴다.
-import type { SegmentJson, TakeJson } from './format.wire.ts';
+import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
 import { kept, labelOf, lookOf, takesOf, withTakes, written, type TakeCode } from './takes.client.ts';
 
 /** gone은 그 구간이 없다는, linked는 이어진 구간(part)이라 버전을 둘 수 없다는, few는 합칠 구간이 둘보다 적다는 뜻이다 */
 export type MergeRefusal = { refused: 'gone' | 'linked' | 'few'; segment: string };
 /** in-use는 쓰고 있는 버전, undrawable은 지금 그릴 수 없는 버전, repeated는 그 id의 구간이 이미 있다는 뜻이다 */
 export type SplitRefusal = { refused: 'gone' | 'in-use' | 'undrawable' | 'repeated'; segment: string };
+
+/** 합친 슬라이드는 남은 장을 가리킨다. 그 장이 이미 있으면 원래 자리를 지킨다. */
+export function mergedRuns(deck: DeckJson, into: string, ids: readonly string[]): DeckJson {
+	if (!deck.runs) return deck;
+	const merged = new Set(ids);
+	const runs = deck.runs.map(run => {
+		let included = run.segments.includes(into);
+		const segments = run.segments.flatMap(id => {
+			if (id === into || !merged.has(id)) return [id];
+			if (included) return [];
+			included = true;
+			return [into];
+		});
+		return { ...run, segments };
+	});
+	return { ...deck, runs };
+}
 
 type Row = { home: string; take: TakeJson };
 

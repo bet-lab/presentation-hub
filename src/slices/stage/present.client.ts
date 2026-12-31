@@ -323,7 +323,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			forgotten: () => o.capture.forgotten()
 		},
 		linkSource: {
-			...(stops && { sourceStops: stops.values }), state,
+			...(stops && { sourceStops: stops.values, fallbackStops: stops.fallback }), state,
 			onCommand: (order) => {
 				if (!presenting || !started) return;
 				awake?.renew();

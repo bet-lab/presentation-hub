@@ -194,7 +194,7 @@ export type LinkOrderJson = {
 };
 
 /** 무대가 내는 면: 지금 자리를 읽게 하고 명령을 받는다 */
-export type LinkSource = { sourceStops?: readonly number[]; state(): LinkSnapshotJson; onCommand(order: LinkOrderJson): void };
+export type LinkSource = { sourceStops?: readonly number[]; fallbackStops?: readonly [number, number][]; state(): LinkSnapshotJson; onCommand(order: LinkOrderJson): void };
 
 /** 주소의 해시에 토큰과 지금 자리를 적는다(presenter-link 의 remember) */
 export type RememberPlace = () => void;

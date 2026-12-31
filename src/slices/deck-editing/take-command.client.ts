@@ -11,7 +11,7 @@ import type { DeckJson, LookJson, SegmentJson, TakeJson } from './format.wire.ts
 import type { SceneMetaListJson } from './ports.ts';
 import { refused, rewritten, wrong, type DeckText, type Refused } from './segment-command.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
-import { mergeSegments, splitId, splitTake } from './take-merge.client.ts';
+import { mergedRuns, mergeSegments, splitId, splitTake } from './take-merge.client.ts';
 import { addTake, isPinned, keepTake, labelTake, lookOf, partnersOf, removeTakes, usedId, useTakes, type TakeAt } from './takes.client.ts';
 
 /** 장면 이름과, 묶이지 않은 이름의 코드가 있던 커밋. at 이 없으면 작업 사본의 지금 코드다 */
@@ -108,8 +108,8 @@ const write = (file: File, deck: DeckJson, segments: readonly SegmentJson[]): Wr
 	writeAll(file, deck, deck.segments.map((row) => segments.find(({ id }) => id === row.id) ?? row));
 
 /** 덱의 구간을 통째로 바꿔 저장할 수 있는 글로 만든다 */
-function writeAll({ scenes }: File, deck: DeckJson, segments: SegmentJson[]): Written | Refused {
-	const done = rewritten(deck, { ...deck, segments });
+function writeAll({ scenes }: File, deck: DeckJson, segments: SegmentJson[], settings = deck): Written | Refused {
+	const done = rewritten(deck, { ...settings, segments });
 	if (!done.ok) return done;
 	const checked = openDeckText({ id: deck.id, text: done.text }, scenes);
 	const [first] = checked.ok ? [] : checked.errors;
@@ -427,7 +427,7 @@ export async function mergeSegmentTakes(
 	const commits = new Map(all.rows.map(({ id, commit }) => [id, commit]));
 	const next = mergeSegments(deck.segments, into, ids, today, ({ id }) => commits.get(id) ?? null);
 	if ('refused' in next) return wrong(deck.id);
-	const done = writeAll(file, deck, next);
+	const done = writeAll(file, deck, next, mergedRuns(deck, into, ids));
 	return done.ok ? {
 		...done, places: all.rows.map(({ place }) => place), takes: refsOf(next).flatMap(({ ref }) => ref.segment.id === into ? [ref] : [])
 	} : done;

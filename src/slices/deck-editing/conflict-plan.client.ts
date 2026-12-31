@@ -1,6 +1,7 @@
 /** 편집 중 갈라진 세 판에서 사람이 고를 구간과 덱 설정을 찾는다. */
+import { segmentTitle } from './segment-title.wire.ts';
 import { settingName } from './deck-difference.wire.ts';
-import { compareForMerge, connected, pick } from './deck-merge.client.ts';
+import { compareForMerge, connected, mergeRuns, pick } from './deck-merge.client.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { kept, labelOf, lookOf, usedId, useTakes, type TakeCode } from './takes.client.ts';
@@ -92,7 +93,12 @@ function settingValue(deck: DeckJson, key: string) {
 	if (key === 'canvas') return deck.canvas.w + ' × ' + deck.canvas.h;
 	if (key === 'pageFrame') return deck.pageFrame ? '표시' : '숨김';
 	if (key === 'language') return deck.language ? { ko: '한국어', en: '영어', mixed: '혼합' }[deck.language] : '없음';
-	if (key === 'sections' || key === 'runs') return deck[key]?.map(({ name }) => name).join(', ') ?? '없음';
+	if (key === 'runs') {
+		const names = new Map(deck.segments.map((row, at) => [row.id, (at + 1) + '번 ' + segmentTitle(row, undefined)]));
+		return deck.runs?.map(({ name, segments }) =>
+			name + ' (' + segments.map(id => names.get(id) ?? '삭제된 슬라이드').join(', ') + ')').join(' · ') ?? '없음';
+	}
+	if (key === 'sections') return deck[key]?.map(({ name }) => name).join(', ') ?? '없음';
 	if (key === 'footer') return [deck.footer?.text, deck.footer?.date].filter(Boolean).join(' · ') || '없음';
 	if (key === 'type') {
 		const { scale, title, body } = deck.type ?? {};
@@ -109,6 +115,9 @@ function settingValue(deck: DeckJson, key: string) {
  * 모든 항목을 고른 뒤에도 호출자가 지금 세대의 장면과 덱 규칙으로 결과를 검사해야 한다.
  */
 export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, code: TakeCode): MergePlan {
+	const runs = mergeRuns(base, mine, theirs);
+	mine = { ...mine, runs: runs.mine };
+	theirs = { ...theirs, runs: runs.theirs };
 	const decks = [base, mine, theirs];
 	if (decks.some((deck) => deck.id !== base.id || deck.v !== base.v)) return blocked('서로 다른 덱은 합칠 수 없습니다.');
 	const { was, here, there, groups, overlaps, canvas, fonts, moved, gone, order, arrange } = compareForMerge(base, mine, theirs);

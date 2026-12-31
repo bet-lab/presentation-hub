@@ -61,3 +61,33 @@ it('제외 때문에 첫 장이 된 모핑만 풀고 제외한 장의 한 장 �
 	expect(previewDeckFor(deck, 'b')).toMatchObject({ pageFrame: true, segments: [{ skip: true }] });
 	expect(outputDeck({ ...deck, segments: [morph, abc.segments[1]] }).segments[0].enter).toEqual(morph.enter);
 });
+
+it('구성 순서로 원본의 번호와 멈춤점을 옮기고 지운 장과 제외한 장은 건너뛴다', () => {
+	const deck = { ...abc, runs: [{ id: 'r', name: '요약', segments: ['c', 'gone', 'b', 'a'] }] };
+	expect(forOutput({ ok: true, deck, warnings: [] }, 'r')).toMatchObject({
+		ok: true, sourceIndices: [2, 0], sourceStops: [4, 0], deck: { segments: [segment('c'), segment('a')] }
+	});
+	expect(outputDeck(deck, 'gone').segments).toEqual([]);
+	expect(outputDeck(deck).segments.map(row => row.id)).toEqual(['a', 'c']);
+	const restored = structuredClone(deck);
+	delete restored.segments[1].skip;
+	expect(forOutput({ ok: true, deck: restored, warnings: [] }, 'r')).toMatchObject({ sourceStops: [4, 1, 2, 3, 0] });
+});
+
+it('앞 장이 바뀐 이어 가기는 새로 시작하고 그 뒤에 붙은 원래 짝만 이어 간다', () => {
+	const deck = { ...abc, segments: ['a', 'b', 'c'].map(id => ({ ...segment(id), part: 'p', enter: { kind: 'continue' } })),
+		runs: [{ id: 'r', name: '상세', segments: ['b', 'c', 'a'] }] };
+	const [b, c, a] = outputDeck(deck, 'r').segments;
+	expect(b.enter).toBeUndefined();
+	expect(c.enter?.kind).toBe('continue');
+	expect(c.part).toBe(b.part);
+	expect(a.part).not.toBe(c.part);
+	expect(a.enter).toBeUndefined();
+});
+
+it('제외가 없어도 출력 덱과 그림 입력에는 구성 이름과 순서가 없다', () => {
+	const full = { ...abc, segments: [segment('a'), segment('b')] };
+	const deck = { ...full, runs: [{ id: 'r', name: '협상 전용', segments: ['b'] }] };
+	expect(outputDeck(deck)).toEqual(full);
+	expect(forOutput({ ok: true, deck, warnings: [] })).toEqual({ ok: true, deck: full, warnings: [] });
+});

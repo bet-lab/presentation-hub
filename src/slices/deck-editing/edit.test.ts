@@ -147,6 +147,16 @@ describe('비율이 다른 덱으로 복사하기', () => {
 		return accept(applyEdit(to, { kind: 'duplicate', index: 0, ids, parts: [], clip, ...(redraw && { redraw }) }, scenes)).deck;
 	};
 
+	it('슬라이드를 복제하거나 다른 덱에서 붙여 넣어도 구성에 새 장을 넣지 않는다', () => {
+		const runs = [{ id: 'short', name: '요약', segments: ['a'] }];
+		const target = { ...at('target', wide, [plain]), runs };
+		for (const from of [target, at('other', tall, [plain])]) {
+			const result = paste(from, target);
+			expect(result.segments).toHaveLength(2);
+			expect(result.runs).toEqual(runs);
+		}
+	});
+
 	it('만든 비율이 받는 덱과 다르면 적고, 원래 비율의 덱으로 돌아오면 지운다', () => {
 		const moved = paste(at('tall', tall, [plain]), at('wide', wide));
 		expect(moved.segments[0]?.canvas).toEqual(tall);
@@ -313,4 +323,27 @@ it('서로 다른 덱 길이와 위치에서 연속 이동을 전부 되돌리�
 			expect(formatDeck(state.deck)).toBe(after);
 		}
 	}
+});
+
+it('발표 구성 저장과 삭제는 한 번에 되돌리고 장을 지워도 참조를 남긴다', () => {
+	const runs = [{ id: 'r', name: '요약', segments: ['b', 'a'] }];
+	const saved = accept(applyEdit(deck, { kind: 'setDeck', runs }, scenes));
+	expect(saved.deck.runs).toEqual(runs);
+	expect(accept(applyEdit(saved.deck, saved.inverse, scenes)).deck).toEqual(deck);
+	for (const op of [{ kind: 'remove', ids: ['b'] }, { kind: 'setDeck', runs: null }] satisfies EditJson[]) {
+		const changed = accept(applyEdit(saved.deck, op, scenes));
+		expect(changed.deck.runs).toEqual(op.kind === 'remove' ? runs : undefined);
+		expect(accept(applyEdit(changed.deck, changed.inverse, scenes)).deck).toEqual(saved.deck);
+	}
+	expect(applyEdit(deck, { kind: 'setDeck', runs: [{ ...runs[0], segments: ['a', 'a'] }] }, scenes).ok).toBe(false);
+});
+
+it('나눈 장을 쓰는 모든 구성에 뒤쪽을 넣고 한 번에 되돌리고 다시 한다', () => {
+	const runs = [['a', 'b'], ['b', 'a'], ['b']].map((segments, i) => ({ id: String(i), name: String(i), segments }));
+	const before = { ...deck, runs };
+	const next = accept(edit(startHistory(before), { kind: 'split', id: 'a', at: 0.3, newId: 'c' }, scenes)).history;
+	expect(next.deck.runs?.map(run => run.segments)).toEqual([['a', 'c', 'b'], ['b', 'a', 'c'], ['b']]);
+	const previous = accept(undo(next, scenes)).history;
+	expect(previous.deck).toEqual(before);
+	expect(accept(redo(previous, scenes)).history.deck).toEqual(next.deck);
 });

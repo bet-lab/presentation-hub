@@ -56,7 +56,7 @@ export const DECK_READERS = [
  */
 export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/decks.server.ts': ['readerFor'],
-	'src/apps/open-deck.server.ts': ['openDeckSource'],
+	'src/apps/open-deck.server.ts': ['openDeckSource', 'openOriginalSource'],
 	'src/apps/deck-version.server.ts': ['openUsedVersion'],
 	'src/apps/look-picture.server.ts': ['openDeckVersion', 'openDeckWithTakes'],
 	// 매체 검사는 쓰지 않는 버전의 매체까지 이름만 모은다
@@ -72,7 +72,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
 		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecksForScreen', 'listSlides', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia',
-		'openLookWithMedia', 'openPdfDeck', 'openVersionWithMedia', 'reopenedDeck'
+		'openLookWithMedia', 'openPdfDeck', 'openPresentation', 'openVersionWithMedia', 'reopenedDeck'
 	],
 	// 미리 찍을 그림을 고르려고 읽는다. 그림은 썸네일과 편집 화면의 그림을 청할 때와 같은 길로 찍는다
 	'src/apps/hub-server/listed-pictures.server.ts': ['listDecks', 'openDeckWithTakes'],

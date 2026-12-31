@@ -1,7 +1,7 @@
 /** 버전을 바꾸고 남기고 적고 지우는 연산이다. 결과가 덱으로 맞는지는 부르는 쪽이 덱을 읽는 검사로 본다. */
 import type { DeckIssueJson } from './deck.wire.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
-import { mergeSegments, splitTake, type MergeRefusal, type SplitRefusal } from './take-merge.client.ts';
+import { mergedRuns, mergeSegments, splitTake, type MergeRefusal, type SplitRefusal } from './take-merge.client.ts';
 import { keepTake, labelTake, removeTakes, useTakes, type RemovalRefusal, type TakeAt, type TakeCode } from './takes.client.ts';
 
 /** drawn은 새로 쓸 버전과 짝이 적은 이름(`장면`이나 `장면@커밋`)마다 지금 세대에서 그릴 장면 이름이다. 없는 것은 지금 그릴 수 없다 */
@@ -62,7 +62,10 @@ const lost = () => refuse('segment-not-found', '/ids', '그 슬라이드가 없�
 export function applyTakeMove(deck: DeckJson, op: TakeMoveJson): { ok: true; deck: DeckJson } | Failure {
 	const { segments } = deck;
 	const done = (next: SegmentJson[] | MergeRefusal | SplitRefusal): { ok: true; deck: DeckJson } | Failure => {
-		if (!('refused' in next)) return { ok: true, deck: { ...deck, segments: next } };
+		if (!('refused' in next)) {
+			const changed = { ...deck, segments: next };
+			return { ok: true, deck: op.kind === 'mergeTakes' ? mergedRuns(changed, op.id, op.ids) : changed };
+		}
 		const number = segments.findIndex(({ id }) => id === next.segment) + 1;
 		switch (next.refused) {
 			case 'gone': return op.kind === 'splitTake' && number ? gone() : lost();
