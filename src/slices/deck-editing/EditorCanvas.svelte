@@ -17,11 +17,13 @@
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
 	import { drawing, scenePoint } from './free-layout-input.client.ts';
 	import { sceneSpace } from './free-layout.client.ts';
-	import { closedToPictures, createPictureInsert, fileProblem, pictureSpot } from './picture-insert.client.ts';
+	import { closedToPictures, createPictureInsert, cropAt, fileProblem, pictureSpot } from './picture-insert.client.ts';
 	import PictureDrop from './PictureDrop.svelte';
 	import { shelf } from './picture-shelf.svelte.ts';
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
+	import { pointerOf } from './overlay.values.ts';
+	import PictureCrop from './PictureCrop.svelte';
 	import type { PreviewTargetJson } from './preview.client.ts';
 	import { lookOwner, nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
 	import { previewFilm } from './take-film.client.ts';
@@ -133,9 +135,19 @@
 	/** 놓은 자리를 그림에서 읽을 수 없는 동안에는 상자를 만들지 않는다. 붙이는 것은 자리를 묻지 않는다 */
 	const adrift = $derived(typeof spot === 'string' || spot.kind !== 'box' || drawing(view) ? '' : view.target && 't' in view.target ?
 		'전환을 보는 중에는 놓을 자리를 알 수 없습니다. 멈춤 지점으로 옮긴 뒤 놓으세요.' : '화면을 그리는 중입니다. 그림이 보인 뒤 다시 놓으세요.');
+	/** 무대에 넣은 그림이 갈 칸. 구도가 있는 칸이면 속성이 보이지 않아도 여기의 자르기 창이 받는다 */
+	let cutting = $state('');
+	const crop = $derived(cutting ? cropAt(view, cutting) : null);
+	let cutter = $state<ReturnType<typeof PictureCrop>>();
+	const toCover = () => wrap?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
 	const pictures = untrack(() => createPictureInsert(session.actions, {
 		closed: () => closed, picked: () => place, box: () => box,
-		choose: (index) => chooseBoxes([index])
+		choose: (index) => chooseBoxes([index]),
+		async swap(path, ref) {
+			cutting = pointerOf(path);
+			await tick();
+			return cutter?.swap(ref) ?? null;
+		}
 	}));
 	onDestroy(pictures.dispose);
 	/** 무대나 속성의 목록에서 고른 상자. 지금은 하나씩 고른다. 지난 판을 보는 동안에는 없다 */
@@ -157,7 +169,7 @@
 	function dropPictures(event: DragEvent, files: File[]) {
 		const drawn = drawing(view);
 		const at = frame && segment && drawn && scenePoint(frame, drawn.layout, sceneSpace(size, segment), event);
-		wrap?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
+		toCover();
 		if (at || typeof spot === 'string' || spot.kind !== 'box') pictures.put(files, at || undefined);
 		else session.actions.notify('놓은 자리를 알 수 없어 그림을 넣지 않았습니다. 다시 놓으세요.');
 	}
@@ -271,6 +283,7 @@
 						problem={(files) => fileProblem(files, session.actions.formats, true) || (typeof spot === 'string' ? spot : '')} drop={dropPictures} refuse={session.actions.notify} />
 				</div>
 			</div>
+			{#if crop}<PictureCrop bind:this={cutter} context={{ view, actions: session.actions, tool }} {...crop} leave={toCover} />{/if}
 			{#if view.preview?.error}
 				<div role="status" class="mt-2 flex flex-wrap items-center gap-2 text-warning">
 					{view.preview.error}

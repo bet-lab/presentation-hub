@@ -24,7 +24,8 @@ test.beforeEach(async ({ page, controls }) => {
 		deck.segments = [
 			{ id: 'words', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '규칙과 무늬' }, beats: [] }, row,
 			{ id: 'grid', scene: 'image-grid', sceneVersion: 1, seed: 2, props: { title: '두 그림', pictures: [image('앞'), image('뒤')] }, beats: [] },
-			{ id: 'free', scene: 'free-layout', sceneVersion: 2, seed: 3, props: { boxes: [] }, beats: [] }
+			{ id: 'free', scene: 'free-layout', sceneVersion: 2, seed: 3, props: { boxes: [] }, beats: [] },
+			{ id: 'large', scene: 'full-image', sceneVersion: 3, seed: 4, props: { image: old, caption: '무늬', fit: 'fill', zoom: 2, centerX: 0.3, centerY: 0.4 }, beats: [] }
 		];
 	});
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
@@ -103,6 +104,33 @@ test('그림 칸이 하나면 놓거나 붙인 그림으로 바꾸고, 저장한
 			await expect(picture).toHaveJSProperty('naturalWidth', changed ? 96 : 964);
 		});
 	}
+});
+
+test('구도를 정해 둔 큰 그림에 비율이 다른 그림을 놓거나 붙이면, 속성에서 바꿀 때처럼 자르기 창이 먼저 보인다', async ({ page, controls }, info) => {
+	await select(page, 'large');
+	const dialog = page.getByRole('dialog');
+	const files = [info.outputPath('무늬.png'), info.outputPath('다른 무늬.png')], dropped = [png(140), png(20)];
+	for (const [at, path] of files.entries()) await writeFile(path, dropped[at].buffer);
+	// 속성이 다른 탭을 보이는 동안에도 거친다
+	await page.locator('[data-inspector]').getByRole('radio', { name: '노트' }).click();
+	const seen = async () => {
+		await expect(dialog).toContainText('바꿀 그림의 구도');
+		await expect(dialog.locator('[data-crop-window]')).toBeVisible({ timeout: 15_000 });
+	};
+	await (await dragOver(page, [files[0]]))();
+	await seen();
+	await button(dialog, '취소').click();
+	await expect(cover(page)).toBeFocused();
+	await paste(page, png(170).buffer);
+	await seen();
+	await controls.save('setProps', () => button(dialog, '적용').click(), async (_, deck) => {
+		expect(deck.segments[4].props).toMatchObject({ image: fresh(), fit: 'fill', zoom: 2 });
+	});
+	// 비율이 같으면 바로 바꾼다
+	await controls.save('setProps', async () => { await (await dragOver(page, [files[1]]))(); }, async (_, deck) => {
+		expect(deck.segments[4].props).toMatchObject({ image: dropped[1].ref, zoom: 2 });
+	});
+	await expect(dialog).toHaveCount(0);
 });
 
 test('그림 칸이 여럿이면 고른 그림만 바꾸고, 없거나 정할 수 없으면 받는다는 표시 없이 까닭을 알린다', async ({ page, controls }, info) => {

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type JsonObject } from './format.wire.ts';
-import { closedToPictures, createPictureInsert, fileProblem, pastedFiles, pictureSpot } from './picture-insert.client.ts';
+import { closedToPictures, createPictureInsert, cropAt, fileProblem, pastedFiles, pictureSpot } from './picture-insert.client.ts';
 import type { FieldJson, MediaFormats } from './ports.ts';
 import { switchTake } from './take-view.client.ts';
 
@@ -58,6 +58,7 @@ afterEach(() => {
 async function open(first: string) {
 	const notify = vi.fn();
 	const choose = vi.fn();
+	const swap = vi.fn<Parameters<typeof createPictureInsert>[1]['swap']>(async () => null);
 	const state: { closed: string; picked: { at: string; tag?: string } | null } = { closed: '', picked: null };
 	const session = createEditorSession({
 		id: deck.id, workspace: undefined, position: null, previews: {}, library: 0, notify, tell() {}, generation, formats,
@@ -68,10 +69,10 @@ async function open(first: string) {
 	const { actions } = session;
 	await session.saving.refresh();
 	actions.select({ segment: first, beat: 0 });
-	const insert = createPictureInsert(actions, { closed: () => state.closed, picked: () => state.picked, box: () => null, choose });
+	const insert = createPictureInsert(actions, { closed: () => state.closed, picked: () => state.picked, box: () => null, choose, swap });
 	stops.push(session.dispose, insert.dispose);
 	return {
-		session, actions, notify, choose, state, insert,
+		session, actions, notify, choose, swap, state, insert,
 		now: (id = first) => session.now().segments.find((row) => row.id === id)?.props
 	};
 }
@@ -161,6 +162,23 @@ describe('붙여넣은 그림', () => {
 	});
 });
 
+describe('구도가 있는 칸', () => {
+	const fields: Record<string, FieldJson> = { photo: media('그림'), caption: words, ...view };
+	const item = { photo: old, caption: '설명', fit: 'fill', zoom: 2, centerX: 0.5, centerY: 0.5 };
+	const at = (props: JsonObject, own: Record<string, FieldJson>, pointer: string) => cropAt({
+		segment: { id: 'a', scene: 'own', sceneVersion: 1, seed: 0, props, beats: [] },
+		generation: { ...generation, sceneMetas: { scenes: [scene('own', own)] } }
+	}, pointer);
+	it('장면의 칸이나 목록 항목에서 그림과 함께 묶인 구도를 찾는다', () => {
+		expect(at(item, fields, '/photo')).toMatchObject({ item, path: [], wordsLabel: '제목', fields: { media: 'photo', words: 'caption' } });
+		const list: FieldJson = { kind: 'list', description: null, item: { kind: 'variant', label: '', description: null, tag: 'kind', cases: { image: fields } } };
+		const rows = [{ kind: 'image', ...item, zoom: 3 }, { kind: 'image', ...item }];
+		expect(at({ rows }, { rows: list }, '/rows/1/photo')).toMatchObject({ item: rows[1], path: ['rows', 1] });
+		expect(at({ photo: old }, { photo: media('그림') }, '/photo')).toBeNull();
+		expect(at(item, fields, '/없음')).toBeNull();
+	});
+});
+
 describe('그림 넣기', () => {
 	it('하나뿐인 칸의 그림을 바꾸고 되돌리기 한 번으로 돌아온다. 같은 그림이면 알린다', async () => {
 		const { insert, now, session, notify } = await open('poster');
@@ -214,6 +232,18 @@ describe('그림 넣기', () => {
 		for (let i = 0; i < 3; i++) expect(session.step('undo')).toBe(true);
 		expect(now()).toEqual(props.poster);
 		expect(notify).not.toHaveBeenCalled();
+	});
+	it('자르기 창이 맡은 그림은 덱에 넣지 않고, 기다리던 그림은 창이 연 뒤에도 이어서 넣는다', async () => {
+		const { insert, now, notify, swap } = await open('poster');
+		swap.mockResolvedValueOnce('');
+		insert.put([png('a')]);
+		await vi.waitFor(() => expect(swap).toHaveBeenCalledExactlyOnceWith(['image'], ref));
+		expect(now()).toEqual(props.poster);
+		swap.mockResolvedValueOnce('까닭');
+		insert.put([png('b')]);
+		insert.put([png('c')]);
+		await vi.waitFor(() => expect(now()).toEqual({ title: '포스터', image: ref }));
+		expect(notify.mock.calls).toEqual([['까닭']]);
 	});
 	it('이름과 형식을 그림이라고 적었어도 허브가 받지 않는 바이트면 덱을 바꾸지 않고 받는 형식을 알린다', async () => {
 		const { insert, now, notify } = await open('poster');

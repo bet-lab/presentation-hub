@@ -1,38 +1,55 @@
 /** 붙여넣거나 무대에 놓은 그림 파일을 넣을 곳을 정하고 넣는다. 파일은 속성의 매체 칸과 같은 길(actions.media)로 읽어 다음 저장에 싣는다. */
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { PlaceJson } from './element-tool.wire.ts';
-import type { JsonValue } from './format.wire.ts';
+import type { JsonObject, JsonValue } from './format.wire.ts';
 import { newBox, sceneSpace, type Point } from './free-layout.client.ts';
 import { changeProp, mediaKind, propAt, sameSelection, type FieldPath } from './inspector.client.ts';
+import { cropItem, type CropItem } from './picture-crop.client.ts';
 import { formatRefusal, typesFor, type MediaKind } from './media-kinds.client.ts';
 import { pointerOf } from './overlay.values.ts';
 import type { FieldJson, MediaFormats } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
 
-type Cell = { path: FieldPath; kind: MediaKind };
+/** crop 은 그 칸이 구도와 함께 묶여 있을 때의 묶음이다 */
+type Cell = { path: FieldPath; kind: MediaKind; crop: CropItem | null };
 /** 그림이 들어갈 곳. 자유 배치에서는 새 상자를 만든다 */
 export type PictureSpot = { kind: 'box' } | { kind: 'cell'; path: FieldPath };
 
 const CHANGED = '그사이 편집 내용이 바뀌어 그림을 넣지 않았습니다. 다시 넣으세요.';
 
 /** 장면이 선언한 매체 칸 가운데 속성에 보이는 것 */
-function mediaCells(field: FieldJson, value: JsonValue | undefined, path: FieldPath, name: string, branch?: string): Cell[] {
+function mediaCells(field: FieldJson, value: JsonValue | undefined, path: FieldPath, name: string, crop: CropItem | null, branch?: string): Cell[] {
 	if (field.kind === 'list' && Array.isArray(value)) {
-		return value.flatMap((item, index) => mediaCells(field.item, item, [...path, index], name, branch));
+		return value.flatMap((item, index) => mediaCells(field.item, item, [...path, index], name, null, branch));
 	}
 	if (field.kind === 'variant' && isJsonObject(value)) {
 		const tag = String(value[field.tag]);
-		return Object.entries(field.cases[tag] ?? {}).flatMap(([key, child]) => mediaCells(child, value[key], [...path, key], key, tag));
+		return groupCells(field.cases[tag] ?? {}, value, path, tag);
 	}
-	return field.kind === 'media' && typeof value === 'string' ? [{ path, kind: mediaKind(field.label, name, branch) }] : [];
+	return field.kind === 'media' && typeof value === 'string' ? [{ path, kind: mediaKind(field.label, name, branch), crop }] : [];
 }
 
+function groupCells(fields: Record<string, FieldJson>, item: JsonObject, path: FieldPath, branch?: string): Cell[] {
+	const crop = cropItem(fields, item, path);
+	return Object.entries(fields).flatMap(([key, field]) => mediaCells(field, item[key], [...path, key], key, crop, branch));
+}
+
+function cellsOf({ segment, generation }: Pick<EditorView, 'segment' | 'generation'>): Cell[] {
+	const scene = generation.sceneMetas.scenes.find(({ id, version }) => id === segment?.scene && version === segment.sceneVersion);
+	return segment ? groupCells(scene?.fields ?? {}, segment.props, []) : [];
+}
+
+/** 그 그림 칸이 구도와 함께 묶여 있으면 그 묶음 */
+export const cropAt = (view: Pick<EditorView, 'segment' | 'generation'>, at: string): CropItem | null =>
+	cellsOf(view).find(({ path }) => pointerOf(path) === at)?.crop ?? null;
+
 /** 그림을 넣을 곳. 정할 수 없으면 그 까닭이다. picked는 무대에서 고른 요소의 자리다 */
-export function pictureSpot({ segment, generation }: Pick<EditorView, 'segment' | 'generation'>, picked: PlaceJson | null): PictureSpot | string {
+export function pictureSpot(view: Pick<EditorView, 'segment' | 'generation'>, picked: PlaceJson | null): PictureSpot | string {
+	const { segment, generation } = view;
 	if (!segment) return '그림을 넣을 슬라이드를 먼저 추가하세요.';
-	const scene = generation.sceneMetas.scenes.find(({ id, version }) => id === segment.scene && version === segment.sceneVersion);
-	if (scene?.id === 'free-layout') return { kind: 'box' };
-	const cells = Object.entries(scene?.fields ?? {}).flatMap(([key, field]) => mediaCells(field, segment.props[key], [key], key));
+	const free = segment.scene === 'free-layout' && generation.sceneMetas.scenes.some(({ id, version }) => id === segment.scene && version === segment.sceneVersion);
+	if (free) return { kind: 'box' };
+	const cells = cellsOf(view);
 	// 장면이 그림 칸 대신 그 칸을 품은 항목의 자리를 적었을 수 있다.
 	const chosen = picked ? cells.filter(({ path }) => (pointerOf(path) + '/').startsWith(picked.at + '/')) : [];
 	if (chosen.length === 1 && chosen[0]?.kind === 'video') return '고른 칸은 영상 칸이라 그림을 넣을 수 없습니다.';
@@ -87,6 +104,8 @@ type Stage = {
 	box(): number | null;
 	/** 새 상자를 고른다 */
 	choose(index: number): void;
+	/** 구도를 정해 둔 칸이면 자르기 창이 새 그림을 맡는다. 맡지 않으면 null 이고, 넣거나 창을 연 뒤에 끝난다 */
+	swap(path: FieldPath, ref: string): Promise<string | null>;
 };
 
 type Waiting = { start: EditorView };
@@ -98,8 +117,8 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 	const waiting = new Set<Waiting>();
 
 	/** 앞의 그림을 넣어 바뀐 편집은 기다리던 그림의 칸을 옮기지 않으니 그 뒤의 편집에서 이어 간다. */
-	function put(view: EditorView, change: () => string): string {
-		const issue = change();
+	async function put(view: EditorView, change: () => string | Promise<string>): Promise<string> {
+		const issue = await change();
 		const next = actions.current();
 		if (!issue) for (const item of waiting) if (sameSelection(item.start, view)) item.start = next;
 		return issue;
@@ -117,12 +136,12 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 		if (!ready.ok) return ready.message;
 		if (spot.kind === 'cell') {
 			return propAt(view.segment.props, spot.path) === ready.ref ? '이미 들어 있는 그림입니다.' :
-				put(view, () => changeProp({ view, actions }, spot.path, ready.ref));
+				put(view, async () => await stage.swap(spot.path, ready.ref) ?? changeProp({ view, actions }, spot.path, ready.ref));
 		}
 		const { boxes } = view.segment.props;
 		if (!Array.isArray(boxes)) return CHANGED;
 		const box = newBox(boxes, stage.box() ?? -1, sceneSpace(view.deck.canvas, view.segment), { kind: 'image', src: ready.ref }, at);
-		const issue = put(view, () => changeProp({ view, actions }, ['boxes'], [...boxes, box], false, { insert: boxes.length }));
+		const issue = await put(view, () => changeProp({ view, actions }, ['boxes'], [...boxes, box], false, { insert: boxes.length }));
 		if (!issue) stage.choose(boxes.length);
 		return issue;
 	}
