@@ -57,9 +57,10 @@ export function applyRefusal(theme: ThemeMeta): string {
 	return theme.status === 'retired' ? '‘사용 안 함’ 테마는 적용할 수 없습니다. 쓰려면 이 테마를 골라 평가에서 상태를 바꾸세요.' : '';
 }
 
-/** 사용하지 않는 테마는 뒤에 둔다. 화면을 연 때의 상태로 나눠, 평가를 저장해도 보던 줄이 움직이지 않는다. */
-export function shelved(themes: ThemeMeta[], retired: ReadonlySet<string>): ThemeMeta[] {
-	return [...themes.filter(({ id }) => !retired.has(id)), ...themes.filter(({ id }) => retired.has(id))];
+/** first는 앞에, 사용하지 않는 테마는 뒤에 둔다. 화면을 연 때의 상태와 언어로 나눠, 평가를 저장해도 보던 줄이 움직이지 않는다. */
+export function shelved(themes: ThemeMeta[], retired: ReadonlySet<string>, first: ReadonlySet<string> = new Set()): ThemeMeta[] {
+	const place = ({ id }: ThemeMeta) => retired.has(id) ? 2 : first.has(id) ? 0 : 1;
+	return themes.toSorted((a, b) => place(a) - place(b));
 }
 
 /** 적은 차례가 달라도 같은 지원 언어다. */

@@ -18,7 +18,7 @@
 	import LayoutFacts from './LayoutFacts.svelte';
 	import ThemeSpec from './ThemeSpec.svelte';
 	import { deckThemes } from './deck-theme.svelte.ts';
-	import { deckLanguageName, languageRefusal, unfitReason, usableThemes } from './theme-language.wire.ts';
+	import { deckLanguageName, languageRefusal, languageWarning, themeFit, unfitReason, usableThemes } from './theme-language.wire.ts';
 	import ThemeFilter from './ThemeFilter.svelte';
 	import { columnLabel, duplicateDeckIds, fullPositionLabel, slidePlaces } from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
@@ -105,12 +105,17 @@
 	/** 화면을 연 때 사용하지 않던 테마 */
 	let retired = $state.raw<ReadonlySet<string>>();
 	$effect.pre(() => { if (catalog && !retired) retired = retiredNow; });
-	const themes = $derived(shelved(catalog?.themes.toReversed() ?? [], retired ?? new Set()));
+	/** 화면을 연 때 두 언어를 모두 지원하던 테마. 혼합 덱에서는 먼저 놓는다 */
+	let bilingual = $state.raw<ReadonlySet<string>>();
+	$effect.pre(() => {
+		if (catalog && !bilingual) bilingual = new Set(catalog.themes.filter(({ languages }) => themeFit('mixed', languages) === 'fits').map(({ id }) => id));
+	});
+	const link = $derived(deck ? catalog?.decks.find((item) => item.id === deck) : undefined);
+	const deckLanguage = $derived(link?.language);
+	const themes = $derived(shelved(catalog?.themes.toReversed() ?? [], retired ?? new Set(), deckLanguage === 'mixed' ? bilingual : undefined));
 	let automatic = $state.raw<{ set: string | null; id: string }>();
 	/** 비교하는 덱이 지금 쓰는 테마의 id. 견본 덱을 보면 없다 */
-	const link = $derived(deck ? catalog?.decks.find((item) => item.id === deck) : undefined);
 	const using = $derived(link?.theme);
-	const deckLanguage = $derived(link?.language);
 	const languageText = $derived(link && themes.length > 1 ? '덱의 언어 · ' + deckLanguageName(deckLanguage) +
 		(deckLanguage ? '. ' + usableThemes(deckLanguage, themes) : '. 편집 화면의 덱 설정에서 정할 수 있습니다.') : '');
 	const deckUrl = $derived('/api' + prefix + '/decks/' + encodeURIComponent(deck));
@@ -517,7 +522,7 @@
 	{#if deck && using}
 		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
 			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
-			refusal={shortRefusal(theme)} locked={isApplyLocked(theme.id)} />
+			refusal={shortRefusal(theme)} warning={languageWarning(deckLanguage, theme)} locked={isApplyLocked(theme.id)} />
 	{/if}
 {/snippet}
 
@@ -525,7 +530,7 @@
 	{#if deck && using}
 		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
 			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
-			refusal={shortRefusal(theme)} locked={isApplyLocked(theme.id)} />
+			refusal={shortRefusal(theme)} warning={languageWarning(deckLanguage, theme)} locked={isApplyLocked(theme.id)} />
 	{/if}
 {/snippet}
 
