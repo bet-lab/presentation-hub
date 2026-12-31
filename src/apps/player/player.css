@@ -1229,9 +1229,8 @@ html:not([data-t3code-annotation-tool]) .ph-drawing[data-tool='laser'] {
 	display: flex;
 	align-items: center;
 }
-.ph-ink-tools .ph-control[aria-pressed='true'] {
-	color: white;
-	background: #b51c37;
+.ph-controls .ph-ink-tools .ph-control[aria-pressed='true'] svg {
+	stroke-width: 3;
 }
 .ph-controls .ph-ink-tools .ph-control::after {
 	content: none;

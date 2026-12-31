@@ -982,16 +982,33 @@ html[data-desk='dark'] .desk-transport .ph-presenter-step:first-child:enabled {
 	background: var(--accent);
 }
 .ph-presenter .ph-ink-tools .ph-control[aria-pressed='true'] {
-	background: var(--selected);
-	color: var(--background);
+	box-shadow: inset 0 0 0 1px currentColor;
+	color: var(--selected);
 }
 .ph-presenter .ph-ink-tools .ph-control:disabled {
 	opacity: 0.45;
 	cursor: default;
 }
 .ph-presenter-head .ph-ink-tools {
+	/* 머리줄의 높이는 글자에 맡기고, 손가락으로 누를 곳은 위아래 여백까지 쓴다. */
+	flex: none;
+	position: relative;
 	align-self: center;
-	margin-block: -0.75rem;
+	top: -0.1875rem;
+	margin-block: -1.375rem;
+}
+.ph-presenter-head .ph-ink-tools .ph-control {
+	padding-top: 0.25rem;
+}
+.ph-presenter-head .ph-ink-tools .ph-control[aria-pressed='true'] {
+	box-shadow: none;
+}
+.ph-presenter-head .ph-ink-tools .ph-control[aria-pressed='true']::before {
+	content: '';
+	position: absolute;
+	inset: calc(50% - 0.75rem) 0.1875rem calc(50% - 1rem);
+	border: 1px solid currentColor;
+	border-radius: var(--radius);
 }
 .ph-presenter-head .ph-ink-tools .ph-control::after {
 	bottom: auto;
@@ -1008,24 +1025,32 @@ html[data-desk='dark'] .desk-transport .ph-presenter-step:first-child:enabled {
 		min-height: 2.75rem;
 	}
 }
-.ph-presenter:not([data-wide]) .ph-presenter-now .ph-presenter-head:has(.ph-ink-tools) {
+.ph-presenter:not([data-wide])[data-link='linked'] .ph-presenter-now .ph-presenter-head:has(.ph-ink-tools) {
 	gap: 0.5rem;
-	min-height: 2.75rem;
-	align-items: center;
 }
-@media (width <= 42rem) {
-	.ph-presenter[data-layout='pair'] .ph-presenter-head:has(.ph-ink-tools) {
-		flex-wrap: wrap;
+@media (width <= 23rem), (orientation: landscape) and (height <= 30rem) {
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-head:has(.ph-pen[aria-pressed='true']) {
+		justify-content: flex-start;
 	}
-	.ph-presenter[data-layout='pair'] .ph-presenter-head .ph-presenter-zoom {
-		min-height: 2.75rem;
-		margin-block: 0;
+	.ph-presenter-now .ph-presenter-head:has(.ph-pen[aria-pressed='true']) .ph-presenter-where {
+		display: none;
 	}
-	.ph-presenter[data-layout='pair'] .ph-presenter-head .ph-presenter-zoom::after {
-		inset: 0;
-	}
-	.ph-presenter[data-layout='pair'] .ph-ink-tools {
-		flex-wrap: wrap;
+}
+/* 두 그림이 폭을 나눌 때는 다음 그림의 머리줄까지 써서 단추를 한 줄에 둔다. */
+@media (width <= 42rem) and (height >= 20rem) {
+	.ph-presenter[data-layout='pair'] .ph-presenter-head .ph-ink-tools {
+		position: absolute;
+		right: calc(-100% - 1rem);
+		top: -0.9375rem;
 		margin: 0;
+		z-index: 1;
+	}
+	.ph-presenter[data-layout='pair'][data-link='linked'] .ph-presenter-next .ph-presenter-head {
+		visibility: hidden;
+	}
+}
+@media (height < 20rem) {
+	.ph-presenter-head .ph-ink-tools {
+		display: none;
 	}
 }

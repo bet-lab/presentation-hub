@@ -246,6 +246,45 @@ test('많은 점을 그리면서 넘긴 뒤 청중 창을 닫았다 다시 열�
 	}
 });
 
+test('좁은 발표자 창에서 도구를 놓아도 지금 그림이 줄거나 밀리지 않는다', async ({ browser }) => {
+	const context = await browser.newContext({ isMobile: true, hasTouch: true });
+	try {
+		const desk = await open(await context.newPage(), 'a');
+		await desk.keyboard.press('d');
+		await waitForTool(desk, 'pen');
+		for (const size of [PHONE, { width: 320, height: 568 }, { width: 844, height: 390 }]) {
+			await desk.setViewportSize(size);
+			const tools = desk.locator('.ph-presenter-head .ph-ink-tools');
+			await expect(tools).toBeVisible();
+			for (const item of await tools.locator('button').all()) {
+				await expect(item).toBeInViewport({ ratio: 1 });
+				expect(await item.evaluate((el) => {
+					const { x, y, width, height } = el.getBoundingClientRect();
+					return Math.min(width, height) >= 44 && el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+				})).toBe(true);
+			}
+			const [withTools, withoutTools] = await now(desk).evaluate((frame) => {
+				const group = document.querySelector('.ph-presenter-head .ph-ink-tools')!;
+				const placeholder = document.createComment('');
+				const before = frame.getBoundingClientRect().toJSON();
+				group.replaceWith(placeholder);
+				const after = frame.getBoundingClientRect().toJSON();
+				placeholder.replaceWith(group);
+				return [before, after];
+			});
+			expect(withTools).toEqual(withoutTools);
+		}
+		await desk.setViewportSize({ width: 320, height: 568 });
+		await desk.getByRole('combobox', { name: '화면 배치' }).selectOption('pair');
+		const zoom = await desk.locator('.ph-presenter-zoom').boundingBox();
+		const pointer = await laser(desk).boundingBox();
+		if (!zoom || !pointer) throw new Error('확대나 레이저 단추가 없다');
+		expect(zoom.x + zoom.width).toBeLessThanOrEqual(pointer.x);
+	} finally {
+		await context.close();
+	}
+});
+
 test('휴대폰 두 창의 도구는 44px 이상이고 손가락으로 그을 때만 쓸어 넘기지 않는다', async ({ browser }) => {
 	const context = await browser.newContext({ viewport: PHONE, isMobile: true, hasTouch: true });
 	try {
