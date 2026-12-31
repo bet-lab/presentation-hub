@@ -2,17 +2,20 @@
 
 A stop must look the same whether the stage walks forward, jumps directly, rewinds, remounts or captures it with the same inputs. Clear prior drawings and recompute from current values. Avoid accumulating items, remembering maximum progress or relying on layout measured at an earlier stop.
 
-## Read the seven inputs
+## Read the scene inputs
 
 | Input | How to use it |
 | --- | --- |
 | `props` | Treat the object as immutable. Guard field types and render empty content for missing or malformed values. |
+| `marks` | Optional partial emphasis. Keep the field value as plain text. |
 | `canvas` | Read immutable `width` and `height` in logical pixels. The stage scales 1280 × 720 or 1280 × 800 to the display. |
 | `progress` | Use 0 through 1 for story changes, such as reveals, camera position and fill levels. |
 | `time` | Seconds of scene time for ambient motion. It can advance during dwell and jump backward on seek. |
 | `seed` | Unsigned 32-bit integer for repeatable randomness. |
 | `mode` | `present`, `edit` or `capture`. Signal media failure according to mode. |
 | `phase` | Stage role. Continue drawing even when leaving or hidden. |
+
+Opt in with `text({ label: '제목', emphasis: true })`. Import `MarkedText` from `@presentation-hub/scene-kit` and render `<MarkedText {marks} at="/title" text={title} />`. Use the field’s JSON pointer, including the item index for a list. The component counts overlapping occurrences, combines bold and theme accent and skips missing matches. Keep literal HTML and asterisks intact.
 
 Mark only elements driven entirely by progress with `data-progress-part="<name>"`. These must match the reference frame after forward playback. Leave static titles and ambient effects unmarked.
 

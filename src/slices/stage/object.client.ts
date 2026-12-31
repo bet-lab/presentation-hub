@@ -8,11 +8,12 @@ import { codePlace } from './code-line.client.ts';
 import type { MountedSceneModule } from './mount.client.ts';
 import type { MoveDrawing, Showing } from './move-drawing.client.ts';
 import type { CodePlace, FoundObject } from './object.wire.ts';
-import type { JsonValue } from './ports.ts';
+import type { JsonValue, SegmentPlanJson } from './ports.ts';
 import type { Segment } from './segment-screen.client.ts';
 
 /** 물체를 고를 그림 한 장. 지금 화면에 선 구간이고, props 는 장면 판으로 옮기기 전에 덱 파일에 적힌 값이다 */
 export type ObjectStage = {
+	readonly links?: SegmentPlanJson['links'];
 	readonly segment: Pick<Segment, 'placed' | 'input' | 'media' | 'copy'>;
 	readonly id: string; readonly scene: string; readonly props: JsonValue; readonly canvas: LogicalCanvas;
 };
@@ -67,7 +68,7 @@ export function objectStage(drawing: MoveDrawing, showing: Showing, stop: number
 	const index = showing.timeline.stops[stop]?.segment;
 	const plan = index === undefined ? undefined : showing.timeline.segments[index];
 	const segment = index === undefined ? undefined : drawing.placed(showing, index);
-	return plan && segment ? { segment, id: plan.id, scene: plan.scene, props: plan.props, canvas: showing.plan.canvas } : null;
+	return plan && segment ? { segment, id: plan.id, scene: plan.scene, props: plan.props, links: plan.links, canvas: showing.plan.canvas } : null;
 }
 
 /** 장면이 적은 자리에 덱의 값이 있으면 그대로 돌려준다. 틀린 자리는 싣지 않는다 */

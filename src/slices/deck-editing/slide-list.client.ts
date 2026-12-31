@@ -3,7 +3,7 @@ import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { contentName, lookName, wholeName } from './picture-look.client.ts';
 import type { SceneMetaJson, SceneMetaListJson } from './ports.ts';
-import { bodyTexts, line } from './segment-search.client.ts';
+import { bodyTexts, declared, line } from './segment-search.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 import type { SlideJson, SlideListJson } from './slide-list.wire.ts';
 import { keptCount } from './takes.client.ts';
@@ -31,8 +31,10 @@ function slideOf(deck: DeckJson, segment: SegmentJson, index: number, generation
 	const { id, scene, props, notes, beats, source } = segment;
 	const kept = keptCount([segment]);
 	const [origin] = lines([source]);
+	const texts = meta ? declared(props, meta.fields).flatMap(({ text, emphasis }) => emphasis ? line(text) || [] : lines([text]))
+		: lines(bodyTexts(props, undefined));
 	return {
-		id, scene, title: plain(segmentTitle(segment, meta)), name: meta?.name ?? '', texts: lines(bodyTexts(props, meta?.fields)),
+		id, scene, title: segmentTitle(segment, meta), name: meta?.name ?? '', texts,
 		notes: lines([notes, ...beats.map((beat) => beat.notes)]), ...(origin !== undefined && { source: origin }), stops: beats.length,
 		look: generation === undefined ? '' : lookName({ deck, generation: { id: generation } }, { segment, index }), same: contentName(segment),
 		whole: wholeName(segment), ...(kept && { kept }), ...(segment.skip && { skip: segment.skip })
@@ -51,7 +53,7 @@ export function slideList({ generation, scenes, decks, times, since }: Input): S
 		const { deck } = opened;
 		const [edited, born] = [times.get(id), since?.get(id)];
 		list.decks.push({
-			id, title: deck.title.trim() || id, theme: deck.theme, canvas: deck.canvas,
+			id, title: deck.title.trim() || id, theme: deck.theme, ...(deck.language && { language: deck.language }), canvas: deck.canvas,
 			...(deck.derivedFrom !== undefined && { derivedFrom: deck.derivedFrom }), ...(edited !== undefined && { edited }),
 			...(born !== undefined && { since: born }),
 			slides: deck.segments.map((segment, index) => slideOf(deck, segment, index, generation, metas.get(segment.scene)))

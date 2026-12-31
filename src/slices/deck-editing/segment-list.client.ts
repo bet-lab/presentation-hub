@@ -58,13 +58,25 @@ export function entrance({ preview, generation, deck }: EditorView, segment: Seg
 	return { kind, visible: !unavailable && (kind !== 'cut' || !!warning), title: crossfade ? name + ' · 교차로 재생' : name, warning };
 }
 
-export function insertScene({ view, actions }: EditorPart, scene: string, index: number) {
-	if (!view.writable || !Object.hasOwn(view.previews, scene) || !view.generation.sceneMetas.scenes.some((meta) => meta.id === scene)) return false;
+type Insertion = Extract<EditJson, { kind: 'insert' }>;
+
+/** 견본에서 올 때도 같은 기본값과 난수로 미리 보고 그대로 넣는다. */
+export function sceneInsertion({ view, actions }: EditorPart, scene: string, index: number): Insertion | null {
+	if (!view.writable || !Object.hasOwn(view.previews, scene) || !view.generation.sceneMetas.scenes.some((meta) => meta.id === scene)) return null;
 	const props = view.previews[scene];
-	if (!props || index < 0 || index > view.deck.segments.length) return false;
+	if (!props || index < 0 || index > view.deck.segments.length) return null;
 	const id = actions.freshId();
 	const seed = crypto.getRandomValues(new Uint32Array(1))[0] ?? 0;
-	return actions.commit({ kind: 'insert', scene, id, index, seed, props }, { segment: id, beat: 0 }, true);
+	return { kind: 'insert', scene, id, index, seed, props };
+}
+
+export function commitScene(actions: EditorActions, op: Insertion) {
+	return actions.commit(op, { segment: op.id, beat: 0 }, true);
+}
+
+export function insertScene(part: EditorPart, scene: string, index: number) {
+	const op = sceneInsertion(part, scene, index);
+	return !!op && commitScene(part.actions, op);
 }
 
 export function afterSelection(view: EditorView) {

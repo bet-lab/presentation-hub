@@ -19,6 +19,17 @@ export const button = (doc: Document, className: string, text: string): HTMLButt
 	return made;
 };
 
+/**
+ * 도구 단추. 눈에는 아이콘만 보이고, 마우스를 올리거나 초점이 가면 이름과 키가 뜬다(presenter-tools.css). 단추의 글은 지우지 않는다.
+ * 화면 낭독기와 음성 조작이 그 글을 읽는다. value 는 아이콘 옆에 남길 수다
+ */
+export const setTool = (control: HTMLButtonElement, name: string, key?: string, value = ''): void => {
+	control.classList.add('ph-tool');
+	control.dataset.tip = key === undefined ? name : `${name} (${key})`;
+	if (value === '') control.textContent = name;
+	else control.replaceChildren(element(control.ownerDocument, 'span', 'ph-tool-value', value), ' ' + name);
+};
+
 /** 구간마다 서는 자리 수(도착 화면과 멈춤점) */
 export const placesBySegment = (deck: PresenterDeck): Map<number, number> => {
 	const places = new Map<number, number>();

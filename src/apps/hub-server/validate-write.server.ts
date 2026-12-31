@@ -31,6 +31,7 @@ async function candidatePorts(input: CandidateInput & { base: string; remote?: s
 	// 사본을 열 수 없는 원인은 기존 준비 단계에서 진단한다. 준비되더라도 판독 실패를 검사 통과로 보지 않는다.
 	const { skip, resume, base, previous } = await selection.catch(() => themeChecks(null));
 	const ports: CandidatePorts = {
+		themeFailure: (id) => sceneFailures?.push('테마 「' + id + '」의 CSS와 글꼴을 확인해 주세요.'),
 		readCheckout,
 		listScenes: scanScenes,
 		listDecks: (contentRoot, generation) =>

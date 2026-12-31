@@ -4,7 +4,7 @@ import { stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, CaptureMode, EmbedMode, PresentMode, type Boot, type PlayerMode } from './boot.model.ts';
 import { readBakedBoot, readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
-import { FontTimeout } from './deck.values.ts';
+import { FontTimeout, type DeckSource } from './deck.values.ts';
 import type { LoadSeq, Progress, UpdateRevision } from './scene-input.values.ts';
 import {
 	DeckMessage,
@@ -87,6 +87,7 @@ import type {
 	RememberPlace,
 	SceneMetaListJson
 } from './ports.ts';
+import { themePreview } from './theme-preview.client.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
 import { cacheFile } from './warm-up.client.ts';
 
@@ -338,7 +339,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		reply,
 		watch: {
 			...page.watch,
-			arrived: (at) => {
+			arrived: (at, on) => {
 				if (o.mode instanceof CaptureMode) {
 					const stage = o.root.querySelector<HTMLElement>('.ph-stage:not([inert])');
 					if (stage) {
@@ -347,7 +348,7 @@ export function createPlayer(o: PlayerOptions): Player {
 						else delete stage.dataset.footerWarning;
 					}
 				}
-				page.watch.arrived(at);
+				page.watch.arrived(at, on);
 				pictures?.arrived(at);
 				stand?.arrived();
 			}
@@ -496,9 +497,16 @@ export function createPlayer(o: PlayerOptions): Player {
 		}
 	};
 
+	/** 문서의 lang 을 받은 덱의 언어로 맞춘다. 발표 문서와 구운 파일은 처음부터 적혀 있다 */
+	const speak = ({ deck }: DeckSource): void => {
+		const english = typeof deck === 'object' && deck !== null && 'language' in deck && deck.language === 'en';
+		doc.documentElement.lang = english ? 'en' : 'ko';
+	};
+
 	const onDeck = (message: DeckMessage): void => {
 		if (latest !== null && !message.seq.isAfter(latest)) return;
 		latest = message.seq;
+		speak(message.source);
 		decks.open(message);
 	};
 
@@ -606,7 +614,10 @@ export function createPlayer(o: PlayerOptions): Player {
 			if (!read.input && load !== read.load.value) return;
 			latest = read.seq;
 			load = read.load.value;
-			if (read.input) unsaved?.replace(read.files);
+			if (read.input) {
+				unsaved?.replace(read.files);
+				speak(read.input.source);
+			}
 			decks.preview(read);
 		} else if (read instanceof PreviewPlay) {
 			if (read.document.text !== editor || (latest && !read.seq.isAfter(latest)) || load !== read.load.value) return;
@@ -793,6 +804,7 @@ export function startPlayer(
 				stand: (deck) => standObjects(win, picker, deck),
 				check: (deck, fontFailed) => {
 					Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true });
+					Object.defineProperty(win, '__deckPreviewTheme', { value: themePreview(root.ownerDocument, deck, fontFailed), configurable: true });
 					Object.defineProperty(win, '__deckLayout', { value: (balance: boolean, measured?: (reading: object) => void) =>
 						fontFailed() ? '글꼴을 불러오지 못했습니다.' : checkLayout(deck.standing(), balance, ports.checks, measured), configurable: true });
 				}

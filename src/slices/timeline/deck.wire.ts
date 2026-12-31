@@ -39,6 +39,7 @@ import {
 	Seed,
 	SegmentId,
 	SourceLine,
+	TextMark,
 	ThemeId,
 	TransitionName,
 	TransitionParams,
@@ -603,7 +604,9 @@ const segmentOf = (raw: ReadSegmentJson): Segment => {
 		enterOf(raw.enter),
 		frameOf(raw),
 		optional(raw.canvas, Overlaid.parse),
-		(raw.adjust ?? []).map((item) => must(Overlaid.parse(item)))
+		(raw.adjust ?? []).map((item) => must(Overlaid.parse(item))),
+		(raw.links ?? []).map((item) => must(Overlaid.parse(item))),
+		raw.marks?.map(({ at, text, nth, bold, accent }) => new TextMark(at, text, nth ?? 1, (bold ? 1 : 0) | (accent ? 2 : 0)))
 	);
 	return raw.part === undefined ? new StandaloneSegment(body) : new PartSegment(body, must(PartName.parse(raw.part)));
 };

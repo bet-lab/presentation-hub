@@ -4,6 +4,10 @@
 	"name": "밤의 시야",
 	"status": "candidate",
 	"set": "reading-patterns",
+	"languages": [
+		"ko",
+		"en"
+	],
 	"sources": [
 		{
 			"item": "taste-rule-30",

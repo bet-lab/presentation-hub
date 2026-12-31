@@ -5,6 +5,7 @@
 	import { resolve } from '$app/paths';
 	import { LiveDeckList } from '../../../../slices/deck-catalog/index.ts';
 	import { createViewState, currentGeneration, currentWriteState } from '../../../../slices/hub-shell/index.ts';
+	import { themeLanguages } from '../../../../slices/themes/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -30,6 +31,7 @@
 	themesUrl={resolve('/api/themes')}
 	removedUrl={resolve('/api/removed-decks')}
 	creation={{
+		languages: themeLanguages,
 		deckIdIssue,
 		createDeckFile: (input) => createDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
 		openEditor: (id) => goto(resolve('/(hub)/(live)/decks/[id]/edit', { id })),

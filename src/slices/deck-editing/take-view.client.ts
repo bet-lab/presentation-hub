@@ -1,7 +1,7 @@
 /** 버전 줄·메뉴·단축키·고르기 화면이 함께 쓰는 것. 바꾸는 규칙은 takes.client.ts가, 그림의 이름은 picture-look.client.ts가 정한다. */
 import type { EditorPart, EditorView } from './editor.client.ts';
 import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
-import { lookName, pictureUrl, shownTake } from './picture-look.client.ts';
+import { lookName, pictureUrl, shownTake, type DocumentLanguage } from './picture-look.client.ts';
 import type { PreviewGenerationJson } from './preview.client.ts';
 import { writtenScene, type TakeEditJson } from './take-edit.client.ts';
 import { isPinned, partnersOf, usedId, type TakeCode } from './takes.client.ts';
@@ -150,6 +150,12 @@ function addressOf({ stored, generation, workspace }: Pictured, segment: string,
 	return pictureUrl({ id: deck.id, ...(workspace === undefined ? {} : { workspace }) }, {
 		segment, beat, look, ...(take ? { take: take.id } : {}), ...(at === undefined ? {} : { at })
 	});
+}
+
+/** 저장된 덱의 구간을 받는 덱의 테마와 문서 언어로 그린 그림. 저장하지 않고 미리 볼 때 쓴다 */
+export function themedShot(view: Pictured, home: SegmentJson, theme: string, lang: DocumentLanguage): Shot | null {
+	const shot = shotOf(view, home);
+	return shot && { key: `${shot.key}-${theme}-${lang}`, url: shot.url && `${shot.url}&${new URLSearchParams({ theme, lang })}` };
 }
 
 /** 구간이나 그 버전의 한 단계를 그린 그림. 단계를 주지 않으면 다 펼친 마지막 단계다. 지금 그릴 수 없는 버전이면 null이다 */

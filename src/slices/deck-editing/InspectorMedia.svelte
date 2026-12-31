@@ -176,7 +176,7 @@
 		</div>
 	{/if}
 	<Dialog.Root bind:open={() => open, toggle}>
-		<Dialog.Trigger bind:ref={trigger} class="min-h-8 w-full rounded-md border bg-background font-medium hover:bg-accent focus-visible:ring-2"
+		<Dialog.Trigger bind:ref={trigger} class="min-h-8 w-full rounded-md border bg-background font-medium hover:bg-accent focus-visible:ring-2 [@media(hover:none)]:min-h-11"
 			disabled={!view.writable || !context.library}>애셋 선택</Dialog.Trigger>
 		<Dialog.Content onCloseAutoFocus={restoreFocus} showCloseButton={false} class="max-h-[90dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-lg">
 			<Dialog.Header>

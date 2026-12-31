@@ -56,7 +56,7 @@
 {#snippet reasons(changes: Difference[])}
 	{#each changes as { kind, text }, i (i)}
 		<span class="flex flex-wrap gap-x-2">
-			<strong class={['font-semibold', (kind === '새로 생김' || kind === '확인하지 못함') && 'text-destructive']}>{kind}</strong>
+			<strong class={['font-semibold max-sm:basis-full', (kind === '새로 생김' || kind === '확인하지 못함') && 'text-destructive']}>{kind}</strong>
 			<span>{text}</span>
 		</span>
 	{/each}
@@ -138,9 +138,9 @@
 				<Dialog.Title>{selected.place.skipped ? '발표에서 제외 · ' : ''}{label(selected.place)}</Dialog.Title>
 				<Dialog.Description>{@render reasons(selected.changes)}</Dialog.Description>
 			</Dialog.Header>
-			<div role="group" aria-label="비교 그림" class="flex flex-wrap gap-2">
-				<ToggleButton pressed={!before} onclick={() => before = false} class="max-w-full whitespace-normal">후보 · {candidate}</ToggleButton>
-				<ToggleButton pressed={before} onclick={() => before = true} class="max-w-full whitespace-normal">현재 · {current}</ToggleButton>
+			<div role="group" aria-label="비교 그림" class="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+				<ToggleButton pressed={!before} onclick={() => before = false} class="h-auto min-h-7 max-w-full whitespace-normal">후보 · {candidate}</ToggleButton>
+				<ToggleButton pressed={before} onclick={() => before = true} class="h-auto min-h-7 max-w-full whitespace-normal">현재 · {current}</ToggleButton>
 			</div>
 			<div class="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
 				{#key src}

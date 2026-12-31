@@ -44,3 +44,19 @@ it('슬라이드 보기의 여기부터도 원본에서 제외한 장을 구별�
 	expect(slides?.[0]).toHaveProperty('skip', true);
 	expect(slides?.[1]).not.toHaveProperty('skip');
 });
+
+it('부분 강조를 그리는 칸은 목록 제목과 본문에 별표와 HTML 기호까지 그대로 담는다', () => {
+	const title = '<b>발표</b> **15분**';
+	const segment: SegmentJson = {
+		id: 'a', scene: 'title', sceneVersion: 1, seed: 0, props: { title }, beats: [],
+		marks: [{ at: '/title', text: '15분', accent: true }]
+	};
+	const fields = { title: { kind: 'text', label: '제목', description: null, emphasis: true } } as const;
+	const [{ slides: [slide] }] = slideList({
+		generation: 'g', times: new Map(),
+		scenes: { scenes: [{ id: 'title', version: 1, name: '제목', kind: 'slide', anchors: [], beats: null, beatDur: 500, continuable: false, variantOf: null, fields }] },
+		decks: [{ id: 'one', opened: { ok: true, warnings: [], deck: { v: 1, id: 'one', title: '하나', canvas: { w: 1280, h: 720 }, theme: 'default', segments: [segment] } } }]
+	}).decks;
+	expect(slide.title).toBe(title);
+	expect(slide.texts).toEqual([title]);
+});

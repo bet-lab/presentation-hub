@@ -1,3 +1,4 @@
+import type { TextSteps } from './emphasis.values.ts';
 import { applyEdit, type EditJson, type ItemShift } from './edit.client.ts';
 import type { BoxPick, EditorPart, EditorView } from './editor.client.ts';
 import type { JsonObject, JsonValue } from './format.wire.ts';
@@ -6,7 +7,7 @@ import type { MediaKind } from './media-kinds.client.ts';
 import { pathOf, pointerOf, textHolders } from './overlay.values.ts';
 import type { ElementTool } from './element-tool.svelte.ts';
 import type { PictureTurns } from './picture-turns.client.ts';
-import type { FieldJson } from './ports.ts';
+import type { DeckLanguage, FieldJson, ThemeLanguages } from './ports.ts';
 import { isJsonObject, Props } from './props.values.ts';
 
 export type FieldPath = (string | number)[];
@@ -23,7 +24,7 @@ export type InspectorContext = EditorPart & {
 	turns: PictureTurns;
 };
 /** shift는 목록 칸에서 끼우거나 빼거나 옮긴 항목이다. 덧씌운 값이 그 항목을 따라간다 */
-export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift) => string;
+export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift, edits?: TextSteps) => string;
 export type { MediaKind };
 
 export function sameSelection(start: EditorView, current: EditorView) {
@@ -116,7 +117,7 @@ export function replace(value: JsonValue, [head, ...rest]: FieldPath, next: Json
 	return value;
 }
 
-export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, preview = false, shift?: ItemShift) {
+export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, preview = false, shift?: ItemShift, edits?: TextSteps) {
 	const current = part.actions.current();
 	const segment = current.segment;
 	if (!segment || !sameSelection(part.view, current) || propAt(segment.props, path) === undefined) {
@@ -124,7 +125,7 @@ export function changeProp(part: EditorPart, path: FieldPath, value: JsonValue, 
 	}
 	const props = replace(segment.props, path, value);
 	if (!isJsonObject(props)) return '슬라이드의 내용을 확인하세요.';
-	return submit(part, { kind: 'setProps', id: segment.id, props, ...(shift && { list: { at: pointerOf(path), ...shift } }) }, preview);
+	return submit(part, { kind: 'setProps', id: segment.id, props, ...(edits && { edits }), ...(shift && { list: { at: pointerOf(path), ...shift } }) }, preview);
 }
 
 export function beatNotes(view: EditorView, index: number, notes: string): EditJson | null {
@@ -140,10 +141,15 @@ export function beatNotes(view: EditorView, index: number, notes: string): EditJ
 	return { kind: 'setBeats', id: segment.id, beats };
 }
 
-export function themeOptions(library: InspectorLibrary, generation: EditorView['generation']): Option[] {
-	return (['adopted', 'candidate'] as const).flatMap((status) => library.themes
-		.filter((theme) => theme.status === status && Object.hasOwn(generation.themes, theme.id))
-		.map(({ id, name }) => ({ value: id, label: status === 'candidate' ? name + ' · 후보' : name })));
+/** 덱의 언어를 정했으면 그 언어를 지원하는 테마부터 놓고, 나머지에는 까닭을 적는다. 맞지 않는 테마도 목록에 남긴다 */
+export function themeOptions(
+	library: InspectorLibrary, generation: EditorView['generation'], language?: DeckLanguage, rules?: ThemeLanguages | null
+): Option[] {
+	const usable = (['adopted', 'candidate'] as const).flatMap((status) => library.themes
+		.filter((theme) => theme.status === status && Object.hasOwn(generation.themes, theme.id)));
+	return usable.sort((a, b) => rules ? rules.rank(language, a.languages) - rules.rank(language, b.languages) : 0).map(({ id, name, status, languages }) => ({
+		value: id, label: [name, status === 'candidate' && '후보', rules?.note(language, languages)].filter(Boolean).join(' · ')
+	}));
 }
 
 // media에는 px 판독 여부만 있다. 확실한 이름이 없으면 그림과 영상을 함께 제공한다.

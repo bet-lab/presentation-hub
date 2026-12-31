@@ -452,7 +452,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 					return;
 				}
 				answer(current.showing, stopJson(current.showing.message.seq, at));
-				o.watch.arrived(at.value);
+				// 도착 직후에도 장면 시각은 흐를 수 있어 standing()으로는 이 그림을 얻지 못한다.
+				o.watch.arrived(at.value, objectStage(drawing, current.showing, at.value));
 			}
 		}
 		if (session !== current) return;

@@ -10,13 +10,13 @@
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Label } from '$hub-ui/ui/label/index.ts';
-	import { draftIssue, sourceTag, type ChosenSlides, type DeckDraft, type DeckRefusal } from './create-deck.client.ts';
+	import { draftIssue, sourceTag, themeOptions, themeRefusal, type ChosenSlides, type DeckDraft, type DeckRefusal } from './create-deck.client.ts';
 	import { lastCreation } from './creation-time.client.ts';
 	import { attachWindow, isMaking, startDeck } from './deck-creation.svelte.ts';
 	import { copiedDeckId, newDeckId } from './deck-id.client.ts';
 	import type { FinalRow } from './final.wire.ts';
-	import type { DeckCreation, DeckJson } from './ports.ts';
-	import { DEFAULT_THEME, startingTheme, themeOptions, type ListedTheme } from './theme-names.wire.ts';
+	import type { DeckCreation, DeckJson, DeckLanguage } from './ports.ts';
+	import { DEFAULT_THEME, startingTheme, type ListedTheme } from './theme-names.wire.ts';
 
 	const EXISTS_MS = 10_000;
 
@@ -35,12 +35,14 @@
 	let open = $state(false);
 	let title = $state('');
 	let theme = $state(DEFAULT_THEME);
+	let language = $state<DeckLanguage | undefined>();
 	let from = $state.raw<{ id: string; name: string } | null>(null);
 	/** 이 최종본의 모습으로 시작한다 */
 	let final = $state.raw<FinalRow | null>(null);
 	/** 고른 슬라이드의 수와, 그 슬라이드만 든 덱. 덱은 창을 연 뒤에 읽는다 */
 	let count = $state<number | null>(null);
 	let slides = $state.raw<DeckJson | null>(null);
+	let preview = $state.raw<ChosenSlides['preview']>();
 	/** 사람이 적은 id. 손대기 전에는 제목이나 원본에서 지은 이름을 채워 둔다 */
 	let editingAddress = $state(false);
 	let written = $state<string | null>(null);
@@ -51,7 +53,7 @@
 	const id = $derived(written ?? (source ? copiedDeckId(source, inUse) : newDeckId(title, new Date(), inUse)));
 	let etag = $state<string | null>(null);
 	let error = $state<DeckRefusal | null>(null);
-	const fields = $state<Record<'title' | 'id', HTMLElement | null>>({ title: null, id: null });
+	const fields = $state<{ title: HTMLElement | null; id: HTMLElement | null; theme: HTMLSelectElement | null }>({ title: null, id: null, theme: null });
 	/** 이 창이 보고 있는 만들기. 창을 닫으면 놓아 주고 알림에 맡긴다 */
 	let work = $state.raw<ReturnType<typeof startDeck> | null>(null);
 	const submitting = $derived(work !== null);
@@ -66,6 +68,12 @@
 	/** 복제할 원본이나 고른 슬라이드를 아직 읽지 못했다 */
 	const reading = $derived((from !== null && etag === null) || (count !== null && slides === null));
 	const ready = $derived(writable && !submitting && !reading);
+	/** 빈 덱이나 고른 슬라이드로 시작해 언어와 테마를 고른다 */
+	const styled = $derived(from === null && final === null);
+	const refusal = $derived(styled ? themeRefusal(ports, { theme, language, copy: null }, themes) : '');
+	const picked = $derived(themes.find(({ id }) => id === theme));
+	/** 만들 수는 있지만 덱의 언어를 다 지원하지 않는 테마의 안내 */
+	const warning = $derived(styled && !refusal && picked ? ports.languages.warning(language, picked) : '');
 
 	/** 복제할 덱과 채워 둘 제목이거나, 그 모습으로 시작할 최종본이거나, 고른 슬라이드이거나, 앞서 만들지 못한 그 덱이다. 빈 덱이면 null이다 */
 	type Wanted = { from: string; name: string; title: string } | { final: FinalRow } | ChosenSlides | { deck: DeckJson } | null;
@@ -80,7 +88,7 @@
 	function resume(draft: DeckDraft, refusal: DeckRefusal) {
 		if (open) return;
 		start(draft.copy && 'from' in draft.copy ? { ...draft.copy, title: draft.title } : draft.copy);
-		({ title, theme } = draft);
+		({ title, theme, language } = draft);
 		written = draft.id;
 		refuse(refusal);
 	}
@@ -96,6 +104,8 @@
 		count = wanted && 'count' in wanted ? wanted.count : slides?.segments.length ?? null;
 		title = from && wanted && 'title' in wanted ? wanted.title : final?.name ?? '';
 		theme = wanted && 'theme' in wanted ? wanted.theme : slides?.theme ?? startingTheme(recentTheme, themes);
+		language = wanted && 'language' in wanted ? wanted.language : undefined;
+		preview = wanted && 'preview' in wanted ? wanted.preview : undefined;
 		written = etag = error = null;
 		editingAddress = false;
 		composing = false;
@@ -121,23 +131,28 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!ready || composing) return;
-		const draft: DeckDraft = { id: id.trim(), title, theme, copy: from && etag ? { from: from.id, name: from.name, etag } : slides ? { deck: slides } : final && { final } };
+		const draft: DeckDraft = {
+			id: id.trim(), title, theme, ...(language && { language }),
+			copy: from && etag ? { from: from.id, name: from.name, etag } : slides ? { deck: slides } : final && { final }
+		};
 		// 저장하는 동안 목록에 이 덱이 실려도 칸에 채운 이름은 그대로 둔다
 		written = draft.id;
 		error = null;
 		const issue = draftIssue(ports, draft, inUse);
 		if (issue) return refuse(issue);
+		// 까닭은 테마 칸 아래에 이미 있다.
+		if (refusal) return fields.theme?.focus();
 		last = lastCreation();
 		seconds = 0;
 		const mine = work = startDeck({
 			draft, ports, exists: async (name) => await sourceTag(deckUrl(name), AbortSignal.timeout(EXISTS_MS)) !== null
 		});
-		const refusal = await mine.answer;
+		const refused = await mine.answer;
 		if (work !== mine) return;
-		if (refusal) {
+		if (refused) {
 			work = null;
 			retry();
-			return refuse(refusal);
+			return refuse(refused);
 		}
 		arriving = mine;
 		await ports.openEditor(draft.id);
@@ -208,13 +223,25 @@
 				<Input id="deck-title" bind:ref={fields.title} aria-invalid={error?.field === 'title' || undefined}
 					bind:value={title} oninput={() => mended('title')} disabled={submitting} required />
 			</div>
-			{#if from === null && final === null}
+			{#if styled}
 				<div class="grid gap-1.5">
-					<Label for="deck-theme">테마</Label>
-					<NativeSelect id="deck-theme" bind:value={theme} disabled={submitting}>
-						{#each themeOptions(themes, theme) as option (option.id)}<option value={option.id}>{option.name}</option>{/each}
+					<Label for="deck-language">언어</Label>
+					<NativeSelect id="deck-language" bind:value={() => language ?? '', (next) => language = ports.languages.choices.find(({ id }) => id === next)?.id}
+						disabled={submitting}>
+						<option value="">미확인</option>
+						{#each ports.languages.choices as option (option.id)}<option value={option.id}>{option.name}</option>{/each}
 					</NativeSelect>
 				</div>
+				<div class="grid gap-1.5">
+					<Label for="deck-theme">테마</Label>
+					<NativeSelect id="deck-theme" bind:value={theme} bind:ref={fields.theme} disabled={submitting}
+						aria-invalid={!!refusal || undefined} aria-describedby={refusal || warning ? 'deck-theme-language' : undefined}>
+						{#each themeOptions(themes, theme, ports.languages, language) as option (option.id)}<option value={option.id}>{option.name}</option>{/each}
+					</NativeSelect>
+					{#if refusal}<p id="deck-theme-language" role="alert" class="wrap-break-word text-destructive">{refusal}</p>
+					{:else if warning}<p id="deck-theme-language" role="status" class="wrap-break-word text-warning">{warning}</p>{/if}
+				</div>
+				{@render preview?.(theme, language, !!(refusal || warning))}
 			{/if}
 			<div>
 				<Button type="button" variant="link" class="max-w-full justify-start px-0 text-muted-foreground" aria-expanded={editingAddress}

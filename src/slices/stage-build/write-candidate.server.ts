@@ -329,6 +329,7 @@ async function inspect(
 	const { dir, contentRoot, generation, commonDir, paths, unchanged, pinned, media } = built;
 	enter('theme');
 	if (generation.themeErrors.length) {
+		ports.themeFailure?.(generation.themeErrors[0].theme);
 		return generation.themeErrors.map((e) => {
 			const brief = `[${e.rule}] 테마 ${e.theme}`;
 			return { line: `${brief} ${e.message}`, brief };

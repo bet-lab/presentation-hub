@@ -40,6 +40,7 @@ const operations: EditJson[] = [
 	{ kind: 'setFrame', id: 'b', source: null, pageFrame: false },
 	{ kind: 'setDeck', title: '밤', theme: 'night', pageFrame: true, type: { scale: 1.2, title: { weight: 700 } } },
 	{ kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: ['a'] },
+	{ kind: 'setLinks', id: 'a', links: [{ at: '/title', to: { segment: 'b' } }] },
 	{ kind: 'setAdjust', id: 'a', adjust: [{ at: '/title', size: 40 }] }
 ];
 

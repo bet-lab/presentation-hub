@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gitBytes, gitText } from '../../platform/git.server.ts';
 import { bindCheckout } from './checkout.server.ts';
 import { validDeckId } from './command-experiment.wire.ts';
-import { readDeckFolder, readMediaFiles } from './committed-files.server.ts';
+import { readCatalogFiles, readDeckFolder, readMediaFiles } from './committed-files.server.ts';
 import { createDeckHistory } from './deck-history.server.ts';
 import { DECK_ACTIONS } from './deck-history.wire.ts';
 import { prepareDeckMedia } from './deck-media.server.ts';
@@ -220,6 +220,13 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			if (!result.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: result.issues }, {
 				status: 422, headers: responseHeaders()
 			});
+			// 고친 덱은 언어 때문에 거절하지 않는다. 거절하면 사람이 쓴 것을 잃는다. 복제와 최종본은 원본의 테마를 그대로 이어받는다.
+			if (create && !copy && ports.themeRefusal) {
+				const { themes } = await readCatalogFiles(await bindCheckout(writer), head);
+				const reason = ports.themeRefusal(
+					themes.map(({ path, bytes }) => ({ path, text: decode(bytes) ?? '' })), JSON.parse(decode(result.bytes) ?? '{}'));
+				if (reason) return refused(422, reason);
+			}
 			const tag = fileTag(result.bytes);
 			let message = '';
 			if (key !== null) {

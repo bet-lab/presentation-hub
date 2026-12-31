@@ -13,6 +13,7 @@
 	import EditorCanvas from './EditorCanvas.svelte';
 	import SegmentList from './SegmentList.svelte';
 	import SegmentSend from './SegmentSend.svelte';
+	import TemplateInsert from './TemplateInsert.svelte';
 	import SlideImport from './SlideImport.svelte';
 	import Inspector from './Inspector.svelte';
 	import HistoryBar from './HistoryBar.svelte';
@@ -92,6 +93,7 @@
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
+	const toSlide = () => focus(actions.current().segment?.id ?? null);
 	const tool = createElementTool(actions, (index) => canvas?.chooseBoxes([index]));
 	const turns = createPictureTurns(actions, {
 		closed: () => spread ? COVERED : canvas?.closedToPicture() ?? '',
@@ -208,7 +210,10 @@
 						notice={tab.notice} dismiss={tab.dismiss} bind:this={grid} />
 				{/snippet}
 				<LinkedMove {actions} bind:this={mover} />
-				<SlideImport {view} {actions} save={snapshot.save} bind:this={importer} toSlide={() => focus(actions.current().segment?.id ?? null)} />
+				{#if props.template}
+					<TemplateInsert {view} {actions} save={snapshot.save} files={session.unsaved} template={props.template} {toSlide} />
+				{/if}
+				<SlideImport {view} {actions} save={snapshot.save} bind:this={importer} {toSlide} />
 				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}
 					closed={(moved) => moved ? focus(actions.current().segment?.id ?? null) : list?.returnToMenu()} />
 			</div>

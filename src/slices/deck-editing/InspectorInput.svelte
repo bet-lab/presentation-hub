@@ -5,6 +5,9 @@
 	import * as InputGroup from '$hub-ui/ui/input-group/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
+	import EmphasisTools from './EmphasisTools.svelte';
+	import { draftHistory } from './emphasis.client.ts';
+	import { textStep, type TextStep } from './emphasis.values.ts';
 	import { readPaste, type CopiedCells } from './paste-table.client.ts';
 	import type { PasteSelection } from './paste.client.ts';
 	import { pastedNumber } from './paste.values.ts';
@@ -15,12 +18,12 @@
 	import { lookOwner } from './take-view.client.ts';
 	import { usedId } from './takes.client.ts';
 
-	let { part, label, value, change, paste, combine, grid = false, landing, placeholder, multiline = false, breaks = false, number, name, at, description, hideLabel = false, shared = false }: {
+	let { part, label, value, change, paste, combine, grid = false, landing, placeholder, multiline = false, breaks = false, emphasis = false, number, name, at, description, hideLabel = false, shared = false }: {
 		part: EditorPart; label: string; value: string | number; change: Change; multiline?: boolean; description?: string | null;
 		paste?: (cells: CopiedCells, selection: PasteSelection) => string; combine?: () => string;
 		grid?: boolean; landing?: { op?: PasteEdit; takeCaret: () => number | undefined };
 		/** 한 줄 칸처럼 Enter로 확정하되 Shift+Enter로 줄을 나눈다. 여러 줄 칸이면 보지 않는다. */
-		breaks?: boolean; placeholder?: string; hideLabel?: boolean;
+		breaks?: boolean; emphasis?: boolean; placeholder?: string; hideLabel?: boolean;
 		number?: Extract<FieldJson, { kind: 'number' }>; name?: string;
 		/** 이 칸이 고치는 자리. 구간의 내용이면 JSON 포인터다. 무대의 글을 고치러 오거나 쓰던 글을 이어서 쓸 때 이 자리로 찾는다. */
 		at?: string;
@@ -35,7 +38,23 @@
 	let draft = $state<string | null>(null);
 	let origin = $state('');
 	let issue = $state('');
-	let composing = false;
+	let composing = $state(false);
+	let steps = $state.raw<TextStep[]>([]);
+	let beforeComposition = '';
+	let continuing = false;
+	// 커서가 다른 곳에 다녀오면 같은 위치에서 새로 쓰더라도 앞의 교체에 잇지 않는다.
+	function movedCaret() {
+		const last = steps.at(-1);
+		if (composing || !last || !field) return;
+		if (field.selectionStart !== field.selectionEnd || field.selectionStart !== last.start + last.insert.length) continuing = false;
+	}
+	// 이 창에서 강조하지 않은 글도 다른 창이 쓰는 동안 강조할 수 있다.
+	const tracking = $derived(emphasis && !!at);
+	let history = draftHistory();
+	let selection: { start: number; end: number } | undefined;
+	function remember() {
+		if (tracking && field && !composing) selection = { start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0 };
+	}
 	let gone = false;
 	let previewing = false;
 	/** draft와 같다. 부품을 걷을 때 $state는 같은 차례에 바꾸기 전의 값을 주므로, 방금 저장한 글을 남은 글로 여기지 않게 따로 쥔다. */
@@ -55,8 +74,13 @@
 		{ segment: place?.id ?? null, ...(place && { take: usedId(place) }), at, label });
 	let kept: DraftCell | null = null;
 
-	function hold(next: string | null) {
+	function hold(next: string | null, keepHistory = false) {
 		draft = left = next;
+		if (next === null) {
+			if (!keepHistory) history = draftHistory();
+			steps = [];
+			continuing = false;
+		}
 	}
 	function reset() {
 		if (previewing) actions.cancel();
@@ -120,9 +144,9 @@
 			if (previewing) actions.cancel();
 			previewing = false;
 			issue = '';
-			if (final || raw === text) hold(null);
+			if (final || raw === text) hold(null, !final);
 		} else {
-			issue = change(next, !final);
+			issue = change(next, !final, undefined, at && steps.length ? { at, steps } : undefined);
 			if (issue && previewing) actions.cancel();
 			previewing = !issue && !final;
 			if (final && !issue) hold(null);
@@ -131,6 +155,7 @@
 
 	function finish() {
 		if (draft !== null && !composing) edit(draft, true);
+		if (draft === null) history = draftHistory();
 	}
 	/**
 	 * Chromium은 초점이 있던 칸을 걷기 직전에도 blur를 보낸다. 그때는 요소도 부품도 남아 있어 사람이 칸을 떠난 것과 구별되지 않는다.
@@ -140,7 +165,7 @@
 		queueMicrotask(() => {
 			if (gone) return;
 			if (draft === null) issue = '';
-			else finish();
+			finish();
 		});
 	}
 	/** 여러 줄 칸은 Enter가 줄을 바꾸므로 Esc로 확정하고 떠난다. 긴 글을 버리지 않는다. 확정하지 못했으면 칸에 남는다. */
@@ -199,16 +224,40 @@
 		finish();
 		if (draft === null) issue = paste(data, { before, after });
 	}
-	function input(event: Event) {
+	function input(event: Event, before = draft ?? text) {
 		const node = event.currentTarget;
 		if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) return;
 		if (composing || (event instanceof InputEvent && event.isComposing)) {
 			if (draft === null) origin = text;
 			hold(node.value);
-		} else edit(node.value);
+		} else {
+			const restored = tracking && event instanceof InputEvent && history.restore(event.inputType, node.value);
+			if (restored) {
+				steps = restored;
+				continuing = false;
+			} else if (tracking && node.value !== before) {
+				if (selection && selection.start === selection.end && node.value.length < before.length) {
+					selection.start = Math.min(selection.start, node.selectionStart ?? selection.start);
+				}
+				const step = textStep(before, node.value, selection);
+				const last = steps.at(-1);
+				const typing = event instanceof CompositionEvent || (event instanceof InputEvent && event.inputType === 'insertText');
+				// 고른 글을 지운 뒤 이어 쓰는 여러 키와 한글 음절은 처음 고른 범위를 한 번 바꾼 것이다.
+				if (typing && continuing && last && step.start === step.end && step.start === last.start + last.insert.length) {
+					steps = [...steps.slice(0, -1), { ...last, insert: last.insert + step.insert }];
+				} else {
+					steps = [...steps, step];
+				}
+				history.add(before, node.value, steps);
+				continuing = typing || (event instanceof InputEvent && event.inputType.startsWith('delete'));
+			}
+			selection = undefined;
+			edit(node.value);
+		}
 	}
 	function key(event: KeyboardEvent) {
 		if (event.isComposing || composing || event.keyCode === 229) return;
+		if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') continuing = false;
 		if (landing?.op && draft === null && (event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey && !event.altKey) {
 			event.preventDefault();
 			if (actions.takeBack(landing.op)) field?.blur();
@@ -235,11 +284,12 @@
 	);
 	const handlers = {
 		oninput: input, onpaste: pasted, onblur: leave, onkeydown: key,
-		oncompositionstart() { composing = true; },
+		onbeforeinput: remember, onselectionchange: movedCaret,
+		oncompositionstart() { beforeComposition = draft ?? text; remember(); composing = true; },
 		oncompositionend(event: CompositionEvent) {
 			if (!composing) return;
 			composing = false;
-			input(event);
+			input(event, beforeComposition);
 			if (event.currentTarget !== document.activeElement) leave();
 		}
 	};
@@ -264,6 +314,9 @@
 	{:else}
 		<Input {id} bind:ref={field} data-field={name} data-at={at} data-number={number ? name : undefined} class="h-8" value={shown}
 			readonly={!writable} inputmode={number ? 'decimal' : undefined} aria-invalid={!!issue} aria-describedby={described} {...handlers} />
+	{/if}
+	{#if emphasis && writable && field && at && !composing && !moved && !issue}
+		<EmphasisTools {part} {at} {field} {text} {shown} {steps} {finish} />
 	{/if}
 	{#if combine && !drafting && writable}
 		<div class="flex pt-1">

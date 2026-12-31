@@ -176,7 +176,8 @@ describe('덱을 굽는 명령', { timeout: 120_000 }, () => {
 
 	it('pnpm bake 는 쓴 장면과 테마만 HTML 에 싣고 .hub/bake 는 작업 폴더의 덱을 옆 매체와 묶는다', async () => {
 		const { cache, dir, root, deck } = await setup();
-		const expectedIcons = presenterIconUrls(await readFile(join(HUB, 'src/apps/player/presenter-desk.css'), 'utf8'));
+		const sheets = await Promise.all(['presenter-desk.css', 'presenter-tools.css'].map((name) => readFile(join(HUB, 'src/apps/player', name), 'utf8')));
+		const expectedIcons = presenterIconUrls(sheets.join('\n'));
 		await linkContent(root);
 		const unused = join(root, 'themes/unused');
 		await mkdir(unused, { recursive: true });
