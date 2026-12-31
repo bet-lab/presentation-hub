@@ -80,8 +80,7 @@ export class DeckMediaIssue {
 		readonly deck: DeckName,
 		readonly line: Detail,
 		readonly segment: Detail | null = null,
-		readonly rule: Detail | null = null,
-		readonly path: Detail | null = null
+		readonly rule: Detail | null = null
 	) {}
 }
 

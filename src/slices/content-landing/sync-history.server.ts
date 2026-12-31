@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import * as v from 'valibot';
-import { checkAnchor, readHead, statNamed, type Checkout } from './checkout.server.ts';
+import { bindCheckout, checkAnchor, readHead, statNamed, type Checkout } from './checkout.server.ts';
 import { readTransferCommandResponse } from './command-transfer.wire.ts';
 import { advances } from './objects.server.ts';
 import { freshSync, locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
@@ -80,7 +80,9 @@ function resultKey({ state, stage, problem, retry, head, remote, experiment }: S
 
 /** 시작 복구가 끝난 큐 안에서 연다. 다른 프로세스나 사람이 바꾼 기록은 원래 값과 대조해 보존한다. */
 export async function openSyncHistory(live: WriterCheckout, remote: string, now = Date.now, revision = revisionOfBuild): Promise<SyncHistory> {
-	const site = await bindSync({ live, remote });
+	const site = await bindCheckout(live);
+	/** 원격 이름이 틀렸으면 여기서만 실패한다. 기록은 열려, 회차가 받기에 실패한 까닭을 남길 수 있다. */
+	const tracked = async () => (await tracking(await bindSync({ live, remote }))).get('main');
 	const slot = createHash('sha256').update(remote).digest('hex');
 	const path = join(site.gitDir, 'hub-sync-' + slot + '.json');
 	const check = join(site.gitDir, 'hub-check-' + slot + '.json');
@@ -99,8 +101,7 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	// 첫 회차 전이나 실패 뒤에는 마지막으로 확인한 원격에 이미 들어 있는 라이브를 보내려는 변경으로 세지 않는다.
 	let sent = initial.sent;
 	if (!sent) {
-		const known = await tracking(site).catch(() => null);
-		const tip = ObjectName.parse(known?.get('main'), site.format);
+		const tip = ObjectName.parse(await tracked().catch(() => null), site.format);
 		const head = await readHead(site);
 		sent = tip && tip.text !== head.text && !await advances(site, head, tip) ? tip.text : head.text;
 	}
@@ -171,12 +172,12 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	async function compare() {
 		const head = await readHead(site);
 		if (head.text === sent) return false;
-		const tip = ObjectName.parse((await tracking(site)).get('main'), site.format);
+		const tip = ObjectName.parse(await tracked(), site.format);
 		return !tip || (tip.text !== head.text && !await advances(site, head, tip));
 	}
 	let lastRead: { key: string; result: Promise<boolean> } | undefined;
 	async function pending(): Promise<boolean> {
-		const remoteRef = site.prefix + 'main';
+		const remoteRef = 'refs/remotes/' + remote + '/main';
 		for (let attempt = 0; attempt < 3; attempt++) {
 			checkAnchor(site);
 			const head = loose(site.ref);

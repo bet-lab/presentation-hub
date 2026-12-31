@@ -336,16 +336,16 @@ it('UTF-8로 읽지 못하는 커밋의 파일 이름도 내용 오류로 거절
 	expect(await validateSave(input(next))).toBe(false);
 });
 
-it('덱 매체 형식과 메타 오류는 원래 규칙과 슬라이드 번호로 알린다', async () => {
+it('덱 매체 형식과 메타 오류는 원래 규칙과 구간 id로 알린다', async () => {
 	const { checkCandidateContent } = await import('../../src/slices/stage-build/content-check.server.ts');
 	const rules = ['media-format', 'media-metadata-invalid'];
 	const manifest = { id: 'test', player: { html: '', js: '', css: [] }, scenes: {}, themes: {} };
 	const result = await checkCandidateContent({ hubRoot: HUB, contentRoot: FIXTURE_CONTENT }, { dir: null, manifest }, null, {
 		checkMedia: async () => ({
 			decks: 1, media: 2, unreadable: [], missing: [], derived: [],
-			issues: rules.map((rule, i) => ({ file: deckFile, path: '/segments/' + (i + 2) + '/props/video', rule, message: '검사 오류' }))
+			issues: rules.map((rule, i) => ({ file: deckFile, path: 'part-' + i, rule, message: '검사 오류' }))
 		}),
 		listScenes: vi.fn(), checkScenes: vi.fn()
 	}, () => {});
-	expect(result?.map((issue) => issue.failure)).toEqual(rules.map((rule, i) => ({ rule, slide: i + 3 })));
+	expect(result?.map((issue) => issue.failure)).toEqual(rules.map((rule, i) => ({ rule, slide: null, segment: 'part-' + i })));
 });

@@ -5,7 +5,6 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hubRootFrom } from '../../platform/settings.server.ts';
 import { buildGeneration } from './builder.server.ts';
-import { placeOf } from './deck-check.wire.ts';
 import {
 	BuildFailed,
 	BuildPassed,
@@ -260,7 +259,8 @@ async function mediaStep(
 			if (file.startsWith('library/')) reportLibrary?.(`[${rule}] ${where}`);
 			const deck = /^decks\/([^/]+)\/deck\.json$/.exec(file)?.[1];
 			const line = Detail.of(`[${rule}] ${where} ${message}`);
-			return deck === undefined ? new SharedMediaIssue(line) : new DeckMediaIssue(DeckName.of(deck), line, null, Detail.of(rule), Detail.of(path));
+			// 덱의 매체 문제에서 path 는 구간 id 다. 구간을 읽지 못했으면 빈 글이다
+			return deck === undefined ? new SharedMediaIssue(line) : new DeckMediaIssue(DeckName.of(deck), line, path ? Detail.of(path) : null, Detail.of(rule));
 		});
 		found.push(
 			...result.unreadable.map((deck) => new DeckMediaIssue(
@@ -359,10 +359,9 @@ export async function checkCandidateContent(
 		return media.found.map((issue) => {
 			const line = issue.line.text;
 			if (!(issue instanceof DeckMediaIssue)) return { line };
-			const index = placeOf(issue.path?.text ?? '').segment;
 			return {
 				line, deck: issue.deck.text,
-				failure: { rule: issue.rule?.text ?? 'media-missing', slide: index === null ? null : index + 1, segment: issue.segment?.text }
+				failure: { rule: issue.rule?.text ?? 'media-missing', slide: null, segment: issue.segment?.text }
 			};
 		});
 	}

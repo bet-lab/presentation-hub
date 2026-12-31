@@ -26,6 +26,9 @@ export const syncChecks = v.strictObject({
 export type SyncChecks = v.InferOutput<typeof syncChecks>;
 export type DeckFailure = { slide: number | null; rule: string; segment?: string };
 
+/** 파일이 없는 것은 원본이든 파생본이든, 바이트든 메타든 고치는 법이 같다. 원본을 다시 넣는다. */
+const ruleOf = (name: string) => name.replace(/^media-(?:derived-)?(?:meta-)?missing$/, 'media-missing');
+
 /** 검사한 사본과 같은 판에서 제목을 읽는다. 허브가 임시로 만든 병합 커밋은 편집자로 세지 않는다. */
 export async function describeChecks(root: string, commit: string, failures: Map<string, DeckFailure>): Promise<SyncChecks> {
 	const decks = await Promise.all([...failures].slice(0, limit).map(async ([deck, issue]) => {
@@ -35,10 +38,11 @@ export async function describeChecks(root: string, commit: string, failures: Map
 			gitText(root, ['log', '-1', '--no-merges', '--format=%an', commit, '--', path]).then(editorOf).catch(() => null)
 		]);
 		const title = data?.title;
+		const name = ruleOf(issue.rule);
 		const index = issue.segment && data ? data.segments.findIndex((item) => item?.id === issue.segment) : -1;
 		return {
 			deck, title: v.is(label, title) ? title : null, by: v.is(label, by) ? by : null,
-			slide: index < 0 ? issue.slide : index + 1, rule: v.is(rule, issue.rule) ? issue.rule : 'unknown' as const
+			slide: index < 0 ? issue.slide : index + 1, rule: v.is(rule, name) ? name : 'unknown' as const
 		};
 	}));
 	return { decks, more: failures.size - decks.length };

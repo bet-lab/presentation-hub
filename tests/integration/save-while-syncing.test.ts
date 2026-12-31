@@ -287,3 +287,14 @@ it('여러 덱의 진단은 세 덱과 나머지 수만 싣고 경로, 이메일
 	expect(found.decks[1].rule).toBe('unknown');
 	expect(JSON.stringify(found)).not.toMatch(/private|@|Error:/);
 });
+
+it('원본이든 파생본이든 파일이 없는 매체는 빠진 매체로 알리고, 형식 오류도 슬라이드 번호를 찾는다', async () => {
+	const { first, head } = await setup();
+	const { describeChecks } = await import('../../src/slices/content-landing/sync-checks.server.ts');
+	const rules = async (rule: string) =>
+		(await describeChecks(first, await head(), new Map([['book', { slide: null, rule, segment: 'a' }]]))).decks[0];
+	for (const rule of ['media-meta-missing', 'media-derived-missing', 'media-derived-meta-missing']) {
+		expect(await rules(rule)).toMatchObject({ slide: 1, rule: 'media-missing' });
+	}
+	expect(await rules('media-format')).toMatchObject({ slide: 1, rule: 'media-format' });
+});

@@ -540,6 +540,14 @@ it('서버를 끄는 동안 끝까지 마친 회차는 기록한다. 다시 켠 
 	expect(await server.status()).toMatchObject({ sync: { report: { state: 'synced' }, lastSyncedAt: expect.any(String) } });
 });
 
+it('쓸 수 없는 원격 이름은 실행하지 못한 까닭으로 남고 다음 상태도 읽힌다', async () => {
+	const { open, base, head, config } = await fixture();
+	const server = open({ ...config, remote: 'my.remote' });
+	expect(await server.run()).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'manual' });
+	expect(await server.status()).toMatchObject({ sync: { report: { state: 'stopped' } } });
+	expect(await head()).toBe(base);
+});
+
 it('연결하기 전에 드러난 원격 설정 오류는 주기로 되풀이하지 않고 사람이 다시 요청할 때까지 멈춘다', async () => {
 	const { open, a, base, head } = await fixture();
 	await a('remote', 'remove', 'origin');
