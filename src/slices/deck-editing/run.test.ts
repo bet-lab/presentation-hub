@@ -60,6 +60,17 @@ it('첫 순서를 주소에 남겨 원본 추가·수정·제외와 구성 삭�
 		deck: { segments: [{ id: 'c' }, { id: 'a', props: { title: '새 제목' } }] } } });
 });
 
+it('다른 발표 33개를 더 열어도 처음의 원본 순서를 다시 읽는다', () => {
+	const { address } = selectRun(source(deck), runOutput, { ...scope, address: { run } });
+	const segments = Array.from({ length: 33 }, (_, i) => ({ ...deck.segments[0], id: 'next-' + i }));
+	const runs = segments.map(({ id }) => ({ id, name: id, segments: [id] }));
+	const changed = source({ ...deck, segments: [...segments, ...deck.segments], runs });
+	for (const { id } of runs) expect(selectRun(changed, runOutput, { ...scope, address: { run: id } }).source.opened.ok).toBe(true);
+	expect(selectRun(changed, runOutput, { ...scope, address }).source.opened).toMatchObject({
+		sourceIndices: [35, 33], deck: { segments: [{ id: 'c' }, { id: 'a' }] }
+	});
+});
+
 it('중복·잘못된 형식·긴 주소와 모든 장을 잃은 발표에서는 구성 이름을 내보내지 않는다', async () => {
 	for (const order of ['', 'x', '[["a",0],["a",1]]', '[["a",1],["b",1]]', '[["a",0,0.4,0.1]]', '[["a",-1]]', 'a'.repeat(10001), '[["gone",0]]']) {
 		const scopeWithOrder = { ...scope, address: { run, order } };
