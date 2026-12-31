@@ -471,7 +471,11 @@
 			reread();
 			return true;
 		},
-		refusal: (id, language) => diff.blocked ? applyBlockedReason : refusalOf(id, language)
+		// 누른 뒤에 다른 사람이 테마의 지원 언어나 상태를 바꿨을 수 있다. 목록을 다시 읽은 다음 판단한다.
+		refusal: async (id, language) => {
+			await session.refresh();
+			return session.problem || (diff.blocked ? applyBlockedReason : refusalOf(id, language));
+		}
 	});
 	function apply(theme: ThemeMeta) {
 		if (!deck || !using || slideCount === null || isApplyLocked(theme.id)) return;

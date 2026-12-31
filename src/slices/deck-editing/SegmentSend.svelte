@@ -293,9 +293,10 @@
 			{/if}
 			{#if target}
 				{#if target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
-				<ThemedSlides theme={target.theme} workspace={view.workspace} slides={now.segments.filter(({ id }) => ids.includes(id)).map((segment) => ({
+				<!-- 받는 덱의 언어는 덱을 읽어야 안다. 그 전에는 그림 자리만 둔다. -->
+				<ThemedSlides theme={target.theme} language={receiver?.deck.language} workspace={view.workspace} slides={now.segments.filter(({ id }) => ids.includes(id)).map((segment) => ({
 					key: segment.id, theme: now.theme, language: now.language, canvas: now.canvas,
-					shot: (theme) => themedShot({ deck: now, generation: view.generation, stored: view.stored, workspace: view.workspace }, segment, theme)
+					shot: (theme, lang) => receiver && themedShot({ deck: now, generation: view.generation, stored: view.stored, workspace: view.workspace }, segment, theme, lang)
 				}))} />
 			{/if}
 			{#if asked}<p class="text-muted-foreground">열린 요청 {asked}건은 원래 덱에 남습니다.</p>{/if}

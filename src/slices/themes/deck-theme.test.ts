@@ -60,6 +60,17 @@ it('덱을 읽는 사이에 새 테마를 사용하지 않게 됐으면 저장�
 	expect(site.puts).toHaveLength(1);
 });
 
+it('적용할 수 있는지 물은 답이 올 때까지 저장을 보내지 않는다', async () => {
+	const asked = Promise.withResolvers<string>();
+	const site = server();
+	const change = changeDeckTheme({ url: '/api/decks/rules', target, from: 'default', to: 'paper', refusal: () => asked.promise }, site.request);
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	expect(site.puts).toHaveLength(0);
+	asked.resolve('한국어만 지원');
+	expect(await change).toEqual({ ok: false, message: '한국어만 지원' });
+	expect(site.puts).toHaveLength(0);
+});
+
 it('보낼 때마다 방금 읽은 덱의 언어로 확인한다. 화면을 읽은 뒤 다른 탭이 언어를 바꿨어도 맞지 않는 테마를 적용하지 않는다', async () => {
 	const apply = (site: ReturnType<typeof server>) => changeDeckTheme({
 		url: '/api/decks/rules', target, from: 'default', to: 'paper', refusal: (language) => language === 'en' ? '영어 덱' : ''

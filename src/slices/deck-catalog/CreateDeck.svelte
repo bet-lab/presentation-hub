@@ -71,6 +71,9 @@
 	/** 빈 덱이나 고른 슬라이드로 시작해 언어와 테마를 고른다 */
 	const styled = $derived(from === null && final === null);
 	const refusal = $derived(styled ? themeRefusal(ports, { theme, language, copy: null }, themes) : '');
+	const picked = $derived(themes.find(({ id }) => id === theme));
+	/** 만들 수는 있지만 덱의 언어를 다 지원하지 않는 테마의 안내 */
+	const warning = $derived(styled && !refusal && picked ? ports.languages.warning(language, picked) : '');
 
 	/** 복제할 덱과 채워 둘 제목이거나, 그 모습으로 시작할 최종본이거나, 고른 슬라이드이거나, 앞서 만들지 못한 그 덱이다. 빈 덱이면 null이다 */
 	type Wanted = { from: string; name: string; title: string } | { final: FinalRow } | ChosenSlides | { deck: DeckJson } | null;
@@ -232,12 +235,13 @@
 				<div class="grid gap-1.5">
 					<Label for="deck-theme">테마</Label>
 					<NativeSelect id="deck-theme" bind:value={theme} bind:ref={fields.theme} disabled={submitting}
-						aria-invalid={!!refusal || undefined} aria-describedby={refusal ? 'deck-theme-refusal' : undefined}>
+						aria-invalid={!!refusal || undefined} aria-describedby={refusal || warning ? 'deck-theme-language' : undefined}>
 						{#each themeOptions(themes, theme, ports.languages, language) as option (option.id)}<option value={option.id}>{option.name}</option>{/each}
 					</NativeSelect>
-					{#if refusal}<p id="deck-theme-refusal" role="alert" class="wrap-break-word text-destructive">{refusal}</p>{/if}
+					{#if refusal}<p id="deck-theme-language" role="alert" class="wrap-break-word text-destructive">{refusal}</p>
+					{:else if warning}<p id="deck-theme-language" role="status" class="wrap-break-word text-warning">{warning}</p>{/if}
 				</div>
-				{@render preview?.(theme, !!refusal)}
+				{@render preview?.(theme, language, !!(refusal || warning))}
 			{/if}
 			<div>
 				<Button type="button" variant="link" class="max-w-full justify-start px-0 text-muted-foreground" aria-expanded={editingAddress}

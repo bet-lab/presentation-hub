@@ -688,6 +688,10 @@ it('다른 덱에서 온 구간을 붙이면 그 덱의 언어를 알리고, 이
 	paste(written('v', 'mixed', photo('8')).replace('"workspace":"paper"', '"workspace":"other"'));
 	t.responses.push(t.answer([]));
 	await vi.waitFor(() => expect(brought).toHaveBeenLastCalledWith('mixed'));
+	// 이름이 같아도 다른 작업 공간의 덱은 다른 덱이다
+	paste(written('u', 'en', photo('9')).replace('"deckId":"other"', '"deckId":"demo"').replaceAll('"workspace":"paper"', '"workspace":"other"'));
+	t.responses.push(t.answer([]));
+	await vi.waitFor(() => expect(brought).toHaveBeenLastCalledWith('en'));
 
 	const english = tab();
 	await english.open(read({ ...original, language: 'en' }));

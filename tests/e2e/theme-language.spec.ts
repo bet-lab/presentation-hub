@@ -97,6 +97,40 @@ test('「이 덱에 쓰기」를 누른 뒤 다른 탭이 덱의 언어를 바�
 	expect(JSON.parse(await fileOf(library.repo, 'korean'))).toMatchObject({ language: 'en', theme: 'default' });
 });
 
+test('「이 덱에 쓰기」를 누른 뒤 다른 사람이 테마의 지원 언어를 바꿨으면 새 목록을 받을 때까지 기다려 적용하지 않는다', async ({ page, library }) => {
+	await prepare(library.repo);
+	const hub = await library.start();
+	const deck = hub.url + '/api/decks/english';
+	const theme = `${hub.url}/api/themes/${NIGHT}`;
+	let changed = false;
+	let puts = 0;
+	await page.goto(hub.url + '/themes?deck=english');
+	const use = page.locator(`[data-use="${NIGHT}"]`).first();
+	await expect(use).toBeEnabled({ timeout: WAIT });
+	await page.route(deck, async (route) => {
+		if (route.request().method() === 'PUT') puts++;
+		else if (!changed) {
+			changed = true;
+			const read = await page.request.get(theme);
+			const saved = await page.request.put(theme, {
+				headers: { 'Content-Type': 'application/json', 'If-Match': read.headers().etag, Origin: hub.url },
+				data: JSON.stringify({ ...await read.json(), languages: ['ko'] })
+			});
+			expect(saved.status()).toBe(204);
+		}
+		await route.continue();
+	});
+	// 새 목록이 늦게 오는 동안에도 앞의 목록으로 적용하지 않는다
+	await page.route(hub.url + '/api/themes', async (route) => {
+		if (changed) await new Promise((resolve) => setTimeout(resolve, 2_000));
+		await route.continue();
+	});
+	await use.click();
+	await expect(page.locator('[data-sonner-toast]').filter({ hasText: '영어 덱에 적용할 수 없습니다.' })).toBeVisible(SAVED);
+	expect([changed, puts]).toEqual([true, 0]);
+	expect(JSON.parse(await fileOf(library.repo, 'english'))).toMatchObject({ language: 'en', theme: 'default' });
+});
+
 test('혼합 덱의 비교에서는 지금 쓰는 테마 다음에 두 언어를 지원하는 테마를 놓고, 한 언어만 지원하는 테마에는 알린다', async ({ page, library }) => {
 	await prepare(library.repo);
 	await putDeck(library.repo.root, 'plain', deckText('plain', { language: 'mixed' }, [slide('a', '냉방 부하 Cooling load 24')]));
@@ -138,6 +172,11 @@ test('새 덱에서 언어를 고르면 맞지 않는 테마로는 만들지 않
 	await button(dialog, '만들기').click();
 	await expect(theme).toBeFocused();
 	expect(posts).toEqual([]);
+	// 혼합 덱에는 한 언어만 지원하는 테마도 쓸 수 있고, 다르게 보일 언어를 알린다
+	await dialog.getByLabel('언어', { exact: true }).selectOption('mixed');
+	await expect(dialog.getByRole('alert')).toHaveCount(0);
+	await expect(dialog.getByRole('status').filter({ hasText: WARNED })).toBeVisible();
+	await dialog.getByLabel('언어', { exact: true }).selectOption('en');
 	await theme.selectOption(NIGHT);
 	await expect(dialog.getByRole('alert')).toHaveCount(0);
 	await button(dialog, '만들기').click();
@@ -199,7 +238,10 @@ test('언어가 다른 덱에서 고른 슬라이드는 받는 테마로 미리 
 	const preview = dialog.locator('[data-themed-slides]');
 	await expect(preview).toContainText('‘종이 색인’ 테마로 본 모습');
 	await expect(preview.locator('[data-picture="drawn"]')).toHaveCount(2, { timeout: WAIT });
-	await expect(preview.locator('[data-language-warning]')).toHaveText(WARNED);
+	// 새 덱의 창은 고른 언어와 테마로 한 번만 알리고, 그림은 새 덱의 문서 언어로 그린다
+	await expect(dialog.getByRole('status').filter({ hasText: WARNED })).toBeVisible();
+	await expect(preview.locator('[data-language-warning]')).toHaveCount(0);
+	await expect(preview.locator('img[src*="lang=ko"]')).toHaveCount(2);
 	await expect(dialog.getByRole('alert')).toHaveCount(0);
 	await dialog.getByRole('textbox', { name: '제목' }).fill('Both');
 	await button(dialog, '만들기').click();
@@ -224,6 +266,7 @@ test('언어가 다른 덱에서 고른 슬라이드는 받는 테마로 미리 
 	await dialog.getByRole('radio', { name: /^paper/ }).check();
 	await expect(preview.locator('[data-language-warning]')).toHaveText(WARNED);
 	await expect(preview.locator('[data-picture="drawn"]')).toHaveCount(1, { timeout: WAIT });
+	await expect(preview.locator('img[src*="lang=ko"]')).toHaveCount(1);
 	await expect(dialog).not.toContainText('글꼴과 색은');
 	await dialog.getByRole('radio', { name: /^mixed/ }).check();
 	await expect(preview.locator('[data-language-warning]')).toHaveCount(0);

@@ -1,7 +1,7 @@
 /** 그림의 이름이 보이는 것이 달라질 때만 바뀌고, 서버가 그 이름의 그림만 그리는지 본다. */
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson } from './format.wire.ts';
-import { lookName, openLook, pictureDeck, pictureUrl, readPictureWant, shownTake, type PictureWant } from './picture-look.client.ts';
+import { documentLanguage, lookName, openLook, pictureDeck, pictureUrl, readPictureWant, shownTake, type PictureWant } from './picture-look.client.ts';
 import { useTakes } from './takes.client.ts';
 
 const generation = { id: 'a'.repeat(16) };
@@ -119,6 +119,15 @@ describe('버전의 이름과 그릴 덱', () => {
 		expect(pictureDeck({ deck: typed, generation }, { ...wanted, look: 'f'.repeat(16) }, sceneOf)).toBe('changed');
 	});
 
+	it('받는 덱의 문서 언어로 청하면 원본 덱의 언어를 그것으로 바꾸고, 모습은 저장된 덱의 언어로 확인한다', () => {
+		const english: DeckJson = { ...deck, language: 'en' };
+		const wanted = { ...want('own', 1, undefined, english), theme: 'other', lang: 'ko' as const };
+		expect(readPictureWant(new URL('http://hub' + pictureUrl({ id: 'demo' }, wanted)).searchParams)).toEqual(wanted);
+		expect(pictureDeck({ deck: english, generation }, wanted, sceneOf)).toMatchObject({ deck: { theme: 'other', language: 'ko' } });
+		expect(pictureDeck({ deck: english, generation }, want('own', 1, undefined, english), sceneOf)).toMatchObject({ deck: { language: 'en' } });
+		expect(['ko', 'en', 'mixed', undefined].map((language) => documentLanguage(language as DeckJson['language']))).toEqual(['ko', 'en', 'ko', 'ko']);
+	});
+
 	it('이어진 구간은 앞의 것과 함께, 쪽 번호를 그리는 구간은 앞의 모두와 함께 둔다', () => {
 		const three = pictureDeck({ deck, generation }, want('three', 1), sceneOf);
 		expect(three).toMatchObject({ stop: 7, deck: { segments: [{ id: 'one' }, { id: 'two' }, { id: 'three' }] } });
@@ -157,7 +166,7 @@ describe('그림 주소', () => {
 		const good = `segment=a&beat=0&look=${look}`;
 		expect(readPictureWant(new URLSearchParams(good))).not.toBeNull();
 		for (const bad of [
-			'', 'segment=a&beat=0', `beat=0&look=${look}`, `segment=a&look=${look}`, good + '&segment=b', good + '&take=a&take=b', good + '&at=a&at=b',
+			'', 'segment=a&beat=0', `beat=0&look=${look}`, `segment=a&look=${look}`, good + '&segment=b', good + '&take=a&take=b', good + '&at=a&at=b', good + '&lang=ko&lang=en', good + '&lang=mixed',
 			good.replace('beat=0', 'beat=-1'), good.replace('beat=0', 'beat=01'), good.replace('beat=0', 'beat=1.5'), good.replace(look, 'x')
 		]) expect(readPictureWant(new URLSearchParams(bad)), bad).toBeNull();
 	});

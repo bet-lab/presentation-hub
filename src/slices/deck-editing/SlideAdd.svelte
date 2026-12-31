@@ -169,7 +169,7 @@
 			{/if}
 			{#if target}
 				{#if restyled}<p class="text-muted-foreground">글꼴과 색은 이 덱의 테마로 바뀝니다.</p>{/if}
-				<ThemedSlides theme={target.theme} workspace={space.workspace} slides={themedSlides(slides.filter(({ deck }) => deck.id !== target.id), space.workspace)} />
+				<ThemedSlides theme={target.theme} language={target.language} workspace={space.workspace} slides={themedSlides(slides.filter(({ deck }) => deck.id !== target.id), space.workspace)} />
 			{/if}
 			{#if issue}<p role="alert" class="break-words text-destructive">{issue}</p>{/if}
 			{#if to && !receiver && !opening}

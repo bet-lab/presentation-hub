@@ -85,24 +85,30 @@ export function shownTake(segment: SegmentJson, take: TakeJson, sceneOf: TakeCod
 	return next;
 }
 
-/** 청하는 그림 하나. take가 없으면 그 구간이 쓰는 모습이고, at은 이력에 든 지난 판의 커밋이다. theme은 저장된 덱의 모습을 확인한 뒤 바꿔 그릴 테마다 */
-export type PictureWant = { segment: string; take?: string; beat: number; look: string; at?: string; theme?: string };
+/** 문서의 lang에 적는 언어. 영어 덱만 en이고 나머지는 모두 ko다 */
+export type DocumentLanguage = 'ko' | 'en';
+export const documentLanguage = (language: DeckJson['language']): DocumentLanguage => language === 'en' ? 'en' : 'ko';
+
+/** 청하는 그림 하나. take가 없으면 그 구간이 쓰는 모습이고, at은 이력에 든 지난 판의 커밋이다. theme과 lang은 저장된 덱의 모습을 확인한 뒤 바꿔 그릴 테마와 문서의 언어다 */
+export type PictureWant = { segment: string; take?: string; beat: number; look: string; at?: string; theme?: string; lang?: DocumentLanguage };
 
 /** 그림의 주소. 덱이나 작업 공간의 이름이 주소에 쓸 수 없는 것이면 null이다 */
-export function pictureUrl(deck: DeckAddress, { segment, take, beat, look, at, theme }: PictureWant): string | null {
+export function pictureUrl(deck: DeckAddress, { segment, take, beat, look, at, theme, lang }: PictureWant): string | null {
 	const api = deckUrl(deck);
-	const query = new URLSearchParams({ segment, beat: String(beat), look, ...(take === undefined ? {} : { take }), ...(at === undefined ? {} : { at }), ...(theme === undefined ? {} : { theme }) });
+	const query = new URLSearchParams({ segment, beat: String(beat), look, ...(take === undefined ? {} : { take }), ...(at === undefined ? {} : { at }), ...(theme === undefined ? {} : { theme }), ...(lang === undefined ? {} : { lang }) });
 	return api && api.slice('/api'.length) + '/picture?' + query;
 }
 
 /** pictureUrl이 지은 주소의 물음을 읽는다. 꼴이 다르거나 같은 것을 두 번 적었으면 null이다 */
 export function readPictureWant(query: URLSearchParams): PictureWant | null {
-	const [segment, beat, look, take, at, theme] = ['segment', 'beat', 'look', 'take', 'at', 'theme'].map((key) => query.getAll(key));
-	if ([segment, beat, look].some(({ length }) => length !== 1) || take.length > 1 || at.length > 1 || theme.length > 1) return null;
+	const [segment, beat, look, take, at, theme, lang] = ['segment', 'beat', 'look', 'take', 'at', 'theme', 'lang'].map((key) => query.getAll(key));
+	if ([segment, beat, look].some(({ length }) => length !== 1) || [take, at, theme, lang].some(({ length }) => length > 1)) return null;
 	if (!/^(0|[1-9][0-9]{0,3})$/.test(beat[0]) || !/^[0-9a-f]{16}$/.test(look[0])) return null;
+	const language = (['ko', 'en'] as const).find((value) => value === lang[0]);
+	if (lang.length && !language) return null;
 	return {
 		segment: segment[0], beat: Number(beat[0]), look: look[0],
-		...(take.length ? { take: take[0] } : {}), ...(at.length ? { at: at[0] } : {}), ...(theme.length ? { theme: theme[0] } : {})
+		...(take.length ? { take: take[0] } : {}), ...(at.length ? { at: at[0] } : {}), ...(theme.length ? { theme: theme[0] } : {}), ...(language && { lang: language })
 	};
 }
 
@@ -132,7 +138,7 @@ export function pictureDeck(
 	const picture = take && !take.use ? { ...segment, ...(home.skip && { skip: home.skip }) } : shown.segments[place];
 	const before = numbered(shown, segment) ? shown.segments.slice(0, place) : linkedBefore(shown, shown.segments[place], place);
 	return {
-		deck: withoutTakes({ ...(want.theme === undefined || want.theme === deck.theme ? shown : inTheme(shown, want.theme)), segments: [...before, picture] }),
+		deck: withoutTakes({ ...(want.theme === undefined || want.theme === deck.theme ? shown : inTheme(shown, want.theme)), ...(want.lang && { language: want.lang }), segments: [...before, picture] }),
 		stop: before.reduce((sum, { beats }) => sum + 1 + beats.length, want.beat)
 	};
 }

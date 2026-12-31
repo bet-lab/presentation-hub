@@ -46,8 +46,8 @@ export type DeckDraft = {
 export type ChosenSlides = {
 	count: number; theme: string; language?: DeckLanguage | undefined;
 	read(signal: AbortSignal): Promise<{ ok: true; deck: DeckJson } | { ok: false; message: string }>;
-	/** 고른 테마로 바꿔 그린 모습. quiet면 언어가 맞지 않는 까닭을 창이 따로 적었다 */
-	preview?: Snippet<[theme: string, quiet: boolean]>;
+	/** 고른 테마로 바꿔 그린 모습. quiet면 언어에 관한 안내를 창이 따로 적었다 */
+	preview?: Snippet<[theme: string, language: DeckLanguage | undefined, quiet: boolean]>;
 };
 
 /**

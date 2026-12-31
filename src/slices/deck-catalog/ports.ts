@@ -150,6 +150,8 @@ export type ThemeLanguages = {
 	rank(deck: DeckLanguage | undefined, languages: LanguageTheme['languages']): number;
 	/** 새로 적용할 수 없는 까닭과 쓸 수 있는 테마. 적용할 수 있으면 빈 글이다 */
 	refusal(deck: DeckLanguage | undefined, theme: LanguageTheme, themes: readonly LanguageTheme[]): string;
+	/** 막지 않고 알리기만 하는 글. 맞거나 어느 한쪽의 언어를 모르면 빈 글이다 */
+	warning(deck: DeckLanguage | undefined, theme: LanguageTheme): string;
 };
 
 /** 편집기의 id 검사와 조건부 생성을 목록에서 사용한다. */

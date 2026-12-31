@@ -86,7 +86,7 @@ export function bindEditorKeys(
 	function pasted(deck: DeckJson, op: Exclude<ReturnType<typeof pastedEdit>, string | null>, text: string) {
 		const ids = otherRatio(deck, op);
 		if (op.clip.canvas && ids.length) reshaped(ids, op.clip.canvas);
-		const language = broughtLanguage(text, deck);
+		const language = broughtLanguage(text, { deck, workspace: actions.current().workspace });
 		if (language) brought(language);
 	}
 

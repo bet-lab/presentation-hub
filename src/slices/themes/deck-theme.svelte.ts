@@ -17,7 +17,7 @@ export function deckThemes(settled: (theme: string) => Promise<unknown>, review:
 	/** 원래 덱이 아직 열려 있어 다시 읽기를 시작했는지 알려 준다. */
 	reload(job: Job): boolean;
 	/** 그 언어의 덱에 테마를 새로 적용할 수 없는 까닭. 적용할 수 있으면 빈 글이다. */
-	refusal(theme: string, language: DeckLanguage | undefined): string;
+	refusal(theme: string, language: DeckLanguage | undefined): string | Promise<string>;
 }) {
 	let running = $state.raw<Job>();
 	/** 다른 덱을 바꾸는 동안 알림에서 누른 되돌리기와 다시 시도. 앞의 것이 끝나면 차례로 한다 */

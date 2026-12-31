@@ -82,10 +82,13 @@ export function otherRatio({ canvas }: DeckJson, { clip, ids }: EditJson & { kin
 	return ids.filter((_, index) => !clip.segments[index]?.canvas);
 }
 
-/** 다른 덱에서 담은 글에 적힌 그 덱의 언어. 이 덱에서 담았거나 적혀 있지 않으면 undefined다 */
-export function broughtLanguage(text: string, deck: DeckJson): DeckLanguage | undefined {
+/** 다른 덱에서 담은 글에 적힌 그 덱의 언어. 이 덱에서 담았거나 적혀 있지 않으면 undefined다. 이름이 같아도 다른 허브나 작업 공간의 덱이면 다른 덱이다 */
+export function broughtLanguage(text: string, { deck, workspace }: Pick<EditorView, 'deck' | 'workspace'>): DeckLanguage | undefined {
 	const clip: unknown = JSON.parse(text.slice(prefix.length));
-	if (!isJsonObject(clip) || clip.deckId === deck.id) return undefined;
+	if (!isJsonObject(clip)) return undefined;
+	const source = isJsonObject(clip.source) ? clip.source : clip;
+	const here = source.origin === undefined || (source.origin === location.origin && source.workspace === (workspace ?? null));
+	if (clip.deckId === deck.id && here) return undefined;
 	return (['ko', 'en', 'mixed'] as const).find((language) => language === clip.language);
 }
 

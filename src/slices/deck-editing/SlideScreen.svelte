@@ -13,7 +13,7 @@
 	export type ChosenSlides = {
 		count: number; theme: string; language?: DeckLanguage | undefined; read(signal: AbortSignal): ReturnType<typeof deckOfSlides>;
 		/** 고른 테마로 바꿔 그린 모습. quiet면 언어가 맞지 않는 까닭을 창이 따로 적었다 */
-		preview: Snippet<[theme: string, quiet: boolean]>;
+		preview: Snippet<[theme: string, language: DeckLanguage | undefined, quiet: boolean]>;
 	};
 
 	/** 새 덱 창이 받는 것. ports와 themesUrl은 배선이 정하고 나머지는 이 화면이 안다 */
@@ -319,8 +319,8 @@
 <SlideViewer bind:this={viewer} {workspace} {writable} editUrl={({ deck, id }) => editUrl(deck.id, id)} picked={({ key }) => isChosen(key)} closed={leaveViewer}
 	pick={pickViewed} copy={(slide) => copy([slide])}
 	add={(slide) => { viewer.hide(); adder.show([slide], null); }} remove={(item) => { viewer.hide(); remover.show([item], null); }} />
-{#snippet themed(theme: string, quiet: boolean)}
-	<ThemedSlides {theme} {quiet} {workspace} slides={themedSlides(gathered, workspace)} />
+{#snippet themed(theme: string, language: DeckLanguage | undefined, quiet: boolean)}
+	<ThemedSlides {theme} {language} {quiet} {workspace} slides={themedSlides(gathered, workspace)} />
 {/snippet}
 <SlideAdd bind:this={adder} {decks} {space} added={clear} />
 <SlideRemove bind:this={remover} {space} removing={clear} />

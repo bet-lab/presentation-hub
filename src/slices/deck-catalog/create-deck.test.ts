@@ -38,7 +38,8 @@ const languages: ThemeLanguages = {
 	choices: [{ id: 'ko', name: '한국어' }, { id: 'en', name: '영어' }],
 	rank: (deck, own) => deck === 'en' && own?.join() === 'ko' ? 1 : 0,
 	note: (deck, own) => deck === 'en' && own?.join() === 'ko' ? '한국어만 지원' : '',
-	refusal: (deck, theme) => deck === 'en' && theme.languages?.join() === 'ko' ? `${theme.name} 테마는 쓸 수 없습니다.` : ''
+	refusal: (deck, theme) => deck === 'en' && theme.languages?.join() === 'ko' ? `${theme.name} 테마는 쓸 수 없습니다.` : '',
+	warning: () => ''
 };
 
 function creation() {
