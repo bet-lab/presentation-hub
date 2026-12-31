@@ -936,3 +936,57 @@ it('차례 밖에서 라이브 커밋을 읽지 못하면 원격 변경을 보�
 	expect((await next.status()).sync.report).toMatchObject(expected);
 	expect(await next.run()).toMatchObject({ state: 'synced', head: remote });
 });
+
+it('라이브 브랜치가 바뀌거나 HEAD가 분리돼도 쓰기 제한과 조회 실패를 함께 알린다', async () => {
+	const { open, a } = await fixture();
+	const server = open();
+	await server.run();
+	for (const args of [['-qc', 'other'], ['--detach', '-q']]) {
+		await a('switch', ...args);
+		const reply = await server.sync(new Request(syncUrl));
+		expect.soft(reply.status).toBe(200);
+		expect.soft(await reply.json()).toMatchObject({ writeBlocked: true, sync: { pending: null, report: null } });
+	}
+	await a('switch', '-q', 'main');
+	expect(await server.status()).toMatchObject({ sync: { pending: false, report: { state: 'synced' } } });
+});
+
+it('받은 커밋이 이미 추적 브랜치에 있으면 기록 전과 재시작 뒤 모두 전송 대기에서 뺀다', async () => {
+	const { open, a, advance } = await fixture();
+	const server = open();
+	await server.run();
+	const incoming = await advance('받은 커밋');
+	await advance('뒤이어 받은 커밋');
+	await a('fetch', '-q', 'origin');
+	await a('merge', '-q', '--ff-only', incoming);
+	expect.soft(await server.status()).toMatchObject({ sync: { pending: false } });
+	await a('merge', '-q', '--ff-only', 'origin/main');
+	expect.soft(await server.status()).toMatchObject({ sync: { pending: false } });
+	await server.close();
+	await a('pack-refs', '--all');
+	const next = open();
+	expect.soft(await next.status()).toMatchObject({ sync: { pending: false, report: null } });
+	await a('commit', '--allow-empty', '-qm', '새 저장');
+	expect(await next.status()).toMatchObject({ sync: { pending: true, report: null } });
+});
+
+it('같은 라이브를 확인하는 탭은 조회를 공유하고 새 커밋 뒤에는 앞의 성공을 쓰지 않는다', async () => {
+	const { open, first, a } = await fixture();
+	const server = open();
+	await server.run();
+	await server.close();
+	const { openSyncHistory } = await import('../../src/slices/content-landing/sync-history.server.ts');
+	const gitDir = join(first, '.git');
+	const history = await openSyncHistory({ root: first, gitDir, commonDir: gitDir, branch: 'main' }, 'origin');
+	const checkout = await import('../../src/slices/content-landing/checkout.server.ts');
+	const read = vi.spyOn(checkout, 'readHead');
+	onTestFinished(() => read.mockRestore());
+	const tabs = () => Promise.all([history.pending(), history.pending(), history.pending()]);
+	expect(await tabs()).toEqual([false, false, false]);
+	expect(read).not.toHaveBeenCalled();
+	await a('commit', '--allow-empty', '-qm', '변경');
+	expect(await tabs()).toEqual([true, true, true]);
+	expect(read).toHaveBeenCalledTimes(1);
+	await a('push', '-q', 'origin', 'main');
+	expect(await tabs()).toEqual([false, false, false]);
+});

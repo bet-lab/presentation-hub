@@ -396,7 +396,10 @@ async function checked<T>(
 			return [];
 		});
 		if (!Array.isArray(digests)) return { value: await use(built, digests) };
-		for (const { line, brief = line, deck, failure } of digests) pinned.report?.(line, brief, deck, failure);
+		for (const { line, brief = line, deck, failure } of digests) {
+			if (failure) pinned.report?.(line, brief, deck, failure);
+			else pinned.report?.(line, brief, deck);
+		}
 		return null;
 	}, enter, answerOnly);
 	enter(step);

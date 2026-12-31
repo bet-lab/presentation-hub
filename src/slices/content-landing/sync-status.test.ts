@@ -179,11 +179,14 @@ it('전송 상태를 다시 읽지 못하면 직전 성공과 예외 원문을 �
 	await schedule.manual();
 	const handle = createSyncStatus(schedule, {
 		writeBlocked: () => false,
+		cleanup: () => [],
 		pending: async () => { throw new Error('/private/token'); }
 	});
 	const response = await handle(new Request(url));
-	expect(response.status).toBe(503);
-	expect(await response.text()).not.toMatch(/private|synced/);
+	expect(response.status).toBe(200);
+	const body = await response.json();
+	expect(body).toMatchObject({ sync: { pending: null, report: null }, writeBlocked: false, cleanup: { entries: [] } });
+	expect(JSON.stringify(body)).not.toMatch(/private|synced/);
 	await schedule.close();
 });
 

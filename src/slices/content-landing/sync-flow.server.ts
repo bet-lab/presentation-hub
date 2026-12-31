@@ -202,11 +202,13 @@ async function synchronize<C extends { commit: string }>(
 	if (report.problem === 'prepare' && report.interruption) return stop(at, 'land', 'prepare', 'next');
 	// 검사에서 거절된 커밋의 식별자만 다시 읽는다. 진단을 만들 수 없어도 검사를 통과한 것으로 보지 않는다.
 	if (report.problem === 'validation' && report.commit) {
-		if (report.checks) return { ...stop(at, 'land', 'validation'), checks: report.checks };
+		const rejected = stop(at, 'land', 'validation');
+		if (report.checks) rejected.checks = report.checks;
 		const [missing] = await missingFinalThemes({ site, commit: report.commit, base: report.expected }, { remote: at.remote }).catch(() => []);
 		if (missing?.theme && /^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/.test(missing.theme)) {
-			return { ...stop(at, 'land', 'validation'), finalTheme: { id: missing.id, theme: missing.theme } };
+			rejected.finalTheme = { id: missing.id, theme: missing.theme };
 		}
+		return rejected;
 	}
 	// 동기화는 실험 확인을 요청하지 않는다. 알 수 없는 응답으로는 올리지 않는다.
 	if (report.problem) return stop(at, 'land', report.problem === 'warning' ? 'unknown' : report.problem);

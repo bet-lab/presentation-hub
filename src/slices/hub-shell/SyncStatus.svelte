@@ -61,7 +61,8 @@
 	const warning = $derived(report?.state === 'stopped' || report?.state === 'unpublished');
 	/** 이 실험에서 충돌을 풀고 라이브에 합칠 때까지 동기화를 다시 시작하지 않는다 */
 	const conflict = $derived(report?.retry === 'land' ? report.experiment : null);
-	const label = $derived(report?.state === 'unpublished' ? '올리지 못함'
+	const label = $derived(sync?.pending === null ? '확인 못함'
+		: report?.state === 'unpublished' ? '올리지 못함'
 		: report?.state === 'stopped' ? '동기화 멈춤'
 		: sync?.pending ? running ? '보내는 중' : '전송 대기'
 		: running ? '동기화 중'
@@ -70,7 +71,7 @@
 	const checks = $derived(report?.problem === 'validation' ? report.checks : undefined);
 	/** 창의 이름은 머리줄의 단추와 같다 */
 	const name = $derived(sync ? '동기화 상태' : '정리 기록');
-	const retryDisabled = $derived(running || readFailed || blocked || report?.retry === 'land' || report?.retry === 'recover');
+	const retryDisabled = $derived(running || readFailed || sync?.pending === null || blocked || report?.retry === 'land' || report?.retry === 'recover');
 
 	/**
 	 * The active GET or POST owns the snapshot. Starting a POST supersedes any prior GET.
@@ -161,7 +162,7 @@
 			if (document.visibilityState === 'visible') void refresh();
 		};
 		const timer = window.setInterval(() => {
-			if (performance.now() - lastRead >= (open || running || readFailed || (sync?.pending && !warning) ? 2_000 : 15_000)) check();
+			if (performance.now() - lastRead >= (open || running || readFailed || sync?.pending === null || (sync?.pending && !warning) ? 2_000 : 15_000)) check();
 		}, 2_000);
 		const first = window.setTimeout(() => {
 			if (lastRead === -Infinity) check();
@@ -237,11 +238,14 @@
 					<li class="space-y-1 py-2">
 						<p><strong>{issue.title ?? issue.deck}</strong>{#if issue.title && issue.title !== issue.deck} <span class="ml-1 text-muted-foreground">({issue.deck})</span>{/if}</p>
 						<p>{issue.slide ? issue.slide + '번 슬라이드' : '덱 전체'} · {checkReason[issue.rule]}</p>
-						<p class="text-muted-foreground">마지막 편집 · {issue.by ?? '편집자 정보 없음'}</p>
+						{#if issue.by}<p class="text-muted-foreground">마지막 편집 · {issue.by}</p>{/if}
 					</li>
 				{/each}
 				{#if checks.more}<li class="py-2">외 {checks.more}개 덱에서도 문제가 발견됐습니다.</li>{/if}
 			</ul>
+			{#if report?.finalTheme}<p>{syncExplanation(report)}</p>{/if}
+		{:else if sync?.pending === null}
+			<p>라이브에서 아직 보내지 않은 변경이 있는지 확인하지 못했습니다.</p>
 		{:else if !sync?.pending || warning}
 			<p>{syncExplanation(report)}</p>
 		{/if}
@@ -258,7 +262,9 @@
 		{#if sync?.lastSyncedAt}
 			<p class="tabular-nums text-muted-foreground">마지막 동기화 <time datetime={sync.lastSyncedAt}>{date.format(new Date(sync.lastSyncedAt))}</time> (한국 시간)</p>
 		{/if}
-		{#if conflict && blocked}
+		{#if sync?.pending === null && !readFailed}
+			<Button variant="outline" class="touch-target" aria-disabled={reading} onclick={() => void refresh()}>상태 다시 확인</Button>
+		{:else if conflict && blocked}
 			<p>라이브 쓰기가 멈춰 있어 아직 충돌을 풀 수 없습니다. 쓰기부터 다시 여세요.</p>
 		{:else if conflict}
 			<Button class="[@media(hover:none)]:min-h-11" onclick={() => { resolveOnClose = conflict; open = false; }}>충돌 풀기</Button>

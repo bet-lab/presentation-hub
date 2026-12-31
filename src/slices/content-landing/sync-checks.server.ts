@@ -7,7 +7,7 @@ import { deckFile } from './deck-names.server.ts';
 const label = v.pipe(v.string(), v.nonEmpty(), v.maxLength(160), v.regex(/^[^@/\\\p{C}]+$/u));
 const rule = v.picklist([
 	'beat-order', 'beat-out-of-range', 'beat-at-range-start', 'duplicate-segment-id', 'prop-field',
-	'deck-version-newer', 'deck-shape', 'deck-unreadable', 'pin-stray', 'theme-missing', 'media-missing', 'unknown'
+	'deck-version-newer', 'deck-shape', 'deck-unreadable', 'pin-stray', 'theme-missing', 'media-missing', 'media-format', 'media-metadata-invalid', 'unknown'
 ]);
 // 읽지 못한 덱도 제목이나 매체가 가리키는 슬라이드는 확인할 수 있다.
 const deckInfo = v.object({

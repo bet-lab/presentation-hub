@@ -348,7 +348,21 @@ test.describe('휴대폰의 동기화 상태', () => {
 		const panel = dialog(page);
 		await expect(panel.getByText(/외 2개 덱/)).toBeVisible();
 		await expect(panel.getByText(/번 슬라이드/)).toHaveCount(3);
+		await expect(panel.getByText(/마지막 편집/)).toHaveCount(0);
 		await expect(panel.getByText(/원격에 보내지 않은/)).toBeVisible();
 		expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
 	});
+});
+
+test('라이브를 확인하지 못한 첫 조회에서도 쓰기 제한과 정리 기록을 함께 보여 준다', async ({ page }) => {
+	const state = snapshot(null, { writeBlocked: true, entries: [] });
+	await page.route(ENDPOINT, (route) => route.fulfill({ json: { ...state, sync: { ...state.sync, pending: null } } }));
+	await page.goto('/decks');
+	await button(page, '확인 못함, 동기화 상태').click();
+	const panel = dialog(page);
+	await expect(panel.getByText(/현재 라이브 저장과 실험 반영이 중지/)).toBeVisible();
+	await expect(panel.getByText(/변경이 있는지 확인하지 못했습니다/)).toBeVisible();
+	await expect(panel.getByRole('button', { name: '상태 다시 확인' })).toBeVisible();
+	await panel.getByRole('tab', { name: '정리 기록' }).click();
+	await expect(panel.getByText('아직 삭제한 항목이 없습니다.')).toBeVisible();
 });

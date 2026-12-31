@@ -259,7 +259,7 @@ describe('테마 삭제 직전 확인', { timeout: 180_000 }, () => {
 	});
 });
 
-it('두 번째 허브가 먼저 올린 최종본 때문에 동기화를 멈추면 빠진 테마와 최종본을 알린다', async () => {
+it.each([false, true])('두 번째 허브가 먼저 올린 최종본 때문에 동기화를 멈추면 빠진 테마와 최종본을 알린다 (덱도 사용 %s)', async (both) => {
 	const { start, dir, root, second, store, git, b, head } = await prepared();
 	await git('push', '-q', 'origin', 'main');
 	await b('pull', '--ff-only', '-q');
@@ -269,13 +269,20 @@ it('두 번째 허브가 먼저 올린 최종본 때문에 동기화를 멈추�
 	const id = '2026-12-30-1234abcd';
 	const deck = JSON.parse(await readFile(join(second, book), 'utf8'));
 	await put(second, 'finals/' + id + '/deck.json', { ...deck, theme: 'spare' });
-	await b('add', 'finals');
+	if (both) await put(second, book, { ...deck, theme: 'spare' });
+	await b('add', 'finals', book);
 	await b('commit', '-qm', '최종본 보관');
 	await b('push', '-q', 'origin', 'main');
 	const hub = await start(root, undefined, { HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: store });
 	const message = await cli(hub, dir, 1, 'sync');
 	expect(message).toContain(id);
 	expect(message).toContain('spare');
+	if (both) {
+		const status = await (await fetch(hub.url + '/api/hub/sync')).json();
+		expect(status.sync.report).toMatchObject({
+			finalTheme: { id, theme: 'spare' }, checks: { decks: [{ deck: 'book', rule: 'theme-missing' }] }
+		});
+	}
 	expect(await head()).toBe(before);
 	const file = (await readdir(join(root, '.git'))).find((path) => path.startsWith('hub-sync-'));
 	const { report } = JSON.parse(await readFile(join(root, '.git', file ?? ''), 'utf8'));

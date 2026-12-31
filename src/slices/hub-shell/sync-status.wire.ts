@@ -13,7 +13,7 @@ const checks = v.object({
 		slide: v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 		rule: v.fallback(v.picklist([
 			'beat-order', 'beat-out-of-range', 'beat-at-range-start', 'duplicate-segment-id', 'prop-field',
-			'deck-version-newer', 'deck-shape', 'deck-unreadable', 'pin-stray', 'theme-missing', 'media-missing', 'unknown'
+			'deck-version-newer', 'deck-shape', 'deck-unreadable', 'pin-stray', 'theme-missing', 'media-missing', 'media-format', 'media-metadata-invalid', 'unknown'
 		]), 'unknown')
 	})), v.minLength(1), v.maxLength(3), v.check((items) => new Set(items.map((item) => item.deck)).size === items.length)),
 	more: v.pipe(v.number(), v.safeInteger(), v.minValue(0))
@@ -43,7 +43,7 @@ const cleanup = v.object({
 	entries: v.pipe(v.array(v.fallback(v.nullable(entry), null)), v.transform((items) => items.filter((item) => item !== null)))
 });
 const snapshot = v.object({
-	sync: v.nullable(v.object({ report: v.nullable(report), pending: v.optional(v.boolean()), lastSyncedAt: v.nullable(instant), running: v.boolean() })),
+	sync: v.nullable(v.object({ report: v.nullable(report), pending: v.optional(v.nullable(v.boolean())), lastSyncedAt: v.nullable(instant), running: v.boolean() })),
 	writeBlocked: v.boolean(),
 	cleanup: v.optional(v.nullable(cleanup))
 });

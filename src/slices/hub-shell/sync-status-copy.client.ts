@@ -58,5 +58,7 @@ export const checkReason = {
 	'pin-stray': '지정한 컴포넌트 버전이 저장 이력에 없습니다.',
 	'theme-missing': '덱에 쓰인 테마를 찾을 수 없습니다.',
 	'media-missing': '그림이나 영상에 필요한 파일이 없습니다.',
+	'media-format': '그림이나 영상의 형식이 용도에 맞지 않습니다.',
+	'media-metadata-invalid': '그림이나 영상의 등록 정보와 파생본 관계를 확인하세요.',
 	unknown: '덱 검사를 통과하지 못했습니다.'
 };

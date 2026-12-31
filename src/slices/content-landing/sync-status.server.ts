@@ -96,13 +96,14 @@ export function createSyncStatus(schedule: SyncSchedule, ports: SyncStatusPorts)
 		}
 		const [writeBlocked, cleanup] = await Promise.all([blocked(post), history(ports.cleanup)]);
 		const pending = await ports.pending?.().catch(() => null);
-		if (pending === null) return refused(503, '라이브의 동기화 상태를 확인하지 못했습니다.');
+		// HEAD를 잃었으면 최근의 쓰기 허가도 다시 본다. 설치 점검과 정리 기록은 계속 쓸 수 있다.
+		const restricted = writeBlocked || (pending === null && await blocked(true));
 		const state = schedule.read();
 		// 새 칸을 모르는 탭도 보내지 않은 저장에 앞 회차의 성공을 표시하지 않게 한다.
-		const report = state && visibleReport(pending && state.report?.state === 'synced' ? null : state.report);
+		const report = state && visibleReport(pending === null || (pending && state.report?.state === 'synced') ? null : state.report);
 		const sync = state && { report, pending, running: state.running, lastSyncedAt: state.lastSyncedAt };
-		const paused = !accepted || writeBlocked || report?.retry === 'land' || report?.retry === 'recover';
+		const paused = !accepted || restricted || report?.retry === 'land' || report?.retry === 'recover';
 		const status = post && sync && paused ? 409 : 200;
-		return Response.json({ sync, writeBlocked, cleanup }, { status, headers: responseHeaders() });
+		return Response.json({ sync, writeBlocked: restricted, cleanup }, { status, headers: responseHeaders() });
 	};
 }
