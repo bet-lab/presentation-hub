@@ -7,7 +7,8 @@
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import type { EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
-	import { MISSING_PLACE, openPresent, presentPlace, readSavedSource, type SavedSource } from './present-link.client.ts';
+	import { ALL_SKIPPED } from './output.client.ts';
+	import { MISSING_PLACE, openPresent, presentationCount, presentPlace, readSavedSource, type SavedSource } from './present-link.client.ts';
 
 	let { snapshot, actions, pause }: { snapshot: EditorSnapshot; actions: EditorActions; pause(): void } = $props();
 	const uid = $props.id();
@@ -31,7 +32,11 @@
 	const blocked = $derived(view?.peek ? '이력을 보고 있습니다. 지금 덱으로 돌아온 뒤 발표하세요.' :
 		!view || (!edited && !view.deck.segments.length) ? '슬라이드가 없어 발표할 수 없습니다.' : '');
 	const place = $derived(here && view && (working || saved) ? presentPlace(view, working ? undefined : saved?.deck) : null);
-	const retry = $derived(!working && !!failure);
+	const deck = $derived(view?.deck);
+	const count = $derived(deck && presentationCount(deck));
+	const savedCount = $derived(saved ? presentationCount(saved.deck) : failure === ALL_SKIPPED && !edited ? count : '');
+	const none = $derived(working ? !!count && deck?.segments.every((row) => row.skip) : failure === ALL_SKIPPED);
+	const retry = $derived(!working && !!failure && !none);
 	const option = 'flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border p-3 has-checked:border-selected has-checked:bg-selected/5 has-focus-visible:ring-2 has-focus-visible:ring-ring';
 	const toggle = 'aria-pressed:bg-background aria-pressed:font-semibold aria-pressed:shadow-xs';
 
@@ -71,12 +76,17 @@
 		notice = failure = '';
 		void check();
 	}
+	export function fromHere() {
+		change(true);
+		here = true;
+		if (edited) source = 'working';
+	}
 	onDestroy(() => lifetime?.abort());
 
 	async function start() {
 		const signal = lifetime?.signal;
 		const chosen = working ? 'working' : saved;
-		if (!signal || !chosen || blocked || starting || (here && !place)) return;
+		if (!signal || !chosen || blocked || none || starting || (here && !place)) return;
 		starting = true;
 		notice = '';
 		const { current, presentCopy } = actions;
@@ -91,6 +101,7 @@
 </script>
 
 <Dialog.Root {open} onOpenChange={change}>
+	{#if count}<span class="shrink-0 text-2xs text-muted-foreground tabular-nums" data-present-count>{count}</span>{/if}
 	<Dialog.Trigger class="touch-target shrink-0 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted">발표 준비</Dialog.Trigger>
 	<Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-[27rem] sm:p-5" data-present-setup>
 		<Dialog.Header>
@@ -112,7 +123,8 @@
 								<span class="flex items-center gap-1 text-2xs text-selected"><Check class="size-3.5" aria-hidden="true" />저장됨</span>
 							{/if}
 						</span>
-						<span class="wrap-anywhere text-2xs text-muted-foreground" role="status">{checking ? '저장본 확인 중…' : saved?.deck.title ?? '확인 불가'}</span>
+						<span class="wrap-anywhere text-2xs text-muted-foreground" role="status">{checking ? '저장본 확인 중…' : failure === ALL_SKIPPED ? '발표할 슬라이드 없음' : saved?.deck.title ?? '확인 불가'}</span>
+						{#if savedCount}<span class="text-2xs tabular-nums">{savedCount}</span>{/if}
 					</span>
 				</label>
 				{#if edited}
@@ -126,11 +138,14 @@
 									'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning']}>{status}</span>
 							</span>
 							<span class="wrap-anywhere text-2xs text-muted-foreground">{view?.deck.segments.length ? view.deck.title : '슬라이드 없음'}</span>
+							{#if count}<span class="text-2xs tabular-nums">{count}</span>{/if}
 						</span>
 					</label>
 				{/if}
 			</fieldset>
-			{#if working}
+			{#if none}
+				<p role="alert" class="text-warning">{ALL_SKIPPED}</p>
+			{:else if working}
 				<p role="status" class="rounded-md bg-warning/10 p-2 text-warning">저장하지 않은 수정 사항도 청중에게 보입니다.</p>
 			{:else if failure}
 				<p role="alert" class="wrap-anywhere text-warning">{failure}</p>
@@ -145,6 +160,7 @@
 					</div>
 				</div>
 				{#if place}
+					{#if place.guidance}<p role="status" class="wrap-anywhere break-keep">{place.guidance}</p>{/if}
 					<p role="status" class="text-right text-2xs tabular-nums text-muted-foreground">슬라이드 {place.slide} / {place.slides} · 장면 {place.scene} / {place.scenes}</p>
 				{:else if here && !working && saved && !failure}
 					<p role="status" class="text-warning">{MISSING_PLACE}</p>
@@ -158,7 +174,7 @@
 			{#if retry && !blocked}
 				<Button onclick={() => void check()} disabled={starting || checking}><RotateCw aria-hidden="true" />저장본 다시 확인</Button>
 			{:else}
-				<Button class="gap-1.5" disabled={!!blocked || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
+				<Button class="gap-1.5" disabled={!!blocked || none || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
 					<Play class="fill-current" aria-hidden="true" />{starting ? '발표 여는 중…' : working ? '편집본으로 발표' : '저장본으로 발표'}
 				</Button>
 			{/if}

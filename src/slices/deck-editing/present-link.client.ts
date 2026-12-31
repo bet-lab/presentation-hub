@@ -23,6 +23,11 @@ export const UNCONFIRMED = '저장본을 확인할 수 없습니다. 연결을 �
 export const OUTSIDE_CHANGE = '덱 파일과 저장본이 다릅니다. 허브 밖의 변경을 저장하거나 되돌린 뒤 다시 확인하세요.';
 export const MISSING_PLACE = '저장본에 현재 장면이 없습니다. 처음부터 시작하세요.';
 
+export function presentationCount(deck: DeckJson) {
+	const excluded = deck.segments.filter((row) => row.skip).length;
+	return excluded ? `발표 ${deck.segments.length - excluded}장 · ${excluded}장 제외` : '';
+}
+
 /** 발표자 보기의 HEAD는 그림이나 카드를 만들지 않고, 실제 발표 파일과 저장본이 일치할 때만 태그를 준다. */
 async function verifySavedSource({ deck: { id }, workspace, tag }: SavedSource, signal: AbortSignal, request = fetch) {
 	const url = workspace === undefined ? resolve('/decks/[id]/presenter?source=saved', { id }) :
@@ -55,15 +60,31 @@ export function stopAt(view: Place) {
 	return presentPlace(view)?.at ?? 0;
 }
 
+// 제외한 장에서 시작하는 편집기와 슬라이드 보기 모두 파일 순서로 찾는다.
+export function startFrom(rows: readonly { skip?: true }[], index: number) {
+	if (!rows[index]?.skip) return index;
+	const next = rows.findIndex((row, at) => at > index && !row.skip);
+	return next < 0 ? rows.findIndex((row) => !row.skip) : next;
+}
+
+export function startGuidance(index: number, start: number, title: string) {
+	const reason = start > index ? '현재 슬라이드는 제외되어 다음' : '뒤에 발표할 슬라이드가 없어 첫';
+	return `${reason} 슬라이드 「${title}」부터 시작합니다.`;
+}
+
 /** 구간을 옮기거나 앞에 멈춤점을 넣었어도 원래 구간과 시각을 찾고, 저장본에 없으면 다른 장면으로 대신하지 않는다. */
 export function presentPlace({ deck, generation, target }: Place, saved?: DeckJson) {
 	const source = saved ?? deck;
 	const { rows } = segmentRows({ deck: outputDeck(source), generation });
 	const index = source.segments.findIndex((row) => row.id === target?.segment);
 	if (source.segments[index]?.skip) {
-		const next = source.segments.slice(index + 1).find((row) => !row.skip);
-		const start = rows.find((row) => row.id === next?.id) ?? rows[0];
-		return start ? { at: start.first, slide: start.index + 1, slides: rows.length, scene: 1, scenes: start.segment.beats.length + 1 } : null;
+		const to = startFrom(source.segments, index);
+		const start = rows.find((row) => row.id === source.segments[to]?.id);
+		if (!start) return null;
+		return {
+			at: start.first, slide: start.index + 1, slides: rows.length, scene: 1, scenes: start.segment.beats.length + 1,
+			guidance: startGuidance(index, to, start.title)
+		};
 	}
 	const row = rows.find(({ id }) => id === target?.segment);
 	if (!row || !target) return null;

@@ -40,6 +40,14 @@ const b: SegmentJson = { id: 'b', ...look('둘째'), takes: [kept('x', '둘째 �
 const c: SegmentJson = { id: 'c', ...look('셋째') };
 
 describe('쓰는 버전 바꾸기', () => {
+	it('짝의 버전이 함께 바뀌어도 발표 제외는 슬라이드마다 그대로다', () => {
+		const next = swap([{ ...a, skip: true }, b], 'a', 'two');
+		expect(next[0].skip).toBe(true);
+		expect(next[1]).not.toHaveProperty('skip');
+		expect(next[0].takes?.every((take) => !('skip' in take))).toBe(true);
+		expect(swap(next, 'a', 'one')[0].skip).toBe(true);
+	});
+
 	it('짝까지 함께 바꾸고, 앞에 쓰던 모습은 노트와 멈춤점을 가진 채 제자리에 남는다', () => {
 		const [first, second, third] = swap([a, b, c], 'a', 'two');
 		expect(first).toEqual({

@@ -336,37 +336,90 @@ test('허브가 관리하는 실험에서 저장하면 실험 원문만 바뀐�
 	await site.check(site.original);
 });
 
-test('발표에서 제외한 둘째 장을 건너뛴 뒤 고친 노트와 요청은 원본 셋째 장에 붙는다', async ({ page, site }) => {
-	const changed = structuredClone(site.original);
-	const [board, first, last] = changed.segments;
-	board.skip = true;
-	changed.segments = [first, board, last];
-	const response = await page.request.put(site.url + api, {
-		headers: { origin: site.url, 'if-match': tag(site.original), 'x-deck-operations': 'setDeck' },
-		data: changed
+test.describe('제외한 덱의 자동 굽기', () => {
+	test.use({ bake: true, viewport: { width: 1440, height: 900 } });
+	test.setTimeout(240_000);
+	test('발표에서 제외한 둘째 장을 건너뛴 뒤 고친 노트와 요청은 원본 셋째 장에 붙는다', async ({ page, site }) => {
+		const changed = structuredClone(site.original);
+		const [board, first, last] = changed.segments;
+		board.beats[0].notes = '두 번째 장면의 노트';
+		changed.segments = [first, board, last];
+		const response = await page.request.put(site.url + api, {
+			headers: { origin: site.url, 'if-match': tag(site.original), 'x-deck-operations': 'setDeck' },
+			data: changed
+		});
+		expect(response.status(), await response.text()).toBe(204);
+		const editor = await page.context().newPage();
+		await editor.goto(site.url + '/decks/demo/edit');
+		const row = editor.locator('[data-segment-id="' + board.id + '"]');
+		await expect(row).toBeVisible(saved);
+		const menu = editor.locator('[data-group="' + board.id + '"] .more');
+		await menu.click();
+		await editor.getByRole('menuitem', { name: '발표·내보내기에서 제외' }).click();
+		await expect(row).toHaveAccessibleName(/제외/);
+		await expect(editor.locator('[data-editor-stage] iframe')).toHaveAttribute('data-drawn-segment', board.id, saved);
+		await expect(editor.locator('[data-save-status]')).toHaveText('저장됨', saved);
+		board.skip = true;
+		expect(await (await page.request.get(site.url + api)).json()).toEqual(changed);
+		await button(editor, '슬라이드 쇼 · 여기부터 (새 탭)').click();
+		const prep = editor.locator('[data-present-setup]');
+		await expect(prep).toContainText('발표 2장 · 1장 제외', saved);
+		await expect(prep).toContainText('다음 슬라이드 「' + last.props.title + '」');
+		const [stage] = await Promise.all([editor.waitForEvent('popup'), button(editor, '저장본으로 발표').click()]);
+		await stage.waitForFunction(() => !!window.__deck);
+		await stage.evaluate(() => window.__deck.ready());
+		const [view] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
+		await linked(view);
+		await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
+		await expect(view.locator('.ph-presenter-note')).toHaveText(last.notes ?? '');
+		await stage.keyboard.press('ArrowLeft');
+		await expect(view.locator('.ph-presenter-place-now')).toHaveText('1');
+		await view.keyboard.press('ArrowRight');
+		await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
+		await expect(stage).toHaveURL(new RegExp('&at=' + (2 + first.beats.length + board.beats.length) + '$'));
+		await expect.poll(async () => (await page.request.get(site.url + '/decks/demo/offline')).status(), saved).toBe(200);
+		const html = await (await page.request.get(site.url + '/decks/demo/offline')).text();
+		const data = /<script type="application\/json" id="ph-data">(.*?)<\/script>/s.exec(html)?.[1];
+		expect(JSON.parse(data ?? '{}').data.deck.segments.map(({ id }: { id: string }) => id)).toEqual([first.id, last.id]);
+		expect(html).not.toContain(board.beats[0].notes);
+
+		await button(view, '노트 편집').click();
+		const note = '셋째 장의 노트입니다.';
+		await slide(view).fill(note);
+		await button(view, '저장').click();
+		await expect(view.locator('.ph-presenter-note')).toHaveText(note, saved);
+		const current = await (await page.request.get(site.url + api)).json();
+		expect(current.segments).toEqual([first, board, { ...last, notes: note }]);
+		await view.locator('#nr-open').click();
+		await view.locator('#nr-prompt').fill('대본을 줄여 주세요.');
+		await view.locator('#nr-send').click();
+		await expect(view.locator('#nr-inbox')).toBeVisible(saved);
+		const inbox = await view.request.get(site.url + api + '/note-requests', { headers: { origin: site.url } });
+		expect(await inbox.json()).toMatchObject({ items: [{ segment: 1, segmentId: last.id, beat: 0, source: note }] });
+
+		await stage.bringToFront();
+		await stage.keyboard.press('r');
+		const request = stage.getByRole('textbox', { name: '요청 내용' });
+		await request.fill('그림의 설명을 늘려 주세요.');
+		const [sent] = await Promise.all([
+			stage.waitForResponse((res) => res.url().endsWith('/api/requests') && res.request().method() === 'POST'),
+			button(stage, '남기기').click()
+		]);
+		expect(sent.status()).toBe(201);
+		expect(sent.request().postDataJSON().target.segment).toBe(last.id);
+		const { id } = await sent.json();
+		await editor.goto(site.url + '/decks/demo/edit?request=' + id);
+		await expect(editor.locator('[data-pin-request]')).toContainText('그림의 설명을 늘려 주세요.', saved);
+		await expect(editor.locator('[data-segment-id][aria-current]')).toHaveAttribute('data-segment-id', last.id);
+		await editor.getByRole('radio', { name: '노트', exact: true }).click();
+		await expect(slide(editor)).toHaveValue(note);
+		await menu.click();
+		await editor.getByRole('menuitem', { name: '다시 포함' }).click();
+		await expect(row).not.toHaveAccessibleName(/제외/);
+		await expect(editor.locator('[data-save-status]')).toHaveText('저장됨', saved);
+		delete board.skip;
+		expect((await (await page.request.get(site.url + api)).json()).segments).toEqual([first, board, { ...last, notes: note }]);
 	});
-	expect(response.status(), await response.text()).toBe(204);
-	const view = await open(page, site.url);
-	await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
-	await expect(view.locator('.ph-presenter-note')).toHaveText(last.notes ?? '');
-	await page.keyboard.press('ArrowLeft');
-	await expect(view.locator('.ph-presenter-place-now')).toHaveText('1');
-	await view.keyboard.press('ArrowRight');
-	await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
-	await expect(page).toHaveURL(new RegExp('&at=' + (2 + first.beats.length + board.beats.length) + '$'));
-	await button(view, '노트 편집').click();
-	const note = '셋째 장의 노트입니다.';
-	await slide(view).fill(note);
-	await button(view, '저장').click();
-	await expect(view.locator('.ph-presenter-note')).toHaveText(note, saved);
-	const current = await (await page.request.get(site.url + api)).json();
-	expect(current.segments).toEqual([first, board, { ...last, notes: note }]);
-	await view.locator('#nr-open').click();
-	await view.locator('#nr-prompt').fill('대본을 줄여 주세요.');
-	await view.locator('#nr-send').click();
-	await expect(view.locator('#nr-inbox')).toBeVisible(saved);
-	const inbox = await view.request.get(site.url + api + '/note-requests', { headers: { origin: site.url } });
-	expect(await inbox.json()).toMatchObject({ items: [{ segment: 1, segmentId: last.id, beat: 0, source: note }] });
 });
 
 test('발표에서 제외한 장만 남아도 원문은 저장하고 발표와 이전 파일 받기는 거절한다', async ({ page, site }) => {
@@ -444,6 +497,7 @@ for (const restore of [true, false]) {
 		await expect(view.locator('.ph-presenter-place-now')).toHaveText(restore ? '2' : '3');
 		await page.close();
 		const [again] = await Promise.all([view.waitForEvent('popup'), button(view, '발표 화면 다시 열기').click()]);
+		await again.waitForFunction(() => !!window.__deck);
 		await again.evaluate(() => window.__deck.ready());
 		await expect(again).toHaveURL(new RegExp('&at=' + at + '$'));
 		await expect(again.locator('body')).toContainText(restore ? String(last.props.title) : '끝 장');

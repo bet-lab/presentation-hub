@@ -11,9 +11,11 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { DragDropManager } from '@dnd-kit/dom';
 	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import X from '@lucide/svelte/icons/x';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { dragPlugins } from './drag.client.ts';
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
 	import type { EditorPart, EditorView } from './editor.client.ts';
@@ -23,6 +25,7 @@
 	import { showRow } from './segment-moves.client.ts';
 	import { gapStops, isSettled, markGap, nearestMark, placeText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
 	import { searchRows } from './segment-search.client.ts';
+	import SkipItems from './SkipItems.svelte';
 	import { tileGrid } from './slide-view.client.ts';
 	import { touchChoice } from './touch-choice.svelte.ts';
 
@@ -46,6 +49,14 @@
 	let lifted = $state.raw<MoveLift | null>(null);
 	let mark = $state.raw<Mark | null>(null);
 	let keyboard = $state(false);
+	/** 처음 열어 보기만 했을 때는 아래 줄 그대로다. 직접 고르면 한 장도 메뉴를 연다. */
+	let picked = $state(false);
+	let menu = $state(false);
+	let menuIds = $state.raw<string[]>([]);
+	const aimed = () => {
+		const { chosen } = actions.current();
+		return !hidden && chosen.length === menuIds.length && chosen.every((id, index) => id === menuIds[index]);
+	};
 	let speech = $state('');
 	let origin: HTMLElement | null = null;
 	/** 이어서 고를 때 처음 고른 구간 */
@@ -144,6 +155,7 @@
 		const now = actions.current();
 		const next = pickRow(now, by === 'toggle' && now.chosen.length > 1 ? entries.rows : shown, row.id, anchor, by);
 		anchor = next.anchor;
+		picked = true;
 		actions.choose(next.ids, next.now === now.segment?.id ? undefined : { segment: next.now, beat: 0 }, focus);
 		speech = by === 'one' ? '' : `슬라이드 ${next.ids.length}장을 골랐습니다.`;
 	}
@@ -157,6 +169,7 @@
 		speech = `슬라이드 ${actions.current().chosen.length}장을 골랐습니다.`;
 	}
 	function leaveChoice() {
+		picked = false;
 		fingers.end();
 		actions.choose([]);
 		speech = '선택을 해제했습니다.';
@@ -398,7 +411,7 @@
 
 	/** Esc는 집은 것을 놓고, 찾던 말을 지우고, 여럿 고른 것을 푼 다음 전체 보기를 닫는다. 초점이 편집기의 머리줄에 있어도 같다. */
 	function escape(event: KeyboardEvent) {
-		if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || !(event.target instanceof Node)) return;
+		if (menu || event.isComposing || event.keyCode === 229 || event.defaultPrevented || !(event.target instanceof Node)) return;
 		if (keyboard && event.key === 'Tab' && list.contains(event.target)) return finish(null);
 		if (event.key !== 'Escape' || (lifted && !keyboard)) return;
 		const bar = event.target instanceof Element && !!event.target.closest('[data-editor-bar]') && !writing(event.target);
@@ -440,8 +453,21 @@
 			</ol>
 			{#if !cells.length}<p class="p-3 text-muted-foreground">검색에 맞는 슬라이드가 없습니다.</p>{/if}
 		</div>
-		<div class="foot flex min-h-bar flex-wrap items-center gap-1 border-t px-3 py-1.5" role="group" aria-label="고른 슬라이드 옮기기">
+		<div class="foot flex min-h-bar flex-wrap items-center gap-1 border-t px-3 py-1.5" role="group" aria-label="고른 슬라이드">
 			<p class={['mr-auto min-w-0 tabular-nums', lifted || view.chosen.length > 1 ? 'font-medium' : 'text-muted-foreground']} data-grid-status>{#if lifted}<span class="font-semibold">{carriedObject}</span> {status}{:else}{status}{/if}</p>
+			{#if !lifted && !hidden && view.chosen.length && (picked || view.chosen.length > 1 || view.segment?.skip)}
+				<DropdownMenu.Root bind:open={menu} onOpenChange={(open) => { if (open) { picked = true; menuIds = view.chosen; } }}>
+					<DropdownMenu.Trigger aria-label="고른 슬라이드 메뉴" title="고른 슬라이드 메뉴" class="grid size-8 place-items-center rounded-md hover:bg-muted {touch}">
+						<Ellipsis size={16} aria-hidden="true" />
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" class="w-56" aria-label="슬라이드 메뉴">
+						<DropdownMenu.Group>
+							<DropdownMenu.GroupHeading>슬라이드 {view.chosen.length}장</DropdownMenu.GroupHeading>
+							<SkipItems {view} {actions} {aimed} />
+						</DropdownMenu.Group>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			{/if}
 			{#if view.chosen.length > 1 && !lifted}<Button variant="ghost" class={touch} onclick={() => { leaveChoice(); if (stop) focusSegment(stop); }}>선택 해제</Button>{/if}
 			{#if lifted && keyboard}
 				<Button variant="ghost" class={touch} onclick={() => finish(null)}>취소</Button>

@@ -4,7 +4,7 @@ import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts'
 import {
 	CannotSplit, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
 	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
-	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
+	SetFrame, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields, Slot } from './edit.values.ts';
 import { ListShift, Spread } from './overlay.values.ts';
@@ -66,6 +66,7 @@ const action = v.variant('kind', [
 		redraw: v.optional(v.literal(true))
 	}),
 	v.strictObject({ kind: v.literal('remove'), ids: targets }),
+	v.strictObject({ kind: v.literal('setSkip'), ids: targets, skip: v.nullable(v.literal(true)) }),
 	v.strictObject({ kind: v.literal('split'), id: target, at: v.number(), newId: target, part: v.optional(part) }),
 	v.strictObject({ kind: v.literal('unlinkPart'), id: target }),
 	v.strictObject({ kind: v.literal('setProps'), id: target, props, list: v.optional(shift) }),
@@ -144,6 +145,7 @@ export function readEdit(
 		}
 		case 'move': return new MoveSegments(op.ids, op.index);
 		case 'remove': return new Remove(op.ids);
+		case 'setSkip': return new SetSkip(op.ids, new Fields({ skip: op.skip }));
 		case 'split': {
 			const at = Progress.parse(op.at);
 			if (at instanceof InvalidValue) return fail('not-a-beat', '/at', '나눌 진행도는 0 이상 1 이하다');

@@ -28,8 +28,9 @@ export type Site = {
 };
 
 /** 사용자 홈·훅을 물려받지 않는다. 내용 의존성은 각 허브가 빈 폴더에 직접 설치한다. */
-export const test = base.extend<{ site: Site }>({
-	site: async ({ browserName }, use, info) => {
+export const test = base.extend<{ site: Site; bake: boolean }>({
+	bake: [false, { option: true }],
+	site: async ({ browserName, bake }, use, info) => {
 		const { dir, cleanup } = await tempDir('ph-editor-save-');
 		const env = { HOME: process.env.HOME, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME, ORIGIN: process.env.ORIGIN };
 		let hub: Hub | undefined;
@@ -50,7 +51,7 @@ export const test = base.extend<{ site: Site }>({
 			await git('commit', '-qm', '공개 예제 덱');
 			const initial = (await git('rev-parse', 'HEAD')).trim();
 			hub = await startHub({ content: root, env: {
-				GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', PLAYWRIGHT_BROWSERS_PATH: browsers,
+				HUB_TEST_SKIP_BAKE: bake ? '' : '1', GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', PLAYWRIGHT_BROWSERS_PATH: browsers,
 				HUB_CAPTURE_ENGINE: browserName, pnpm_config_offline: 'true'
 			} });
 			await use({

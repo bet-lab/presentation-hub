@@ -52,6 +52,11 @@ export class Remove {
 	constructor(readonly ids: readonly SegmentId[]) {}
 }
 
+export class SetSkip {
+	declare private readonly nominal: void;
+	constructor(readonly ids: readonly SegmentId[], readonly change: Fields) {}
+}
+
 export class Split {
 	declare private readonly nominal: void;
 	constructor(readonly id: SegmentId, readonly at: Progress, readonly next: SegmentId, readonly part: PartName | null) {}
@@ -145,7 +150,7 @@ export class RestoreSegment {
 	constructor(readonly version: Revision, readonly id: SegmentId) {}
 }
 
-export type Edit = Insert | MoveSegments | Duplicate | Remove | Split | UnlinkPart | SetProps | SwapScene
+export type Edit = Insert | MoveSegments | Duplicate | Remove | SetSkip | Split | UnlinkPart | SetProps | SwapScene
 	| SetBeats | SetRange | SetEnter | SetEnters | SetNotes | SetFrame | SetDeck | SetCanvas | SetFit | SetAdjust | SpreadAdjust
 	| RestoreDeck | RestoreSegment;
 
