@@ -281,3 +281,74 @@ test.describe('처음 발표한 순서', () => {
 		await expect(slide(page)).toHaveText('99', wait);
 	});
 });
+
+test.describe('발표 도중 원본을 편집한 뒤', () => {
+	const [a, b, c, d] = talk.segments;
+	const stops = { ...b, beats: [{ at: 0.2 }, { at: 0.5 }, { at: 0.8 }] };
+	const run = { id: 'short', name: '요약', segments: ['d', 'b', 'a', 'c'] };
+	const current = { ...talk, runs: [run], segments: [a, stops, c, d] };
+	const skipped = { ...current, id: 'skipped', segments: [a, b, c, { ...d, skip: true as const }] };
+	const oversized = Array.from({ length: 40 }, (_, i) => ({ ...first, id: 's'.repeat(210) + i, props: { title: '주제 ' + i } }));
+	const long = { ...talk, id: 'long', segments: oversized, runs: [{ ...run, segments: oversized.map(row => row.id) }] };
+	test.use({ more: { decks: [current, long, skipped] } });
+
+	test('보던 멈춤점을 옮기거나 나누고 지워도 두 창에서 같은 장면으로 돌아간다', async ({ page, site }) => {
+		await page.goto(site.url + '/decks/talk/present?run=short#s=0123456789abcdef0123456789abcdef&at=3');
+		await expect(slide(page)).toHaveText('B', wait);
+		const [view] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+		const place = view.locator('.ph-presenter-place');
+		await linked(view);
+		await expect(place).toHaveAttribute('aria-label', /2번째, 장면 4개 가운데 3번째/);
+		const address = page.url();
+		const api = site.url + '/api/decks/talk';
+		async function update(segments: typeof book.segments, label: RegExp, title = 'B') {
+			const headers = { origin: site.url, 'if-match': (await page.request.get(api)).headers().etag, 'x-deck-operations': 'setDeck' };
+			const response = await page.request.put(api, { headers, data: { ...current, segments } });
+			expect(response.status(), await response.text()).toBe(204);
+			if (page.url() !== address) await page.evaluate(url => history.replaceState(null, '', url), address);
+			await page.reload();
+			await expect(slide(page)).toHaveText(title, wait);
+			await expect(place).toHaveAttribute('aria-label', label, wait);
+			await linked(view);
+		}
+		await update([a, { ...b, beats: [{ at: 0.2 }, { at: 0.6 }, { at: 0.8 }] }, c, d], /2번째, 장면 4개 가운데 2번째/);
+		await update([a, { ...b, beats: [{ at: 0.8 }] }, c, d], /2번째, 장면 2개 가운데 1번째/);
+		await update([a, { ...b, part: 'p', range: [0, 0.2], beats: [{ at: 0.2 }] },
+			{ ...b, id: 'tail', part: 'p', range: [0.2, 1], beats: [{ at: 0.5 }, { at: 0.8 }] }, c, d],
+			/5장 가운데 3번째, 장면 3개 가운데 2번째/);
+		await update([a, c, d], /3장 가운데 2번째$/, 'A');
+	});
+
+	test('390px에서 제목과 제외 표시를 띄우고 구성 편집창 안에 둔다', async ({ page, site }) => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto(site.url + '/decks/skipped/edit');
+		await saved(page);
+		await button(page, '전체 보기').click();
+		await page.locator('[data-slide-grid] [data-segment-id="a"]').click();
+		await button(page, '고른 슬라이드 메뉴').click();
+		await menu(page, '발표 구성 편집').click();
+		const first = editor(page).locator('li').first();
+		const title = await first.getByText('D', { exact: true }).boundingBox();
+		const status = await first.getByText('제외', { exact: true }).boundingBox();
+		if (!title || !status) throw new Error('제목이나 제외 표시가 없습니다.');
+		expect(status.x - title.x - title.width).toBeGreaterThanOrEqual(7);
+		expect(await editor(page).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+	});
+
+	test('발표 주소가 길면 저장과 새 탭을 열기 전에 담을 수 있는 장수를 알린다', async ({ page, site }) => {
+		await open(page, site, long);
+		await button(page, '발표 준비').click();
+		await picker(page).selectOption('short');
+		const warning = page.getByRole('alert').filter({ hasText: '발표 주소가 너무 깁니다' });
+		await expect(warning).toContainText(/앞에서 34장까지/);
+		await expect(button(page, '저장본으로 발표')).toBeDisabled();
+		await page.keyboard.press('Escape');
+		await row(page, oversized[0].id).click({ button: 'right' });
+		await menu(page, '발표 구성 편집').click();
+		await expect(warning).toContainText(/앞에서 34장까지/);
+		await expect(button(page, '구성 저장')).toBeDisabled();
+		for (let i = 39; i >= 34; i--) await button(page, '주제 ' + i + ' 구성에서 빼기').click();
+		await expect(warning).toHaveCount(0);
+		await expect(button(page, '구성 저장')).toBeEnabled();
+	});
+});
