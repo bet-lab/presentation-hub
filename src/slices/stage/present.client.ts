@@ -284,7 +284,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				notice = missingNotice(o.root, slides);
 				held.push(() => notice?.remove());
 			} : undefined,
-			began: (move) => {
+			began: (move, again) => {
 				notice?.remove();
 				notice = undefined;
 				const position = o.decks.position();
@@ -293,9 +293,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				if (position !== null) leaving?.moved(position.at);
 				awake?.renew();
 				controls?.moved();
-				zoom?.end();
+				if (!again) zoom?.end();
 				desk?.moved();
-				o.capture.began(move);
+				o.capture.began(move, again);
 			},
 			placed: (move) => o.capture.placed(move),
 			appeared: () => {
@@ -331,12 +331,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
 				else if (order.action === 'aim') {
-					if (order.at !== undefined) zoom?.aim(order.at);
-				} else if (order.action === 'unzoom') {
-					zoom?.aim(null);
-					zoom?.restore();
-				} else if (order.action === 'zoom') {
-					if (order.at !== undefined && order.zoom !== undefined) zoom?.order(order.at, order.zoom);
+					if (order.at !== undefined) zoom?.aim(order.win, order.at);
+				} else if (order.action === 'unzoom') zoom?.cancel(order.win);
+				else if (order.action === 'zoom') {
+					if (order.at !== undefined && order.zoom !== undefined) zoom?.order(order.win, order.at, order.zoom);
 				}
 				// 자리가 없는 「자리로」 명령은 버린다
 				else if (order.at !== undefined) jump(order.at);

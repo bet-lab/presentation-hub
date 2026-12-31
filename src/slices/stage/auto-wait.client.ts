@@ -6,17 +6,19 @@ import type { StageEffects } from './effects.client.ts';
 // - pause(확대): 남은 시간을 적어 두고 멈춘다. 풀면 남은 만큼만 더 기다린다.
 
 export type AutoWait = {
-	/** 앞 대기를 버리고 ms 를 센다 */
-	start(ms: number, go: () => void): void;
+	/** 앞 대기를 버리고 ms 를 센다. left 가 있으면 그만큼만 남은 채로 시작한다 */
+	start(ms: number, go: () => void, left?: number): void;
 	/** 대기를 버린다. 붙든 까닭은 다음 대기에도 남는다 */
 	stop(): void;
 	freeze(on: boolean): void;
 	cover(on: boolean): void;
 	pause(on: boolean): void;
+	/** 확대해 붙들어 둔 대기의 남은 시간(ms). 붙들지 않았거나 대기가 없으면 null 이다 */
+	left(): number | null;
 };
 
-/** left 는 더 기다릴 시간(ms)이다. 0 이면 붙들려 있는 동안 때가 됐다 */
-type Pending = { readonly ms: number; readonly go: () => void; left: number };
+/** left 는 더 기다릴 시간(ms)이고, overdue 는 붙들려 있는 동안 때가 됐다는 뜻이다. 기다리지 않는 자리(0ms)도 때는 타이머로 온다 */
+type Pending = { readonly ms: number; readonly go: () => void; left: number; overdue: boolean };
 
 export function createAutoWait(effects: Pick<StageEffects, 'now' | 'after'>): AutoWait {
 	let pending: Pending | null = null;
@@ -30,7 +32,7 @@ export function createAutoWait(effects: Pick<StageEffects, 'now' | 'after'>): Au
 	};
 	const due = (current: Pending): void => {
 		if (held.size > 0) {
-			current.left = 0;
+			current.overdue = true;
 			return;
 		}
 		pending = null;
@@ -40,7 +42,7 @@ export function createAutoWait(effects: Pick<StageEffects, 'now' | 'after'>): Au
 		const current = pending;
 		halt();
 		if (current === null || held.has('pause')) return;
-		if (current.left <= 0) return due(current);
+		if (current.overdue) return due(current);
 		timer = {
 			since: effects.now(),
 			cancel: effects.after(current.left, () => {
@@ -58,8 +60,8 @@ export function createAutoWait(effects: Pick<StageEffects, 'now' | 'after'>): Au
 	};
 
 	return {
-		start: (ms, go) => {
-			pending = { ms, go, left: ms };
+		start: (ms, go, left = ms) => {
+			pending = { ms, go, left, overdue: false };
 			run();
 		},
 		stop: () => {
@@ -68,19 +70,20 @@ export function createAutoWait(effects: Pick<StageEffects, 'now' | 'after'>): Au
 		},
 		freeze: (on) => {
 			// 가린 동안이면 걷을 때 다시 센다
-			if (mark('freeze', on) && !on && !held.has('cover') && pending?.left === 0) run();
+			if (mark('freeze', on) && !on && !held.has('cover') && pending?.overdue === true) run();
 		},
 		cover: (on) => {
 			if (!mark('cover', on) || on || pending === null) return;
 			// 확대해 붙들어 둔 남은 시간은 가렸다 걷어도 그대로다. 그 전에 때가 됐으면 처음부터 센다
-			if (!held.has('pause') || pending.left === 0) pending.left = pending.ms;
+			if (!held.has('pause') || pending.overdue) pending = { ...pending, left: pending.ms, overdue: false };
 			run();
 		},
 		pause: (on) => {
 			if (!mark('pause', on)) return;
-			if (on && timer !== null && pending !== null) pending.left = Math.max(1, pending.left - (effects.now() - timer.since));
+			if (on && timer !== null && pending !== null) pending.left = Math.max(0, pending.left - (effects.now() - timer.since));
 			if (on) halt();
 			else run();
-		}
+		},
+		left: () => (pending === null || !held.has('pause') ? null : pending.overdue ? 0 : pending.left)
 	};
 }

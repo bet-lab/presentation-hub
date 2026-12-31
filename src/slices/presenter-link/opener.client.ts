@@ -47,7 +47,8 @@ export type LinkWindow = TransportWindow & PopupOpener & {
 /** 확대해 보는 영역. 덱 캔버스의 좌표(px)다 */
 export type Zoom = { x: number; y: number; w: number; h: number };
 export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom';
-export type StageOrder = { action: Action; at?: number; zoom?: Zoom };
+/** win 은 확대에 딸린 명령(aim, zoom, unzoom)을 보낸 발표자 보기다 */
+export type StageOrder = { action: Action; at?: number; zoom?: Zoom; win?: string };
 export type StageSnapshot = {
 	at: number;
 	total: number;
@@ -105,16 +106,16 @@ export function readRole(hash: string): 'stage' | 'presenter' {
 	return parseHash(hash) instanceof PresenterRole ? 'presenter' : 'stage';
 }
 
-const orderOf = (action: Command['action']): StageOrder => {
+const orderOf = ({ action, win: { value: win } }: Command): StageOrder => {
 	if (action instanceof Next) return { action: 'next' };
 	if (action instanceof Prev) return { action: 'prev' };
 	if (action instanceof GoTo) return { action: 'goto', at: action.at.value };
 	if (action instanceof ResetClock) return { action: 'resetClock' };
 	if (action instanceof CoverBlack) return { action: 'coverBlack' };
 	if (action instanceof CoverWhite) return { action: 'coverWhite' };
-	if (action instanceof ZoomAim) return { action: 'aim', at: action.at.value };
-	if (action instanceof ZoomTo) return { action: 'zoom', at: action.at.value, zoom: zoomJson(action.area) };
-	if (action instanceof ZoomOut) return { action: 'unzoom' };
+	if (action instanceof ZoomAim) return { action: 'aim', at: action.at.value, win };
+	if (action instanceof ZoomTo) return { action: 'zoom', at: action.at.value, zoom: zoomJson(action.area), win };
+	if (action instanceof ZoomOut) return { action: 'unzoom', win };
 	const unreachable: never = action;
 	return unreachable;
 };
@@ -248,7 +249,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			const decision = decide(gate, cm.command, restart);
 			if (!(decision instanceof Accepted)) return;
 			gate = decision.gate;
-			o.onCommand(orderOf(cm.command.action));
+			o.onCommand(orderOf(cm.command));
 			publish(); // 처리할 때마다 전체 상태를 회신한다
 		},
 		beat: () => (published ? capture() : null)

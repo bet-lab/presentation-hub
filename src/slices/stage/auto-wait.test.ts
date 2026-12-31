@@ -6,18 +6,20 @@ import { createAutoWait } from './auto-wait.client.ts';
 function bench() {
 	let now = 0;
 	let timers: { at: number; done(): void }[] = [];
+	const asked: number[] = [];
 	const went: number[] = [];
 	const wait = createAutoWait({
 		now: () => now,
 		after: (ms, done) => {
+			asked.push(ms);
 			const timer = { at: now + ms, done };
 			timers.push(timer);
 			return () => { timers = timers.filter((one) => one !== timer); };
 		}
 	});
 	return {
-		wait, went,
-		start: (ms: number) => wait.start(ms, () => went.push(now)),
+		wait, went, asked,
+		start: (ms: number, left?: number) => wait.start(ms, () => went.push(now), left),
 		pass: (ms: number) => {
 			now += ms;
 			const due = timers.filter(({ at }) => at <= now);
@@ -86,6 +88,38 @@ describe('자동 진행의 대기', () => {
 		b.wait.freeze(false);
 		expect(b.went).toEqual([]);
 		b.wait.pause(false);
+		expect(b.went).toEqual([1000]);
+	});
+
+	it('기다리지 않는 자리(0ms)도 타이머로 넘긴다. 세우거나 가렸다 풀 때도 같다', () => {
+		const holds: Record<string, (b: ReturnType<typeof bench>) => void> = {
+			그대로: () => undefined,
+			'세웠다 풂': (b) => { b.wait.freeze(true); b.wait.freeze(false); },
+			'가렸다 걷음': (b) => { b.wait.cover(true); b.pass(0); b.wait.cover(false); },
+			'확대했다 돌아옴': (b) => { b.wait.pause(true); b.wait.pause(false); }
+		};
+		for (const [name, hold] of Object.entries(holds)) {
+			const b = bench();
+			b.start(0);
+			hold(b);
+			expect([name, b.went, b.asked.every((ms) => ms === 0)]).toEqual([name, [], true]);
+			b.pass(0);
+			expect([name, b.went]).toEqual([name, [0]]);
+		}
+	});
+
+	it('같은 자리를 다시 그린 대기는 확대해 붙들어 둔 남은 시간부터 잇는다', () => {
+		const b = bench();
+		b.start(1000);
+		b.pass(700);
+		expect(b.wait.left()).toBeNull();
+		b.wait.pause(true);
+		const left = b.wait.left();
+		expect(left).toBe(300);
+		b.wait.stop();
+		b.start(1000, left ?? undefined);
+		b.wait.pause(false);
+		b.pass(300);
 		expect(b.went).toEqual([1000]);
 	});
 

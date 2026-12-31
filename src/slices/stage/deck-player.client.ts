@@ -208,6 +208,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	let covered = false;
 	/** 지금 자리의 자동 진행 대기 */
 	const auto = createAutoWait(o.effects);
+	/** 확대해 붙들어 둔 대기의 남은 시간. 숨었다 보인 문서가 같은 자리를 다시 그리면 그 자리의 대기가 이어 받는다 */
+	let carried: number | null = null;
 	/** 재생이 마지막으로 받은 때와, 세워 두느라 재생에 알리지 않은 시간 */
 	let clocked = 0;
 	let away = 0;
@@ -346,6 +348,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			fatal(current, `재생이 낸 프레임의 값이 맞지 않다: ${JSON.stringify(json)}`);
 			return false;
 		}
+		const again = direction === 'resume' && current.place.value === frame.stop.value;
 		current.place = frame.stop;
 		current.time = frame.time.seconds;
 		// 전환의 from은 구간 번호다. 실제로 그 구간을 떠나는 프레임일 때만 직전 자리를 연결한다.
@@ -357,13 +360,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		// 도착 그림은 새 작업 신호로 그려 준비 중이던 요청·합성·늦은 거절을 모두 끊는다.
 		if (move === null || move.number !== json.move || (move.morphing && !(frame.transition instanceof Transition))) {
 			const changed = move?.number !== json.move;
+			carried = again ? auto.left() ?? carried : null;
 			auto.stop();
 			move = drawing.begin(current.showing, json.move, direction, frame);
 			current.move = move;
 			current.settled = false;
 			if (changed) {
 				current.audience.began(frame.stop.value);
-				o.watch.began(json.move);
+				o.watch.began(json.move, again);
 			}
 		}
 		move.draw(frame, tick);
@@ -426,7 +430,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				auto.stop();
 				if (!o.advances || (current.run !== null && restAt(current.showing.timeline, current.run.course, current.place.value) !== null)) continue;
 				const { move, ms } = effect.autoAfter;
-				auto.start(ms, () => feed({ autoDue: move }, current));
+				auto.start(ms, () => feed({ autoDue: move }, current), carried ?? undefined);
+				carried = null;
 			} else {
 				const at = StopIndex.parse(effect.arrived);
 				if (at instanceof InvalidValue) {
@@ -485,6 +490,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		queue.length = 0;
 		stopTicks();
 		auto.stop();
+		carried = null;
 		stopListening?.();
 		stopListening = null;
 	};

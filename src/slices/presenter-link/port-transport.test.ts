@@ -160,6 +160,24 @@ function rig(options: { stageHash?: string } = {}) {
 }
 
 describe('포트 운반', () => {
+	it('확대에 딸린 명령에는 보낸 창을 싣는다. 창마다 다르고, 한 창의 것은 늘 같다', async () => {
+		const { link, orders, presenter } = rig();
+		link.publish();
+		const [one, two] = [presenter(), presenter()];
+		await settle();
+		// 두 창의 포트는 서로 차례를 지키지 않으므로 하나씩 보낸다
+		for (const send of [
+			() => one.p.send('aim', 0), () => two.p.send('aim', 0), () => one.p.send('unzoom'),
+			() => two.p.send('zoom', 0, { x: 0, y: 0, w: 10, h: 10 }), () => one.p.send('next')
+		]) {
+			send();
+			await settle();
+		}
+		const [a, b, c, d, next] = orders;
+		expect([a?.win === c?.win, b?.win === d?.win, a?.win === b?.win, typeof a?.win]).toEqual([true, true, false, 'string']);
+		expect(next).toEqual({ action: 'next' });
+	});
+
 	it('다시 연 청중 창의 이름을 모르면 토큰이 있는 주소를 복사해도 포트를 받지 못한다', async () => {
 		const name = 'ph-stage-' + 'b'.repeat(32);
 		const original = fakeWindow();

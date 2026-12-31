@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { PLAN, WAITING, deckBoot, flush, start, type Harness } from './deck-player-harness.client.ts';
+import { PLAN, WAITING, deckBoot, flush, passFrames, start, type Harness } from './deck-player-harness.client.ts';
+import { fakePlayback } from './playback-fake.client.ts';
 
 // 발표 화면의 확대. 시험의 창과 덱 캔버스가 모두 1280×800 이라 원래 크기의 배율은 1 이고 화면의 점이 곧 캔버스의 점이다.
 
@@ -17,6 +18,18 @@ const present = async (at: number | null = 1, o: Parameters<typeof start>[0] = {
 	const h = start({ boot: deckBoot('present'), ...o });
 	h.begin(at);
 	await flush();
+	return h;
+};
+/** 다음 키로 자동 진행이 있는 자리 1 에 닿아 1.1초를 보냈다. 장면 시각이 흐르고 있어, 탭이 다시 보이면 같은 자리를 다시 그린다 */
+const forward = async (): Promise<Harness> => {
+	const h = await present(0, {
+		heldFrames: true, playback: fakePlayback({ flowing: true }),
+		expandDeck: () => ({ ...WAITING, stops: WAITING.stops.map((stop, i) => (i === 1 ? { ...stop, dur: 0 } : stop)) })
+	});
+	await passFrames(h);
+	press('ArrowRight');
+	await passFrames(h);
+	h.advance(1100);
 	return h;
 };
 const layer = (h: Harness): HTMLElement => {
@@ -111,6 +124,28 @@ describe('발표 화면의 확대', () => {
 		expect(moves(h)).toEqual([]);
 	});
 
+	it('단추 위에서 끌면 그 누름으로 생긴 초점을 거두고, 누르기만 했거나 전부터 있던 초점은 둔다', async () => {
+		const h = await present();
+		enlarge(h);
+		const inside = stage(h).appendChild(document.createElement('button'));
+		/** 브라우저는 누른 단추에 초점을 준 뒤 움직임을 알린다 */
+		const pull = (to: readonly [number, number]): void => {
+			pointer(inside, 'pointerdown', 600, 400);
+			inside.focus();
+			pointer(inside, 'pointermove', ...to);
+			pointer(inside, 'pointerup', ...to);
+		};
+		pull([500, 440]);
+		expect(document.activeElement).toBe(document.body);
+		press('KeyZ');
+		expect(zoom(h)).toBeUndefined();
+		enlarge(h);
+		pull([602, 401]);
+		expect(document.activeElement).toBe(inside);
+		pull([500, 440]);
+		expect(document.activeElement).toBe(inside);
+	});
+
 	it('다음·이전·번호·발표자 보기의 이동과 저절로 넘어간 자리는 모두 원래 크기로 연다', async () => {
 		const h = await present(0, { expandDeck: () => PLAN });
 		const go: Record<string, () => void> = {
@@ -172,12 +207,12 @@ describe('확대와 자동 진행', () => {
 	it('발표자 보기에서 고르는 동안에도 멈추고, 그만두면 남은 시간만 잇는다. 청중 화면에는 아무것도 띄우지 않는다', async () => {
 		const h = await present(1, { expandDeck: () => WAITING });
 		h.advance(1100);
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
 		expect(h.timers()).not.toContain(1500);
 		h.advance(2000);
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
 		expect([picking(h), zoom(h), document.documentElement.dataset.zoom]).toEqual([false, undefined, undefined]);
-		h.linkSource.onCommand({ action: 'unzoom' });
+		h.linkSource.onCommand({ action: 'unzoom', win: 'w1' });
 		expect(h.timers()).toContain(400);
 		expect(h.timers()).not.toContain(3500);
 		h.fire(400);
@@ -188,40 +223,94 @@ describe('확대와 자동 진행', () => {
 	it('발표자 보기에서 고른 영역을 확대하면 멈춘 채로 이어지고, 되돌릴 때 남은 시간을 잇는다', async () => {
 		const h = await present(1, { expandDeck: () => WAITING });
 		h.advance(1100);
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
 		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: MIDDLE });
 		expect(h.timers()).not.toContain(3500);
 		expect(h.timers()).not.toContain(400);
-		h.linkSource.onCommand({ action: 'unzoom' });
+		h.linkSource.onCommand({ action: 'unzoom', win: 'w1' });
 		expect(h.timers()).toContain(400);
 	});
 
 	it('발표자 보기에서 거의 전체를 둘러 확대할 것이 없으면 바로 남은 시간을 잇는다', async () => {
 		const h = await present(1, { expandDeck: () => WAITING });
 		h.advance(1100);
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
-		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: { x: 0, y: 0, w: 1280, h: 800 } });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
+		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: { x: 0, y: 0, w: 1280, h: 800 }, win: 'w1' });
 		expect([zoom(h), h.timers().includes(400)]).toEqual([undefined, true]);
 	});
 
 	it('고르던 발표자 보기가 소식 없이 사라지면 3.5초 뒤에 남은 시간을 잇는다', async () => {
 		const h = await present(1, { expandDeck: () => WAITING });
 		h.advance(1100);
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
 		expect(h.timers().filter((ms) => ms === 3500)).toHaveLength(1);
 		h.fire(3500);
 		expect(h.timers()).toContain(400);
 	});
 
+	it('한 창이 고르기를 그만두거나 소식이 끊겨도 다른 창이 고르는 동안은 멈춰 있고, 마지막 창이 놓을 때 잇는다', async () => {
+		const aim = (h: Harness, win: string): void => h.linkSource.onCommand({ action: 'aim', at: 1, win });
+		const h = await present(1, { expandDeck: () => WAITING });
+		h.advance(1100);
+		aim(h, 'w1');
+		aim(h, 'w2');
+		h.linkSource.onCommand({ action: 'unzoom', win: 'w2' });
+		expect(h.timers()).not.toContain(400);
+		aim(h, 'w2');
+		// w2 가 전체를 둘러 확대할 것이 없었다
+		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: { x: 0, y: 0, w: 1280, h: 800 }, win: 'w2' });
+		expect([zoom(h), h.timers().includes(400)]).toEqual([undefined, false]);
+		h.linkSource.onCommand({ action: 'unzoom', win: 'w1' });
+		expect(h.timers()).toContain(400);
+	});
+
+	it('발표자 보기가 고르기를 그만둬도 이 화면에서 고르던 것은 그대로다', async () => {
+		const h = await present();
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
+		press('KeyZ');
+		h.linkSource.onCommand({ action: 'unzoom', win: 'w1' });
+		expect(picking(h)).toBe(true);
+	});
+
+	it('탭이 가려졌다 같은 자리로 다시 보이면 확대한 영역과 남은 시간이 그대로다', async () => {
+		for (const cover of [false, true]) {
+			const h = await forward();
+			enlarge(h);
+			const shown = stage(h).style.transform;
+			if (cover) press('KeyB');
+			for (const hidden of [true, false, true, false]) h.setHidden(hidden);
+			await passFrames(h);
+			if (cover) press('KeyB');
+			expect([cover, zoom(h), stage(h).style.transform, h.linkSource.state().at]).toEqual([cover, MIDDLE, shown, 1]);
+			expect(h.timers().filter((ms) => ms === 400 || ms === 1500)).toEqual([]);
+			press('KeyZ');
+			expect(h.timers().filter((ms) => ms === 400 || ms === 1500)).toEqual([400]);
+			h.close();
+		}
+	});
+
+	it('발표자 보기에서 고르는 사이 탭이 가려졌다 보여도 남은 시간은 그대로다. 확대하지 않았으면 전처럼 처음부터 센다', async () => {
+		for (const aimed of [true, false]) {
+			const h = await forward();
+			if (aimed) h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
+			h.setHidden(true);
+			h.setHidden(false);
+			await passFrames(h);
+			if (aimed) h.linkSource.onCommand({ action: 'unzoom', win: 'w1' });
+			expect([aimed, h.timers().filter((ms) => ms === 400 || ms === 1500)]).toEqual([aimed, [aimed ? 400 : 1500]]);
+			h.close();
+		}
+	});
+
 	it('이 화면의 고르기를 그만둬도 발표자 보기에서 고르고 있으면 멈춰 있다', async () => {
 		const h = await present(1, { expandDeck: () => WAITING });
 		h.advance(1100);
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
 		press('KeyZ');
 		press('KeyZ');
 		expect(h.timers()).not.toContain(400);
-		h.linkSource.onCommand({ action: 'unzoom' });
+		h.linkSource.onCommand({ action: 'unzoom', win: 'w1' });
 		expect(h.timers()).toContain(400);
 	});
 
@@ -230,13 +319,13 @@ describe('확대와 자동 진행', () => {
 		h.linkSource.onCommand({ action: 'aim', at: 0 });
 		h.linkSource.onCommand({ action: 'aim' });
 		expect(h.timers()).not.toContain(3500);
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
 		press('KeyB');
 		expect(h.timers()).not.toContain(3500);
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
 		expect(h.timers()).not.toContain(3500);
 		press('KeyB');
-		h.linkSource.onCommand({ action: 'aim', at: 1 });
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1' });
 		expect(h.timers()).toContain(3500);
 		press('ArrowRight');
 		await flush();
