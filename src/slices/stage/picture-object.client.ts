@@ -6,6 +6,7 @@ import type { SceneModule } from './message.wire.ts';
 import { createStageFrame, mountSceneModule, stagePlacement } from './mount.client.ts';
 import type { ObjectStage } from './object.client.ts';
 import type { ObjectSpot } from './object-picker.client.ts';
+import { inspectReply, readInspectQuery } from './inspect.wire.ts';
 import { pictureReply, readPictureQuery, type FoundObject, type ObjectQueryJson } from './object.wire.ts';
 import type { Placed } from './place.client.ts';
 import type { PlayerMessageEvent, PlayerOptions } from './player.client.ts';
@@ -71,6 +72,14 @@ export function createPictureSearch(
 	/** 답을 기다리면서 진행도나 문서가 바뀌면 빈 곳이라는 답도 보내지 않는다. */
 	async function receive(event: PlayerMessageEvent) {
 		if (event.origin !== win.location.origin || event.source !== win.parent) return;
+		const asked = capture && objects.inspect ? readInspectQuery(event.data) : null;
+		if (asked) {
+			const on = stop === asked.stop ? capture?.() : null;
+			// 재는 동안 테마의 값을 잠깐 바꿔 보므로 기다림 없이 한 차례에 끝낸다
+			const inspection = on && asked.w === on.canvas.width && asked.h === on.canvas.height ? objects.inspect?.(on, asked.pick) : null;
+			if (inspection) win.parent.postMessage(inspectReply(asked, inspection), event.origin);
+			return;
+		}
 		const query = readPictureQuery(event.data);
 		if (!query || (capture ? stop === null || query.stop !== stop : query.stop !== undefined)) return;
 		const mine = version;
