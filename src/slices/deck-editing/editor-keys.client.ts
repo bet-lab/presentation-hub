@@ -3,7 +3,7 @@ import { clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
-import { asSegments, clipBoxes, duplicateBoxes, pasteBoxes, readBoxes, removeBox, type BoxClip } from './free-layout-boxes.client.ts';
+import { asSegments, clipBoxes, duplicateBoxes, pasteBoxes, readBoxes, removeBoxes, type BoxClip } from './free-layout-boxes.client.ts';
 import { pastedFiles } from './picture-insert.client.ts';
 import { removeSlides } from './removal.svelte.ts';
 import { cutTooEarly, duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
@@ -239,7 +239,7 @@ export function bindEditorKeys(
 			return;
 		}
 		if (picked.length) {
-			const issue = cut ? removeBox({ view, actions }, picked[0]) : '';
+			const issue = cut ? removeBoxes({ view, actions }, picked) : '';
 			if (cut) settle(issue || []);
 			if (!issue) clipped(taken);
 			return;

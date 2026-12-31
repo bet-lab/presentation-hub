@@ -9,13 +9,16 @@ const receipt = v.strictObject({
 type Stamp = Omit<v.InferOutput<typeof receipt>, 'type'>;
 type Target = Omit<Stamp, 'serial' | 'batch'> & { layout: { batch: number } };
 export type Rect = { x: number; y: number; width: number; height: number };
-export type LayoutCommandJson = Stamp & { type: 'free-layout-tool'; pick: number | null; rect: Rect | null; grid: boolean };
+/**
+ * 무대가 그림 위에 함께 그릴 것. rects는 끄는 동안의 자리이고 picks와 차례가 같다. handles는 크기를 바꾸는 손잡이를 보일지, area는 둘러 고르는
+ * 네모다
+ */
+export type LayoutMarks = { picks: number[]; rects: Rect[] | null; grid: boolean; handles: boolean; area: Rect | null };
+export type LayoutCommandJson = Stamp & LayoutMarks & { type: 'free-layout-tool' };
+export const noMarks: LayoutMarks = { picks: [], rects: null, grid: false, handles: false, area: null };
 
-export function layoutMessage(
-	{ generation, document, segment, seq, load, layout }: Target,
-	serial: number, pick: number | null, rect: Rect | null, grid: boolean
-): LayoutCommandJson {
-	return { type: 'free-layout-tool', generation, document, segment, seq, load, batch: layout.batch, serial, pick, rect, grid };
+export function layoutMessage({ generation, document, segment, seq, load, layout }: Target, serial: number, marks: LayoutMarks): LayoutCommandJson {
+	return { type: 'free-layout-tool', generation, document, segment, seq, load, batch: layout.batch, serial, ...marks };
 }
 
 export function readLayoutReceipt(data: unknown) {

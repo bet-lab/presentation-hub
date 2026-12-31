@@ -1,0 +1,288 @@
+/** 자유 배치의 상자 여럿을 골라 맞추고 간격을 나눈다. 놓인 자리는 플레이어가 그린 그림에서 재고, 저장한 뒤 새 탭에서 다시 잰다. */
+import { expect, type Page } from '@playwright/test';
+import { button, select, stage, test } from '../helpers/editor-controls.ts';
+
+test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 10_000 });
+test.setTimeout(180_000);
+
+const base = { rotation: 0, appear: 0 };
+const words = { ...base, kind: 'text', x: 60, y: 40, width: 500, height: 60, text: '규칙', color: '--color-text-primary', font: '--font-sans' };
+/** 크기가 저마다 다르다 */
+let photos = [[60, 200, 320, 180], [520, 260, 200, 260], [900, 230, 240, 120]].map(([x, y, width, height]) => ({ ...base, kind: 'image', x, y, width, height, src: '', alt: '' }));
+const block = (x: number, y: number, width: number, height: number, more: object = {}) =>
+	({ ...base, kind: 'shape', x, y, width, height, shape: 'rect', fill: '--color-accent', stroke: '--color-accent', ...more });
+const turned = [block(80, 200, 200, 100), block(420, 300, 200, 100, { rotation: 90 }), block(820, 260, 200, 100, { rotation: 30 })];
+const tight = [block(100, 200, 200, 100), block(220, 260, 300, 100), block(420, 320, 200, 100)];
+
+test.beforeEach(async ({ page, controls }) => {
+	await controls.open((deck) => {
+		const row = deck.segments.find(({ id }) => id === 'rule-30');
+		if (!row) throw new Error('그림이 든 슬라이드가 없다');
+		photos = photos.map((photo) => ({ ...photo, src: String(row.props.image) }));
+		const free = (id: string, boxes: object[]) => ({ id, scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [] });
+		deck.segments = [free('one', [words, ...photos]), free('turned', turned), free('tight', tight), free('two', []), row];
+	});
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
+});
+
+const tools = (page: Page) => page.locator('[data-slot="free-layout-tools"]');
+const cover = (page: Page) => page.getByRole('application', { name: '편집 화면' });
+const picked = (page: Page, ...indexes: number[]) => indexes.length ? expect(tools(page)).toHaveAttribute('data-picked', indexes.join(' ')) :
+	expect(tools(page)).not.toHaveAttribute('data-picked');
+const open = async (page: Page, id: string) => {
+	await select(page, id);
+	await expect(button(page, '격자 맞춤')).toBeEnabled();
+};
+/** 무대에서 그 상자의 가운데를 누른다 */
+async function press(page: Page, index: number) {
+	const box = await stage(page).locator(`[data-box="${index}"]`).boundingBox();
+	if (!box) throw new Error('상자가 없다');
+	await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+async function pick(page: Page, ...indexes: number[]) {
+	await press(page, indexes[0]);
+	await page.keyboard.down('Shift');
+	for (const index of indexes.slice(1)) await press(page, index);
+	await page.keyboard.up('Shift');
+	await picked(page, ...indexes);
+}
+const align = async (page: Page, name: string, by?: '고른 상자끼리' | '슬라이드 기준') => {
+	const trigger = button(page, '정렬');
+	await trigger.click();
+	if (by) {
+		await page.getByRole('menuitemradio', { name: by }).click();
+		if (!await page.getByRole('menu').isVisible()) await trigger.click();
+	}
+	await page.getByRole('menuitem', { name }).click();
+};
+/** 플레이어가 그린 상자의 보이는 외곽을 슬라이드의 px로 잰다. 화면 배율이 달라도 같은 수가 나온다 */
+const seen = (page: Page) => stage(page).locator('[data-box]').first().evaluate((node) => {
+	const root = node.closest<HTMLElement>('.ph-theme');
+	if (!root) throw new Error('무대가 없다');
+	const all = root.getBoundingClientRect(), scale = all.width / root.offsetWidth;
+	const round = (value: number) => Math.round(value / scale * 100) / 100;
+	return [...root.querySelectorAll('[data-box]')].map((box) => {
+		const { left, top, right, bottom } = box.getBoundingClientRect();
+		return { left: round(left - all.left), top: round(top - all.top), right: round(right - all.left), bottom: round(bottom - all.top) };
+	});
+});
+const gaps = (rows: Awaited<ReturnType<typeof seen>>, from: 'left' | 'top', to: 'right' | 'bottom') => {
+	const sorted = rows.toSorted((a, b) => a[from] - b[from]);
+	return sorted.slice(1).map((row, at) => Math.round((row[from] - sorted[at][to]) * 100) / 100);
+};
+
+test('크기가 다른 그림 셋만 골라 위를 맞추고 가로 간격을 같게 하면 저장한 뒤에도 그대로이고, 글 상자는 움직이지 않는다', async ({ page, controls }) => {
+	await open(page, 'one');
+	await pick(page, 0, 1);
+	// 글 상자를 빼고 나머지 그림을 더한다
+	await page.keyboard.down('Shift');
+	for (const index of [0, 2, 3]) await press(page, index);
+	await page.keyboard.up('Shift');
+	await picked(page, 1, 2, 3);
+	await expect(stage(page).locator('[data-layout-selection]')).toHaveCount(3);
+	await expect(stage(page).locator('[data-layout-handle]')).toHaveCount(0);
+	await expect(tools(page).getByRole('status')).toHaveText('3개 선택');
+	await controls.unchanged();
+
+	await controls.save('setProps', () => align(page, '위쪽 맞춤'), async (tab, deck) => {
+		expect(deck.segments[0].props.boxes).toEqual([words, ...photos.map((photo) => ({ ...photo, y: 200 }))]);
+		await open(tab, 'one');
+		await picked(tab);
+	});
+	await picked(page, 1, 2, 3);
+	await controls.roundTrip('setProps', () => align(page, '가로 간격 같게'), async (tab, deck, changed) => {
+		expect(deck.segments[0].props.boxes).toEqual([words, { ...photos[0], y: 200 }, { ...photos[1], x: changed ? 540 : 520, y: 200 }, { ...photos[2], y: 200 }]);
+		await open(tab, 'one');
+		const [text, ...rows] = await seen(tab);
+		expect(text).toEqual({ left: 60, top: 40, right: 560, bottom: 100 });
+		expect(new Set(rows.map(({ top }) => top))).toEqual(new Set([200]));
+		expect(gaps(rows, 'left', 'right')).toEqual(changed ? [160, 160] : [140, 180]);
+	});
+	await picked(page, 1, 2, 3);
+	// 하나만 골라도 슬라이드에는 맞출 수 있다
+	await press(page, 3);
+	await picked(page, 3);
+	await align(page, '오른쪽 맞춤');
+	await expect.poll(async () => (await seen(page))[3].right).toBe(1280);
+});
+
+test('회전한 상자는 보이는 외곽으로 맞추고, 화면 배율이 달라도 같은 자리에 놓는다', async ({ page }) => {
+	const results: number[][] = [];
+	for (const width of [1440, 1100]) {
+		await page.setViewportSize({ width, height: 900 });
+		await open(page, 'turned');
+		await pick(page, 0, 1, 2);
+		await align(page, '위쪽 맞춤', '고른 상자끼리');
+		await expect.poll(async () => new Set((await seen(page)).map(({ top }) => top)).size).toBe(1);
+		await align(page, '가로 간격 같게');
+		await expect.poll(async () => {
+			const [a, b] = gaps(await seen(page), 'left', 'right');
+			return Math.abs(a - b);
+		}).toBeLessThan(0.03);
+		await align(page, '아래쪽 맞춤', '슬라이드 기준');
+		await expect.poll(async () => Math.max(...(await seen(page)).map(({ bottom }) => Math.abs(bottom - 720)))).toBeLessThan(0.03);
+		results.push((await seen(page)).flatMap((row) => Object.values(row)));
+		for (let times = 0; times < 3; times++) await button(page, '되돌리기').click();
+		await expect(button(page, '되돌리기')).toBeDisabled();
+	}
+	for (const [at, value] of results[0].entries()) expect(Math.abs(results[1][at] - value)).toBeLessThan(0.03);
+});
+
+test('자리가 모자라면 까닭을 알리고 상자를 그대로 둔다', async ({ page, controls }) => {
+	await open(page, 'tight');
+	await pick(page, 0, 1, 2);
+	const before = await seen(page);
+	await align(page, '가로 간격 같게');
+	await expect(page.getByText('상자가 겹치지 않으려면 가로로 180px이 더 필요해 옮기지 않았습니다.')).toBeVisible();
+	expect(await seen(page)).toEqual(before);
+	await picked(page, 0, 1, 2);
+	await controls.unchanged();
+});
+
+test('키보드만으로 골라 더하고 빼고, 맞추고, 되돌리고, 선택을 푼다', async ({ page, controls }) => {
+	await open(page, 'one');
+	await cover(page).focus();
+	const before = await seen(page);
+	// 위에 그린 것부터 들른다. 셋을 더한 뒤 글 상자까지 더했다가 뺀다
+	await page.keyboard.press('Enter');
+	for (const _ of [1, 2, 3]) await page.keyboard.press('Shift+Enter');
+	await picked(page, 3, 2, 1, 0);
+	await page.keyboard.press('Shift+ ');
+	await picked(page, 3, 2, 1);
+	await expect(cover(page)).toBeFocused();
+	for (let tries = 0; tries < 12 && !await button(page, '정렬').evaluate((node) => node === document.activeElement); tries++) await page.keyboard.press('Tab');
+	await expect(button(page, '정렬')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('menu')).toBeVisible();
+	for (let tries = 0; tries < 12 && !await page.getByRole('menuitem', { name: '위쪽 맞춤' }).evaluate((node) => node === document.activeElement); tries++) await page.keyboard.press('ArrowDown');
+	await page.keyboard.press('Enter');
+	await expect.poll(async () => (await seen(page)).slice(1).map(({ top }) => top)).toEqual([200, 200, 200]);
+	await expect(button(page, '정렬')).toBeFocused();
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect.poll(() => seen(page)).toEqual(before);
+	await controls.unchanged();
+	await picked(page, 3, 2, 1);
+	await cover(page).focus();
+	await page.keyboard.press('Escape');
+	await picked(page);
+	await expect(stage(page).locator('[data-layout-selection]')).toHaveCount(0);
+	await controls.unchanged();
+});
+
+test('고른 여럿을 함께 끌고, 복제하고, 잘라 다른 슬라이드에 붙이고, 지운다', async ({ page, controls }) => {
+	await open(page, 'one');
+	await pick(page, 3, 1);
+	const box = await stage(page).locator('[data-box="1"]').boundingBox();
+	const scale = (await stage(page).boundingBox())!.width / 1280;
+	const [x, y] = [box!.x + box!.width / 2, box!.y + box!.height / 2];
+	const move = async () => {
+		await page.mouse.move(x, y);
+		await page.mouse.down();
+		await page.mouse.move(x + 40 * scale, y + 60 * scale, { steps: 6 });
+	};
+	const before = await seen(page);
+	await move();
+	await expect.poll(async () => (await seen(page))[3].top).not.toBe(before[3].top);
+	await page.keyboard.press('Escape');
+	await expect.poll(() => seen(page)).toEqual(before);
+	await page.mouse.up();
+	await controls.unchanged();
+	await picked(page, 3, 1);
+	await move();
+	await page.mouse.up();
+	await expect(button(page, '되돌리기')).toBeEnabled();
+	const after = await seen(page);
+	expect([after[0], after[2]]).toEqual([before[0], before[2]]);
+	expect(after[3].left - before[3].left).toBeCloseTo(after[1].left - before[1].left, 1);
+	expect(after[3].top - before[3].top).toBeCloseTo(after[1].top - before[1].top, 1);
+	expect(after[1].left - before[1].left).toBeGreaterThan(30);
+	await button(page, '되돌리기').click();
+	await expect.poll(() => seen(page)).toEqual(before);
+	await controls.unchanged();
+
+	await controls.roundTrip('setProps', () => page.keyboard.press('ControlOrMeta+d'), async (_, deck, changed) => {
+		expect(deck.segments).toHaveLength(5);
+		const copies = [photos[0], photos[2]].map((photo) => ({ ...photo, x: photo.x + 24, y: photo.y + 24 }));
+		expect(deck.segments[0].props.boxes).toEqual([words, ...photos, ...(changed ? copies : [])]);
+		if (changed) await picked(page, 4, 5);
+	});
+	await cover(page).focus();
+	await pick(page, 3, 1);
+	await controls.save('setProps', () => page.keyboard.press('ControlOrMeta+x'), async (_, deck) => {
+		expect(deck.segments).toHaveLength(5);
+		expect(deck.segments[0].props.boxes).toEqual([words, photos[1]]);
+	});
+	await picked(page);
+	await open(page, 'two');
+	await cover(page).focus();
+	await controls.save('setProps', () => page.keyboard.press('ControlOrMeta+v'), async (_, deck) => {
+		expect(deck.segments[3].props.boxes).toEqual([photos[0], photos[2]]);
+	});
+	await picked(page, 0, 1);
+	await controls.roundTrip('setProps', () => page.keyboard.press('Delete'), async (_, deck, changed) => {
+		expect(deck.segments).toHaveLength(5);
+		expect(deck.segments[3].props.boxes).toEqual(changed ? [] : [photos[0], photos[2]]);
+	});
+});
+
+test('빈 곳에서 끌면 네모에 든 상자를 고르고, 전체 보기를 연 동안에는 덮인 상자들을 고치지 않는다', async ({ page }) => {
+	await open(page, 'one');
+	const all = (await stage(page).boundingBox())!;
+	const at = (x: number, y: number) => [all.x + x / 1280 * all.width, all.y + y / 1280 * all.width] as const;
+	await page.mouse.move(...at(30, 160));
+	await page.mouse.down();
+	await page.mouse.move(...at(760, 560), { steps: 6 });
+	await expect(stage(page).locator('[data-layout-area]')).toBeVisible();
+	await picked(page, 1, 2);
+	await page.mouse.up();
+	await expect(stage(page).locator('[data-layout-area]')).toHaveCount(0);
+	await picked(page, 1, 2);
+	await button(page, '전체 보기').click();
+	const panel = page.locator('[data-slide-grid]');
+	await expect(panel.locator('[data-segment-id="one"]')).toBeFocused();
+	// 이 단축키는 전체 보기의 슬라이드에 걸린다
+	await page.keyboard.press('ControlOrMeta+d');
+	await expect(panel.locator('[data-segment-id]')).toHaveCount(6);
+	await page.keyboard.press('ControlOrMeta+z');
+	await expect(panel.locator('[data-segment-id]')).toHaveCount(5);
+	await panel.locator('[data-segment-id="one"]').dblclick();
+	await expect(stage(page).locator('[data-box]')).toHaveCount(4);
+	await expect(button(page, '되돌리기')).toBeDisabled();
+});
+
+test.describe('손가락으로 쓰는 화면', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+	test('여러 개 고르기를 켜고 눌러 더하고 빼며, 단추와 메뉴는 44px 이상이고 화면을 넘지 않는다', async ({ page }) => {
+		await page.locator('[data-segment-id="one"]').tap();
+		await expect(button(page, '격자 맞춤')).toBeEnabled();
+		await button(page, '여러 개 고르기').tap();
+		await expect(button(page, '여러 개 고르기')).toHaveAttribute('aria-pressed', 'true');
+		const tap = async (index: number) => {
+			const box = (await stage(page).locator(`[data-box="${index}"]`).boundingBox())!;
+			await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+		};
+		for (const index of [0, 1, 2, 3, 0]) await tap(index);
+		await picked(page, 1, 2, 3);
+		for (const width of [390, 320]) {
+			await page.setViewportSize({ width, height: 844 });
+			await expect(button(page, '정렬')).toBeEnabled();
+			const rows = await tools(page).getByRole('button').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+			await button(page, '정렬').tap();
+			const menu = page.getByRole('menu');
+			await expect(menu).toBeVisible();
+			// 펼치는 동안에는 줄여서 그린다
+			await menu.evaluate((node) => Promise.all(node.getAnimations().map(({ finished }) => finished)));
+			rows.push(...await menu.locator('[role^="menuitem"]').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON())));
+			for (const { left, right, height, width: wide } of rows) {
+				expect(Math.min(wide, height)).toBeGreaterThanOrEqual(44);
+				expect(left).toBeGreaterThanOrEqual(0);
+				expect(right).toBeLessThanOrEqual(width);
+			}
+			await page.keyboard.press('Escape');
+			await expect(menu).toHaveCount(0);
+		}
+		await button(page, '정렬').tap();
+		await page.getByRole('menuitem', { name: '위쪽 맞춤' }).tap();
+		await expect.poll(async () => (await seen(page)).slice(1).map(({ top }) => top)).toEqual([200, 200, 200]);
+	});
+});

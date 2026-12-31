@@ -47,8 +47,8 @@ function start() {
 	if (!tools) throw new Error('편집 도구가 없다');
 	cleanup.push(tools.dispose);
 	tools.sync(view);
-	const pointer = (type: string, dx = 0, id = 1, time?: number) => {
-		const event = new MouseEvent(type, { clientX: 165 + dx, clientY: 155, button: 0, cancelable: true });
+	const pointer = (type: string, dx = 0, id = 1, time?: number, more: MouseEventInit = {}) => {
+		const event = new MouseEvent(type, { clientX: 165 + dx, clientY: 155, button: 0, cancelable: true, ...more });
 		Object.assign(event, { isPrimary: id === 1, pointerId: id, pointerType: 'touch' });
 		if (time !== undefined) Object.defineProperty(event, 'timeStamp', { value: time });
 		cover.dispatchEvent(event);
@@ -58,7 +58,7 @@ function start() {
 		pointer('pointermove', 30);
 		pointer('pointerup', 50);
 		const last = commands.at(-1);
-		if (!last?.rect) throw new Error('놓을 자리 없음');
+		if (!last?.rects) throw new Error('놓을 자리 없음');
 		return { ...stamp, type: 'free-layout-drawn', batch: layout.batch, serial: last.serial };
 	}
 	const reply = (data: unknown, from: Window = source, origin = location.origin) =>
@@ -90,11 +90,11 @@ describe('자유 배치 입력의 수명', () => {
 		h.pointer('pointerdown');
 		h.pointer('pointermove', 90);
 		const [moved] = h.commands.slice(-1);
-		expect(moved).toMatchObject({ pick: 1, rect: { y: 60 } });
-		expect(moved?.rect?.x).toBeCloseTo(20 + 90 / 1.25 / 0.9, 6);
+		expect(moved).toMatchObject({ picks: [1], rects: [{ y: 60 }] });
+		expect(moved?.rects?.[0]?.x).toBeCloseTo(20 + 90 / 1.25 / 0.9, 6);
 		h.cover.blur();
 		// 상자는 덱의 720 이 아니라 구간의 800 까지 내려간다
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		for (let i = 0; i < 20; i++) h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true }));
 		expect(h.commit).toHaveBeenLastCalledWith(expect.objectContaining({ props: { boxes: [expect.objectContaining({ y: 570 }), expect.anything()] } }));
 	});
@@ -102,10 +102,10 @@ describe('자유 배치 입력의 수명', () => {
 		const h = start();
 		const [back, front] = [{ ...box, x: 1 }, { ...box, x: 2 }];
 		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [back, front] } } });
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		h.tools.layer(1);
 		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [front, back] }, list: { at: '/boxes', move: [0, 1] } });
-		h.tools.choose(1);
+		h.tools.choose([1]);
 		h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' }));
 		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [back] }, list: { at: '/boxes', remove: 1 } });
 	});
@@ -114,10 +114,10 @@ describe('자유 배치 입력의 수명', () => {
 		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [box, { ...box, x: 1 }, { ...box, appear: 1 }, { ...box, x: 2 }] } } });
 		const picks = Array.from({ length: 4 }, () => {
 			h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-			return h.commands.at(-1)?.pick;
+			return h.commands.at(-1)?.picks;
 		});
 		// 아직 나타나지 않은 셋째 상자는 건너뛴다
-		expect(picks).toEqual([3, 1, 0, 3]);
+		expect(picks).toEqual([[3], [1], [0], [3]]);
 	});
 	it('글 상자를 두 번 누르고 떼면 글을 고치러 간다. 끌거나, 늦게 다시 누르거나, 글이 아닌 상자면 가지 않는다', () => {
 		const h = start();
@@ -146,7 +146,7 @@ describe('자유 배치 입력의 수명', () => {
 		press(100, 3);
 		expect(h.write).toHaveBeenCalledTimes(2);
 		// 손이 떨린 만큼은 옮기지 않는다
-		expect(h.commands.at(-1)).toMatchObject({ rect: { x: words.x, y: words.y } });
+		expect(h.commands.at(-1)).toMatchObject({ rects: [{ x: words.x, y: words.y }] });
 	});
 	it('응답이 없어도 원위치로 돌아오고 늦은 응답과 다음 놓기를 구분한다', () => {
 		vi.useFakeTimers();
@@ -154,7 +154,7 @@ describe('자유 배치 입력의 수명', () => {
 		const late = h.drop();
 		vi.advanceTimersByTime(2001);
 		expect(h.notify).toHaveBeenCalledOnce();
-		expect(h.commands.at(-1)).toMatchObject({ pick: null, rect: null });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [], rects: null });
 		const next = h.drop();
 		h.reply(late);
 		expect(h.commit).not.toHaveBeenCalled();
@@ -168,7 +168,7 @@ describe('자유 배치 입력의 수명', () => {
 		const redraw = (revision: number, next: (typeof box)[]) => h.sync({ revision, segment: { ...segment, props: { boxes: next } }, preview: null });
 		redraw(2, boxes);
 		h.sync({ preview: h.preview });
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		h.pointer('pointerdown', 0, 1, 1000);
 		redraw(3, boxes);
 		h.pointer('pointerup', 0, 1, 1040);
@@ -176,27 +176,27 @@ describe('자유 배치 입력의 수명', () => {
 		h.pointer('pointerup', 0, 1, 1140);
 		expect(h.write).not.toHaveBeenCalled();
 		h.sync({ preview: h.preview });
-		expect(h.commands.at(-1)).toMatchObject({ pick: 1 });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [1] });
 		expect(h.write).toHaveBeenCalledExactlyOnceWith(1);
 
 		// 한 번만 눌렀으면 고르기만 하고, 그사이 다른 칸으로 옮겨 갔으면 초점을 빼앗지 않는다
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		h.pointer('pointerdown', 0, 1, 5000);
 		redraw(4, boxes);
 		h.sync({ preview: h.preview });
-		expect(h.commands.at(-1)).toMatchObject({ pick: 1 });
-		h.tools.choose(0);
+		expect(h.commands.at(-1)).toMatchObject({ picks: [1] });
+		h.tools.choose([0]);
 		h.pointer('pointerdown', 0, 1, 9000);
 		redraw(5, boxes);
 		h.pointer('pointerdown', 0, 1, 9100);
 		h.cover.dispatchEvent(new FocusEvent('blur'));
 		h.sync({ preview: h.preview });
 		// 그 번호에 다른 상자가 와 있으면 고르지 않는다
-		h.tools.choose(1);
+		h.tools.choose([1]);
 		h.pointer('pointerdown', 0, 1, 12000);
 		redraw(6, [words, { ...box, x: 700 }]);
 		h.sync({ preview: h.preview });
-		expect(h.commands.at(-1)).toMatchObject({ pick: null });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [] });
 		expect(h.write).toHaveBeenCalledOnce();
 	});
 	it('손가락으로 두 번 누르면 뒤따르는 click을 막는다. 한 번 누른 것은 막지 않는다', () => {
@@ -213,7 +213,7 @@ describe('자유 배치 입력의 수명', () => {
 	});
 	it('다른 손가락·한글 조합은 무시하고 덮개의 취소·초점 이동·캡처 상실을 복원한다', () => {
 		const h = start();
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		const key = (key: string, isComposing = false) => h.cover.dispatchEvent(new KeyboardEvent('keydown', { key, isComposing }));
 		key('ArrowRight', true);
 		h.pointer('pointerdown', 0, 2);
@@ -225,7 +225,7 @@ describe('자유 배치 입력의 수명', () => {
 			h.pointer('pointermove', 10);
 			cancel();
 			h.pointer('pointerup', 50);
-			expect(h.commands.at(-1)).toMatchObject({ pick: 0, rect: null });
+			expect(h.commands.at(-1)).toMatchObject({ picks: [0], rects: null });
 		}
 		expect(h.commit).not.toHaveBeenCalled();
 		key('ArrowRight');
@@ -238,69 +238,69 @@ describe('자유 배치 입력의 수명', () => {
 		h.update(change);
 		h.reply(good);
 		expect(h.commit).not.toHaveBeenCalled();
-		expect(h.commands.at(-1)).toMatchObject({ pick: null, rect: null });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [], rects: null });
 	});
 	it('누르는 사이에 다시 그리면 새 그림에서 누른 상자를 고른다. 상자가 바뀌었거나 끌던 중이면 고르지 않는다', () => {
 		const h = start();
 		const other = { ...box, x: 700 };
 		const press = (revision: number, boxes: (typeof box)[], dx = 0) => {
-			h.tools.choose(0);
+			h.tools.choose([0]);
 			h.pointer('pointerdown');
 			if (dx) h.pointer('pointermove', dx);
 			h.sync({ revision, segment: { ...segment, props: { boxes } }, preview: null });
 			h.sync({ preview: h.preview });
-			return h.commands.at(-1)?.pick;
+			return h.commands.at(-1)?.picks;
 		};
 		press(2, [other, box]);
-		expect(press(3, [other, box])).toBe(1);
-		expect(press(4, [box, other])).toBe(null);
+		expect(press(3, [other, box])).toEqual([1]);
+		expect(press(4, [box, other])).toEqual([]);
 		press(5, [other, box]);
 		// 고치던 상자를 다시 눌렀으면 자리가 달라져도 같은 상자다
-		expect(press(6, [other, { ...box, x: 60 }])).toBe(1);
-		expect(press(7, [other, { ...box, x: 60 }], 30)).toBe(0);
+		expect(press(6, [other, { ...box, x: 60 }])).toEqual([1]);
+		expect(press(7, [other, { ...box, x: 60 }], 30)).toEqual([0]);
 	});
 	it('초점을 잃은 칸이 누르는 그 자리에서 글을 확정해도 새 그림에서 누른 상자를 고르고, 그 전에는 고른 상자를 바꾸지 않는다', () => {
 		const h = start();
 		h.sync({ revision: 2, segment: { ...segment, props: { boxes: [{ ...box, x: 700 }, box] } } });
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		h.cover.addEventListener('focus', () => h.update({ revision: 3, preview: null }), { once: true });
 		h.publish.mockClear();
 		h.pointer('pointerdown');
 		h.sync({});
 		h.pointer('pointerup');
-		expect(h.publish.mock.calls.map(([state]) => state.pick)).not.toContain(1);
+		expect(h.publish.mock.calls.map(([state]) => state.picks)).not.toContainEqual([1]);
 		h.sync({ preview: h.preview });
-		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 1 }));
-		expect(h.commands.at(-1)).toMatchObject({ pick: 1, rect: null });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [1] }));
+		expect(h.commands.at(-1)).toMatchObject({ picks: [1], rects: null });
 	});
 	it('다시 그리는 동안 고른 상자는 새 그림이 온 뒤에 고르고 지금 보이지 않는 상자는 고르지 않는다', () => {
 		const h = start();
 		h.sync({ revision: 2, preview: null });
 		const sent = h.commands.length;
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		expect(h.commands).toHaveLength(sent);
 		h.sync({ preview: h.preview });
-		expect(h.commands.at(-1)).toMatchObject({ pick: 0, rect: null });
-		h.tools.choose(1);
-		expect(h.commands.at(-1)).toMatchObject({ pick: null, rect: null });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0], rects: null });
+		h.tools.choose([1]);
+		expect(h.commands.at(-1)).toMatchObject({ picks: [], rects: null });
 	});
 	it.each([{ writable: false }, { workspace: 'other' }])('기다리는 사이 편집할 수 없게 되거나 편집 대상이 바뀌면 고르지 않는다 %j', (change) => {
 		const h = start();
 		h.sync({ revision: 2, preview: null });
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		h.sync(change);
 		const sent = h.commands.length;
 		h.sync({ writable: true, preview: h.preview });
-		expect(h.commands.slice(sent).filter(({ pick }) => pick !== null)).toEqual([]);
+		expect(h.commands.slice(sent).filter(({ picks }) => picks.length)).toEqual([]);
 	});
 	it.each(['pointermove', 'pointerup'])('끌거나 놓기를 기다리는 사이 구간이 바뀌면 앞 구간의 선택을 새 구간의 것으로 알리지 않는다 %s', (last) => {
 		const h = start();
-		h.tools.choose(0);
+		h.tools.choose([0]);
 		h.pointer('pointerdown');
 		h.pointer(last, 50);
 		h.publish.mockClear();
 		h.sync({ segment: { ...segment, id: 'two' }, target: { segment: 'two', beat: 0 }, preview: null });
-		expect(h.publish.mock.calls.map(([state]) => [state.segment, state.pick])).toEqual([['one', 0], ['two', null]]);
+		expect(h.publish.mock.calls.map(([state]) => [state.segment, state.picks])).toEqual([['one', [0]], ['two', []]]);
 	});
 });
 
@@ -317,25 +317,25 @@ it('보이지 않는 상자를 골라도 고른 것으로 알리고, 나타나�
 		h.cover.dispatchEvent(event);
 		return event.defaultPrevented;
 	};
-	h.tools.choose(1);
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: 1 }));
+	h.tools.choose([1]);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [1] }));
 	expect(cut()).toBe(false);
 	h.sync({ preview: at(1) });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 1, chosen: 1 }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [1], chosen: [1] }));
 	h.sync({ preview: at(0) });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: 1 }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [1] }));
 	h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [] }));
 	expect(cut()).toBe(true);
 	h.sync({ preview: at(1) });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [] }));
 	// 새 그림이 오기 전에 고른 것도 바로 알린다. 앞서 고른 상자가 대신 잘리지 않는다
-	h.tools.choose(0);
+	h.tools.choose([0]);
 	h.sync({ revision: 3, preview: null });
-	h.tools.choose(1);
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: 1 }));
+	h.tools.choose([1]);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [1] }));
 	h.sync({ segment: { ...segment, id: 'two' }, target: { segment: 'two', beat: 0 } });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ segment: 'two', chosen: null }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ segment: 'two', chosen: [] }));
 });
 
 it('되돌려 같은 번호에 아직 나타나지 않은 다른 상자가 오면 그 상자를 고른 것으로 보지 않고, 내용만 고친 상자는 계속 고른다', () => {
@@ -343,46 +343,46 @@ it('되돌려 같은 번호에 아직 나타나지 않은 다른 상자가 오�
 	const late = { ...box, x: 700, appear: 1 };
 	const boxes = (revision: number, ...items: object[]) => h.sync({ revision, segment: { ...segment, props: { boxes: JSON.parse(JSON.stringify(items)) }, beats: [{ at: 1 }] } });
 	boxes(2, box, { ...box, x: 64 }, late);
-	h.tools.choose(1);
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 1, chosen: 1 }));
+	h.tools.choose([1]);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [1], chosen: [1] }));
 	// 새 그림이 오기 전에도 잘못 자르지 않는다
 	h.update({ preview: null });
 	boxes(3, box, late);
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: null }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [] }));
 	h.sync({ preview: h.preview });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
-	h.tools.choose(1);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [] }));
+	h.tools.choose([1]);
 	boxes(4, box, { ...late, x: 710 });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: 1 }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [1] }));
 	// 풀겠다는 뜻은 새 그림을 기다리는 동안에도 받는다
 	h.sync({ preview: null });
 	h.cover.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
 	h.sync({ preview: h.preview });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [] }));
 });
 
 it('새 그림을 기다리는 동안 복제하고 되돌리거나 멈춤점을 옮기고 되돌려도, 같은 번호에 온 숨은 상자를 고르지 않는다', () => {
 	const late = { ...box, x: 700, appear: 1 };
 	const props = (...boxes: object[]): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [{ at: 1 }] });
-	const none = expect.objectContaining({ pick: null, chosen: null });
+	const none = expect.objectContaining({ picks: [], chosen: [] });
 	const h = start();
 	h.sync({ revision: 2, segment: props(box, late) });
-	h.tools.choose(0);
+	h.tools.choose([0]);
 	// 복제한 상자가 그려지기 전에 되돌린다
 	h.sync({ revision: 3, segment: props(box, { ...box, x: 64 }, late), preview: null });
-	h.tools.choose(1);
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: 1 }));
+	h.tools.choose([1]);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [1] }));
 	h.sync({ revision: 4, segment: props(box, late) });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: null }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [] }));
 	h.sync({ preview: h.preview });
 	expect(h.publish).toHaveBeenLastCalledWith(none);
 	// 다 펼친 자리에서 고른 뒤 앞의 멈춤점으로 옮기고, 그 그림이 오기 전에 되돌린다
 	if (!h.preview?.result) throw new Error('그림이 없다');
 	h.sync({ revision: 5, segment: props(box, { ...box, x: 64 }, late), preview: { ...h.preview, result: { ...h.preview.result, progress: 1, seq: 6 } } });
-	h.tools.choose(1);
+	h.tools.choose([1]);
 	h.sync({ preview: null });
 	h.sync({ revision: 6, segment: props(box, late) });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: null }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [] }));
 	h.sync({ preview: h.preview });
 	expect(h.publish).toHaveBeenLastCalledWith(none);
 });
@@ -392,15 +392,15 @@ it('쓰는 버전이 바뀌면 상자 수가 같아도 고른 것을 잊고, 같
 	const at = (used: string, more: object): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify([{ ...box, ...more }])) }, beats: [{ at: 1 }],
 		takes: ['before', 'after'].map((id) => id === used ? { id, name: id, use: true } : { id, name: id, scene: 'free-layout', sceneVersion: 1, seed: 1, props: {}, beats: [] }) });
 	h.sync({ revision: 2, segment: at('after', {}) });
-	h.tools.choose(0);
+	h.tools.choose([0]);
 	h.sync({ revision: 3, segment: at('after', { x: 44 }) });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: 0, chosen: 0 }));
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [0], chosen: [0] }));
 	// 버전 적용을 되돌리거나 다시 한다. 앞 버전의 상자는 아직 나타나지 않았다
 	for (const [revision, used, more] of [[4, 'before', { appear: 1 }], [5, 'after', { x: 44 }]] as const) {
 		h.sync({ revision, segment: at(used, more) });
-		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null }));
-		h.tools.choose(0);
-		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: 0 }));
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [] }));
+		h.tools.choose([0]);
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [0] }));
 	}
 });
 
@@ -411,9 +411,9 @@ it('새 그림을 기다리는 동안에도 고른 상자의 ⌘X와 ⌘D는 넘
 		return event.defaultPrevented;
 	});
 	const props = (...boxes: object[]): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify(boxes)) } });
-	h.tools.choose(0);
+	h.tools.choose([0]);
 	h.sync({ revision: 2, segment: props(box, { ...box, x: 64 }), preview: null });
-	h.tools.choose(1);
+	h.tools.choose([1]);
 	expect(blocked()).toEqual([false, false]);
 	// 편집 자료가 앞서 있으면 아직 맞춰 보지 못했다
 	h.update({ revision: 3 });
@@ -439,13 +439,13 @@ it('되돌려서 고른 번호에 온 상자가 보이지 않으면 그 번호�
 	const props = (...boxes: object[]): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [{ at: 1 }] });
 	const late = { ...box, x: 700, appear: 1 };
 	h.sync({ revision: 2, segment: props(box, { ...box, x: 64 }, late) });
-	h.tools.choose(1);
+	h.tools.choose([1]);
 	h.publish.mockClear();
 	h.sync({ revision: 3, segment: props(box, late), preview: null });
 	expect(h.publish.mock.calls.every(([state]) => state.lost === null)).toBe(true);
 	h.sync({ preview: h.preview });
-	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ pick: null, chosen: null, lost: 1 }));
-	h.tools.choose(null);
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [], lost: 1 }));
+	h.tools.choose([]);
 	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ lost: null }));
 });
 
@@ -458,4 +458,182 @@ it('덮개에서는 잘라 내기와 ⌘D를 받아 막아 구간 단축키로 �
 		expect(event.defaultPrevented).toBe(true);
 	}
 	expect(h.commit).not.toHaveBeenCalled();
+});
+
+describe('여러 상자 고르기', () => {
+	// 누른 자리 (100, 100)에서 화면의 1.25px가 장면의 1px이다. 셋은 가로로 나란하다
+	const row = [{ ...box, rotation: 0, x: 60, y: 60, width: 80 }, { ...box, rotation: 0, x: 260, y: 70, width: 80 }, { ...box, rotation: 0, x: 560, y: 90, width: 80 }];
+	const AT = [0, 250, 625];
+	const props = (...boxes: object[]): EditorView['segment'] => ({ ...segment, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [{ at: 1 }] });
+	function open(boxes: object[] = row) {
+		const h = start();
+		h.sync({ revision: 2, segment: props(...boxes) });
+		const press = (at: number, more: MouseEventInit = {}, by = 0) => {
+			h.pointer('pointerdown', at, 1, undefined, more);
+			if (by) h.pointer('pointermove', at + by, 1, undefined, more);
+			h.pointer('pointerup', at + by, 1, undefined, more);
+		};
+		const key = (key: string, more: KeyboardEventInit = {}) => {
+			const event = new KeyboardEvent('keydown', { key, cancelable: true, ...more });
+			h.cover.dispatchEvent(event);
+			return event;
+		};
+		/** 지금 그린 마지막 자리를 그렸다고 답한다 */
+		const drawn = () => h.reply({ ...stamp, type: 'free-layout-drawn', batch: layout.batch, serial: h.commands.at(-1)?.serial });
+		const picks = () => h.publish.mock.lastCall?.[0].picks;
+		return { ...h, press, key, drawn, picks };
+	}
+
+	it('Shift를 누른 채 누르면 하나씩 더하고 빼며, 여럿을 고르면 손잡이를 거둔다', () => {
+		const h = open();
+		h.press(AT[0]);
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0], handles: true });
+		h.press(AT[2], { shiftKey: true });
+		h.press(AT[1], { shiftKey: true });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 2, 1], handles: false });
+		h.press(AT[2], { shiftKey: true });
+		expect(h.picks()).toEqual([0, 1]);
+		// 빈 곳을 Shift와 함께 눌러도 고른 것을 잃지 않고, 그냥 누르면 푼다
+		h.press(450, { shiftKey: true });
+		expect(h.picks()).toEqual([0, 1]);
+		h.press(450);
+		expect(h.picks()).toEqual([]);
+		expect(h.commit).not.toHaveBeenCalled();
+	});
+	it('여러 개 고르기를 켜면 손가락으로 누를 때마다 더하고 뺀다. 떨린 손은 옮기지 않고, Escape는 고르기도 끝낸다', () => {
+		const h = open();
+		h.tools.gather();
+		h.press(AT[0]);
+		h.press(AT[1], {}, 8);
+		expect(h.picks()).toEqual([0, 1]);
+		h.press(AT[0], {}, 8);
+		expect(h.picks()).toEqual([1]);
+		expect(h.commands.at(-1)).toMatchObject({ handles: false });
+		expect(h.commit).not.toHaveBeenCalled();
+		h.key('Escape');
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], several: false }));
+	});
+	it('고른 것 하나를 끌면 모두 사이를 지키며 한 번에 옮기고, 끌지 않고 떼면 그것만 고른다', () => {
+		const h = open();
+		h.tools.choose([0, 1]);
+		h.press(AT[1], {}, 50);
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 1], rects: [{ x: 100, y: 60 }, { x: 300, y: 70 }] });
+		expect(h.commit).not.toHaveBeenCalled();
+		h.drawn();
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setProps', id: 'one', props: { boxes: [{ ...row[0], x: 100 }, { ...row[1], x: 300 }, row[2]] } });
+		expect(h.picks()).toEqual([0, 1]);
+		h.press(AT[0]);
+		expect(h.picks()).toEqual([0]);
+		expect(h.commit).toHaveBeenCalledOnce();
+	});
+	it.each(['Escape', 'blur', 'pointercancel'])('끌던 여럿과 둘러 고르던 손은 %s에서 누르기 전으로 돌아간다', (way) => {
+		const h = open();
+		const stop = () => way === 'Escape' ? h.key('Escape') : way === 'blur' ? h.cover.blur() : h.pointer(way);
+		h.cover.focus();
+		h.tools.choose([0, 2]);
+		h.pointer('pointerdown', AT[0]);
+		h.pointer('pointermove', AT[0] + 60);
+		stop();
+		h.pointer('pointerup', AT[0] + 60);
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 2], rects: null });
+		h.cover.focus();
+		h.pointer('pointerdown', 450);
+		h.pointer('pointermove', -150);
+		stop();
+		h.pointer('pointerup', -150);
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 2], area: null });
+		expect(h.commit).not.toHaveBeenCalled();
+	});
+	it('빈 곳에서 끌면 다 든 상자만 고르고, Shift를 누르면 앞에 고른 것에 더한다', () => {
+		const h = open();
+		h.pointer('pointerdown', 450, 1, undefined, { clientY: 60 });
+		h.pointer('pointermove', 200, 1, undefined, { clientY: 300 });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [1], area: { width: 200, height: 192 } });
+		// 왼쪽 상자는 반만 들었다
+		h.pointer('pointermove', 0, 1, undefined, { clientY: 300 });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [1] });
+		h.pointer('pointerup', -80, 1, undefined, { clientY: 300 });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 1], area: null });
+		h.pointer('pointerdown', 750, 1, undefined, { clientY: 60, shiftKey: true });
+		h.pointer('pointerup', 500, 1, undefined, { clientY: 400, shiftKey: true });
+		expect(h.picks()).toEqual([0, 1, 2]);
+		expect(h.commit).not.toHaveBeenCalled();
+	});
+	it('키보드로 하나를 건너뛰고 더하며, 방향키는 모두 옮기고 크기는 바꾸지 않는다', () => {
+		const h = open();
+		h.key('Enter');
+		h.key('Enter', { shiftKey: true });
+		expect(h.picks()).toEqual([2, 1]);
+		h.key(' ', { shiftKey: true });
+		expect(h.picks()).toEqual([2]);
+		h.key('Enter', { shiftKey: true });
+		expect(h.picks()).toEqual([2, 0]);
+		h.key(' ', { shiftKey: true });
+		h.key(' ', { shiftKey: true });
+		expect(h.picks()).toEqual([2, 0]);
+		expect(h.key('ArrowRight', { altKey: true }).defaultPrevented).toBe(true);
+		expect(h.commit).not.toHaveBeenCalled();
+		h.key('ArrowDown', { shiftKey: true });
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ props: { boxes: [{ ...row[0], y: 70 }, row[1], { ...row[2], y: 100 }] } }));
+		h.key('Escape');
+		expect(h.picks()).toEqual([]);
+	});
+	it('정렬과 간격은 고른 것만 연산 하나로 옮기고, 새 그림이 오기 전에 이어 눌러도 앞의 결과에서 셈한다', () => {
+		const h = open([...row, { ...box, x: 5, y: 400 }]);
+		h.tools.choose([2, 0, 1]);
+		h.commit.mockImplementationOnce(() => true);
+		h.tools.align('top', 'picks');
+		const level = row.map((one) => ({ ...one, y: 60 }));
+		const rest = { ...box, x: 5, y: 400 };
+		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [...level, rest] } });
+		h.sync({ revision: 3, segment: props(...level, rest), preview: null });
+		expect(h.picks()).toEqual([2, 0, 1]);
+		h.tools.distribute('x');
+		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes: [level[0], { ...level[1], x: 310 }, level[2], rest] } });
+		expect(h.commit).toHaveBeenCalledTimes(2);
+	});
+	it('자리가 모자라면 까닭을 알리고 옮기지 않으며, 이미 맞았으면 저장하지 않는다', () => {
+		const tight = row.map((one, i) => ({ ...one, x: 40 + i * 60 }));
+		const h = open(tight);
+		h.tools.choose([0, 1, 2]);
+		h.tools.distribute('x');
+		expect(h.notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('가로로 40px'));
+		h.tools.align('left', 'slide');
+		expect(h.commit).toHaveBeenCalledOnce();
+		h.commit.mockClear();
+		h.sync({ revision: 3, segment: props(...tight.map((one) => ({ ...one, x: 0 }))) });
+		h.tools.align('left', 'slide');
+		expect(h.commit).not.toHaveBeenCalled();
+	});
+	it('고른 여럿을 한 번에 지우고 뺀 번호를 함께 넘긴다. 앞뒤 순서는 바꾸지 않는다', () => {
+		const h = open();
+		h.tools.choose([2, 0]);
+		h.tools.layer(1);
+		expect(h.commit).not.toHaveBeenCalled();
+		h.key('Delete');
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setProps', id: 'one', props: { boxes: [row[1]] }, list: { at: '/boxes', remove: [0, 2] } });
+		expect(h.picks()).toEqual([]);
+	});
+	it('목록이 바뀌면 같은 상자라고 할 수 있는 것만 고른 채로 두고, 보이지 않게 된 상자는 함께 옮기지 않게 놓는다', () => {
+		const h = open();
+		h.tools.choose([0, 1, 2]);
+		// 가운데 상자를 지웠다. 마지막 상자는 번호가 바뀌어 놓는다
+		h.sync({ revision: 3, segment: props(row[0], row[2]) });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [0], chosen: [0], lost: 2 }));
+		h.sync({ revision: 4, segment: props(row[0], row[2], { ...row[1], appear: 1 }) });
+		if (!h.preview?.result) throw new Error('그림이 없다');
+		h.sync({ preview: { ...h.preview, result: { ...h.preview.result, progress: 1, seq: 6 } } });
+		h.tools.choose([0, 2]);
+		expect(h.picks()).toEqual([0, 2]);
+		h.sync({ preview: { ...h.preview, result: { ...h.preview.result, progress: 0, seq: 7 } } });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [0], chosen: [0] }));
+	});
+	it('누르는 사이에 다시 그려도 새 그림에서 앞에 고른 것에 더한다', () => {
+		const h = open();
+		h.tools.choose([0]);
+		h.pointer('pointerdown', AT[1], 1, undefined, { shiftKey: true });
+		h.sync({ revision: 3, segment: props(...row), preview: null });
+		h.sync({ preview: h.preview });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 1], rects: null });
+	});
 });

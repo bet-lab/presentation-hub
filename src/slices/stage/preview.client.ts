@@ -134,15 +134,16 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		const { request, layout, segment } = drawn;
 		const input = sceneInputJson(segment.input.withProps(segment.props));
 		const boxes = input.props.boxes;
-		const { pick, rect, grid } = command;
+		const { picks, rects, grid, handles, area } = command;
 		if (!Array.isArray(boxes)) return false;
-		if (pick !== null) {
+		for (const pick of picks) {
 			const box: unknown = boxes[pick];
 			if (!box || typeof box !== 'object' || !('appear' in box) || typeof box.appear !== 'number' || input.progress < box.appear) return false;
 		}
-		const props = pick === null && !grid ? input.props : {
-			...input.props, boxes: rect ? boxes.map((box, i) => i === pick ? { ...box, ...rect } : box) : boxes,
-			[Symbol.for('presentation-hub.free-layout-tool')]: { pick, grid, scale: layout.s * segment.placed.frame.within.scale.value, serial: command.serial }
+		const put = new Map(rects?.map((rect, at) => [picks[at], rect]));
+		const props = !picks.length && !grid && !area ? input.props : {
+			...input.props, boxes: rects ? boxes.map((box, i) => put.has(i) ? { ...box, ...put.get(i) } : box) : boxes,
+			[Symbol.for('presentation-hub.free-layout-tool')]: { picks, grid, handles, area, scale: layout.s * segment.placed.frame.within.scale.value, serial: command.serial }
 		};
 		// 자유 배치의 update는 기하 변경에 매체를 다시 열지 않고 Svelte DOM을 동기로 맞춘다.
 		const { mounted } = segment.placed;

@@ -3,23 +3,26 @@ import * as v from 'valibot';
 const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
 const coordinate = v.pipe(v.number(), v.finite());
 const length = v.pipe(coordinate, v.gtValue(0));
+const side = v.pipe(coordinate, v.minValue(0));
 const command = v.strictObject({
 	type: v.literal('free-layout-tool'),
 	generation: v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/)),
 	document: v.pipe(v.string(), v.regex(/^[a-f0-9]{32}$/)),
 	segment: v.pipe(v.string(), v.nonEmpty()), seq: positive, load: positive, batch: positive, serial: positive,
-	pick: v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
-	rect: v.nullable(v.strictObject({ x: coordinate, y: coordinate, width: length, height: length })),
-	grid: v.boolean()
+	picks: v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
+	rects: v.nullable(v.array(v.strictObject({ x: coordinate, y: coordinate, width: length, height: length }))),
+	grid: v.boolean(), handles: v.boolean(),
+	area: v.nullable(v.strictObject({ x: coordinate, y: coordinate, width: side, height: side }))
 });
 export type LayoutCommandJson = v.InferOutput<typeof command>;
-export type LayoutReceiptJson = Omit<LayoutCommandJson, 'type' | 'pick' | 'grid' | 'rect'> & { type: 'free-layout-drawn' };
+export type LayoutReceiptJson = Omit<LayoutCommandJson, 'type' | 'picks' | 'rects' | 'grid' | 'handles' | 'area'> & { type: 'free-layout-drawn' };
 
 export function readLayoutCommand(data: unknown): LayoutCommandJson | null {
 	if (!data || typeof data !== 'object' || !('type' in data) || data.type !== 'free-layout-tool') return null;
 	const read = v.safeParse(command, data);
-	if (!read.success || read.output.load > read.output.seq || (read.output.pick === null && read.output.rect)) return null;
-	return read.output;
+	if (!read.success) return null;
+	const { load, seq, picks, rects } = read.output;
+	return load > seq || new Set(picks).size !== picks.length || (rects && rects.length !== picks.length) ? null : read.output;
 }
 
 export function layoutReceipt({ generation, document, segment, seq, load, batch, serial }: LayoutCommandJson): LayoutReceiptJson {

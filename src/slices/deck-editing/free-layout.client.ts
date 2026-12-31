@@ -6,7 +6,7 @@ export type Box = Rect & JsonObject & { rotation: number; appear: number; kind: 
 export type Point = { x: number; y: number };
 const directions = { nw: [-1, -1], ne: [1, -1], se: [1, 1], sw: [-1, 1] } as const;
 export type Corner = keyof typeof directions;
-type Drawing = { box: Box; index: number };
+export type Drawing = { box: Box; index: number };
 export type Hit = { index: number; corner: Corner | null };
 const order = Object.keys(directions).filter((key): key is Corner => key in directions);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
@@ -49,6 +49,35 @@ export function corners(box: Box) {
 		return { x: box.x + box.width / 2 + p.x, y: box.y + box.height / 2 + p.y };
 	}
 	return { nw: corner('nw'), ne: corner('ne'), se: corner('se'), sw: corner('sw') };
+}
+
+export type Axis = 'x' | 'y';
+export type Span = { low: number; high: number };
+
+/** 값들을 모두 품는 범위 */
+export const spanOf = (spans: readonly Span[]): Span =>
+	({ low: Math.min(...spans.map(({ low }) => low)), high: Math.max(...spans.map(({ high }) => high)) });
+
+/** 돌린 뒤 보이는 외곽 */
+export function outline(box: Box): Record<Axis, Span> {
+	const points = Object.values(corners(box));
+	const along = (axis: Axis) => spanOf(points.map((point) => ({ low: point[axis], high: point[axis] })));
+	return { x: along('x'), y: along('y') };
+}
+
+/** 셈에서 생긴 소수점 찌꺼기를 저장하지 않는다 */
+const tidy = (value: number) => Math.round(value * 1e4) / 1e4 || 0;
+
+/** 한 축으로 옮긴 자리. 옮길 거리가 찌꺼기뿐이면 적힌 값을 그대로 둔다 */
+export const moved = ({ x, y }: Point, axis: Axis, by: number): Point =>
+	Math.abs(by) < 1e-6 ? { x, y } : { x, y, [axis]: tidy((axis === 'x' ? x : y) + by) };
+
+/** 외곽이 그 안에 모두 든 상자의 번호 */
+export function boxesIn(shown: Drawing[], { x, y, width, height }: Rect): number[] {
+	return shown.flatMap(({ box, index }) => {
+		const seen = outline(box);
+		return seen.x.low >= x && seen.x.high <= x + width && seen.y.low >= y && seen.y.high <= y + height ? [index] : [];
+	});
 }
 
 /** 선택 손잡이가 우선이다. 작은 상자에서 여러 손잡이가 닿으면 가장 가까운 것을 쓴다. */
@@ -136,4 +165,21 @@ export function dragBox(box: Box, corner: Corner | null, delta: Point, grid: boo
 	const h = Math.max(1, snap(height + local.y * v));
 	const center = rotate({ x: (w - width) * u / 2, y: (h - height) * v / 2 }, rotation);
 	return { x: x + (width - w) / 2 + center.x, y: y + (height - h) / 2 + center.y, width: w, height: h };
+}
+
+/** 여러 상자를 사이를 지키며 함께 옮긴다. 격자에는 잡은 상자를 맞추고, 하나라도 화면 끝에 닿으면 모두 멈춘다. */
+export function moveBoxes(boxes: readonly Box[], lead: Box, delta: Point, grid: boolean, canvas: { w: number; h: number }): Rect[] {
+	if (boxes.length === 1) return [dragBox(boxes[0], null, delta, grid, canvas)];
+	const shift = (axis: Axis) => {
+		const by = delta[axis];
+		if (!by) return 0;
+		const rooms = boxes.map((box) => {
+			const at = box[axis], end = axis === 'x' ? canvas.w - box.width : canvas.h - box.height;
+			return { low: Math.min(0, end - at, -at), high: Math.max(0, end - at, -at) };
+		});
+		const to = grid ? Math.round((lead[axis] + by) / 8) * 8 - lead[axis] : by;
+		return clamp(to, Math.max(...rooms.map(({ low }) => low)), Math.min(...rooms.map(({ high }) => high)));
+	};
+	const x = shift('x'), y = shift('y');
+	return boxes.map((box) => ({ ...moved(moved(box, 'x', x), 'y', y), width: box.width, height: box.height }));
 }

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type JsonObject, type SegmentJson } from './format.wire.ts';
-import { duplicateBoxes, pasteBoxes, readBoxes, removeBox } from './free-layout-boxes.client.ts';
+import { duplicateBoxes, pasteBoxes, readBoxes, removeBoxes } from './free-layout-boxes.client.ts';
 import { corners, isBox } from './free-layout.client.ts';
 import { changeProp } from './inspector.client.ts';
 import type { FieldJson } from './ports.ts';
@@ -160,6 +160,31 @@ describe('상자 복제', () => {
 });
 
 describe('상자 담기와 붙이기', () => {
+	it('여럿을 고르면 ⌘D, ⌘C, ⌘X가 고른 것 모두에 걸리고, 남은 상자의 덧씌운 값은 제 상자를 따라간다', async () => {
+		const row = [text({ text: '하나' }), text({ x: 300, text: '둘' }), text({ x: 500, text: '셋' }), text({ x: 700, text: '넷' })];
+		const deck = deckOf([free('a', row, { adjust: [{ at: '/boxes/0/text', size: 40 }, { at: '/boxes/1/text', size: 20 }, { at: '/boxes/3/text', size: 30 }] }), free('b', [])]);
+		const { list, segment, press, fire, go, state, session } = await open(deck);
+		// 나중에 고른 것이 앞에 있어도 무대에서 앞뒤로 놓인 차례를 지킨다
+		go('a', 2, 0);
+		press();
+		expect(list('a').map(({ text }) => text)).toEqual(['하나', '둘', '셋', '하나', '셋', '넷']);
+		expect(state.picked).toEqual([3, 4]);
+		expect(session.step('undo')).toBe(true);
+		go('a', 2, 0);
+		const held = fire('copy');
+		expect(list('a')).toHaveLength(4);
+		fire('cut');
+		expect(list('a')).toEqual([row[1], row[3]]);
+		expect(segment('a').adjust).toEqual([{ at: '/boxes/0/text', size: 20 }, { at: '/boxes/1/text', size: 30 }]);
+		expect(state.picked).toEqual([]);
+		go('b');
+		fire('paste', held);
+		await vi.waitFor(() => expect(list('b')).toEqual([row[0], row[2]]));
+		expect(state.picked).toEqual([0, 1]);
+		expect(session.step('undo')).toBe(true);
+		expect(session.step('undo')).toBe(true);
+		expect(session.now()).toEqual(JSON.parse(formatDeck(deck)));
+	});
 	it('다른 자유 배치 구간의 같은 자리에 맨 위로 붙이고, 같은 구간이면 비켜 놓는다', async () => {
 		const { fire, go, list, segment, state, session, clipped } = await open(deckOf([
 			free('a', [text({ appear: 2 }), image], { beats: [{ at: 0.5 }, { at: 1 }], adjust: [{ at: '/boxes/0/text', size: 40 }] }), free('b', [text({ text: '밑' })])
@@ -311,7 +336,7 @@ describe('버전이 여럿인 구간의 상자', () => {
 		['붙여넣기', (h) => { h.go('a', 0); const clip = readBoxes(h.fire('copy'), h.actions.current()); if (clip && typeof clip !== 'string') pasteBoxes(h.part(), clip, 'a'); }],
 		['잘라내기', (h) => { h.go('a', 0); h.fire('cut'); }],
 		['맨 앞에 추가', (h) => { h.go('a'); changeProp(h.part(), ['boxes'], [text({ text: '새 글' }), ...two], false, { insert: 0 }); }],
-		['삭제', (h) => { h.go('a'); removeBox(h.part(), 0); }],
+		['삭제', (h) => { h.go('a'); removeBoxes(h.part(), [0]); }],
 		['순서 변경', (h) => { h.go('a'); changeProp(h.part(), ['boxes'], two.toReversed(), false, { move: [0, 1] }); }]
 	])('%s: 목록이 함께 바뀐 버전에는 덧씌운 값과 강조, 링크도 똑같이 적고, 목록이 다른 버전은 그대로 둔다', async (_, change) => {
 		const h = await open(many());

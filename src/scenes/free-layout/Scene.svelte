@@ -27,7 +27,7 @@
 			data-object-from="/boxes/{index}"
 			data-object-상자={box.kind === 'text' || box.kind === 'shape' ? index + 1 : undefined}
 			data-object-모양={box.kind === 'shape' ? box.shape : undefined}
-			data-layout-serial={tool?.pick === index ? tool.serial : undefined}
+			data-layout-serial={tool?.picks.includes(index) ? tool.serial : undefined}
 			data-kind={box.kind}
 			data-progress-part={box.appear > 0 && box.kind !== 'video' ? `box-${index}` : undefined}
 			hidden={!visible}

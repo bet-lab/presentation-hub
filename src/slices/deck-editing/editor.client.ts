@@ -168,5 +168,5 @@ export type EditorPart = {
 export const savedTag = async (actions: EditorActions, signal: AbortSignal): Promise<string | null> =>
 	await actions.saved(signal) ? actions.current().savedTag : null;
 
-/** 자유 배치 무대와 속성의 상자 목록이 함께 고른 상자. 다른 구간에서 고른 것은 쓰지 않는다. */
-export type BoxPick = { segment: string; index: number; by: 'stage' | 'list' };
+/** 자유 배치 무대와 속성의 상자 목록이 함께 고른 상자. index가 속성에 열린 것이고, others는 함께 고른 나머지다. 다른 구간에서 고른 것은 쓰지 않는다. */
+export type BoxPick = { segment: string; index: number; others?: readonly number[]; by: 'stage' | 'list' };

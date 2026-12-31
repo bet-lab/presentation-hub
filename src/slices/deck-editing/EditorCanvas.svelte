@@ -82,23 +82,25 @@
 		const at = rows.findIndex((row) => row.id === (candidate ?? take));
 		if (rows.length) choose(rows[(at + step + rows.length) % rows.length].id);
 	}
-	/** 자유 배치에서 상자 도구가 고른 상자 */
+	/** 자유 배치에서 상자 도구가 마지막에 고른 상자 */
 	let box = $state<number | null>(null);
 	/** 지금 자리에 보이지 않는 것까지 고른 상자 */
-	let held = $state.raw<{ segment: string; index: number } | null>(null);
+	let held = $state.raw<{ segment: string; indexes: readonly number[] } | null>(null);
 
 	/**
 	 * 고른 번호가 가리키던 버전과 목록. 버전이 바뀌거나, 상자 도구가 내려가 있거나 다른 슬라이드를 보는 사이에 목록이 바뀌었으면 번호를 버린다.
 	 * 남겨 두면 도구가 다시 뜰 때 그 번호에 온 다른 상자를 고른다. 도구가 보고 있는 동안의 변화는 도구가 맞춰 본다.
 	 */
-	let known: { picked: BoxPick; owner: string; items: JsonValue[]; tools: boolean } | null = null;
+	let known: { picked: BoxPick; indexes: readonly number[]; owner: string; items: JsonValue[]; tools: boolean } | null = null;
 	$effect.pre(() => {
 		const now = picked;
 		const home = view.deck.segments.find(({ id }) => id === now?.segment) ?? null;
 		const items = Array.isArray(home?.props.boxes) ? home.props.boxes : [];
 		const owner = lookOwner(home), tools = !candidate && !blocked && !running && segment?.id === now?.segment;
-		const other = now && known?.picked === now && (known.owner !== owner || (!(known.tools && tools) && !sameItem(known.items, items, now.index)));
-		known = now && !other ? { picked: now, owner, items, tools } : null;
+		const other = now && known?.picked === now && (known.owner !== owner ||
+			(!(known.tools && tools) && ![now.index, ...known.indexes].every((index) => sameItem(known?.items ?? [], items, index))));
+		const kept = untrack(() => held);
+		known = now && !other ? { picked: now, indexes: kept?.segment === now.segment ? kept.indexes : [], owner, items, tools } : null;
 		if (other) picked = held = null;
 	});
 
@@ -122,7 +124,9 @@
 	});
 
 	$effect(() => {
-		const next = view, paused = !!candidate || blocked || scrubbing || running || !!view.peek, chosen = box;
+		const next = view, paused = !!candidate || blocked || scrubbing || running || !!view.peek;
+		// 글꼴과 크기는 한 상자의 것이라, 여럿을 골랐으면 고른 요소로 열지 않는다
+		const chosen = held && held.indexes.length > 1 ? null : box;
 		untrack(() => tool.sync(next, paused, chosen));
 	});
 
@@ -138,18 +142,18 @@
 		choose: (index) => chooseBoxes([index])
 	}));
 	onDestroy(pictures.dispose);
-	/** 무대나 속성의 목록에서 고른 상자. 지금은 하나씩 고른다. 지난 판을 보는 동안에는 없다 */
+	/** 무대나 속성의 목록에서 고른 상자들. 지난 판을 보는 동안에는 없다 */
 	export function pickedBoxes() {
 		const boxes = segment?.scene === 'free-layout' && !view.peek ? segment.props.boxes : null;
-		return held && held.segment === segment?.id && Array.isArray(boxes) && held.index < boxes.length ? [held.index] : [];
+		return held && held.segment === segment?.id && Array.isArray(boxes) ? held.indexes.filter((index) => index < boxes.length) : [];
 	}
 	/** 상자 도구가 입력을 놓은 동안 무엇을 끝내야 상자를 고칠 수 있는지 */
 	export const boxesLocked = () => pins.active ? '요청을 보내거나 취소한 뒤' : interactive ? '직접 조작을 끝낸 뒤' : candidate ? '버전 미리보기를 끝낸 뒤' : '';
-	/** 새로 놓은 상자를 무대와 속성에서 고른다. 여러 개면 맨 위의 것이다 */
+	/** 새로 놓은 상자들을 무대에서 고르고, 속성에는 맨 위의 것을 연다 */
 	export function chooseBoxes(indexes: number[]) {
 		const index = indexes.at(-1);
 		if (index === undefined) layoutTools?.clear();
-		else if (segment) picked = { segment: segment.id, index, by: 'list' };
+		else if (segment) picked = { segment: segment.id, index, others: indexes.slice(0, -1), by: 'list' };
 	}
 	/** 붙여넣은 그림 파일을 넣는다. 넣을 수 없으면 까닭을 알린다 */
 	export const addPictures = (files: File[]) => pictures.put(files);

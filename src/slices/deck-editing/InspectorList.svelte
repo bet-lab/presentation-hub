@@ -43,6 +43,7 @@
 	const boxes = $derived(view.segment?.scene === 'free-layout' && name === 'boxes');
 	const shared = $derived(boxes && context.picked?.segment === view.segment?.id ? context.picked?.index : undefined);
 	const index = $derived(Math.min(shared ?? selected, items.length - 1));
+	const together = $derived(shared === undefined ? 0 : (context.picked?.others?.length ?? 0) + 1);
 	// 고른 상자가 되돌리기로 없어져 무대도 놓았으면 그 번호의 다른 상자를 열어 두지 않고 바로 아래 상자로 돌아간다.
 	let opened = untrack(() => shared);
 	$effect.pre(() => {
@@ -302,6 +303,7 @@
 			<p class="font-medium">{label} 목록이 비어 있습니다.</p>
 			{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
 		{/if}
+		{#if together > 1}<p class="text-2xs text-muted-foreground">무대에서 {together}개를 골랐습니다. 아래 단추와 칸은 위에 적힌 상자 하나만 고칩니다.</p>{/if}
 		<div class="flex flex-wrap gap-1 [@media(hover:none)]:gap-x-0.75">
 			<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
 			<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
