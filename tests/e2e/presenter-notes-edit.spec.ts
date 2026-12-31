@@ -1,5 +1,5 @@
 /** 실제 발표 창, 발표자 보기, 저장 API, 독립된 예제 Git을 함께 대조한다. */
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Response } from '@playwright/test';
 import { putDeck } from '../helpers/decks.ts';
 import { source, tag, test } from '../helpers/editor-save.ts';
 
@@ -21,8 +21,11 @@ async function open(stage: Page, base: string, query = '', at = 1) {
 	return view;
 }
 
+/** 저장 전에 청한 그림은 저장한 뒤에 409 로 늦게 올 수 있다. 화면이 새 비교값으로 다시 받은 답을 본다 */
+const picture = (response: Response) => response.url().includes('/thumbnails/') && response.status() !== 409;
+
 async function overviewImage(view: Page) {
-	const [response] = await Promise.all([view.waitForResponse('**/thumbnails/*', saved), view.keyboard.press('o')]);
+	const [response] = await Promise.all([view.waitForResponse(picture, saved), view.keyboard.press('o')]);
 	expect(response.status()).toBe(200);
 	await expect(view.locator('.ph-overview img').first()).toBeVisible(saved);
 	await view.keyboard.press('Escape');
