@@ -1,4 +1,5 @@
 // 그림이 화면의 위나 아래 끝까지 찬 구간을 목록과 같은 작은 그림에서 찾는다. 그런 구간을 만든 모양 그대로 가운데에 놓으면 끊긴 자리가 보인다.
+import { outputDeck } from './output.client.ts';
 import type { EditorView } from './editor.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { isStale, readPictures, segmentRows } from './segment-list.client.ts';
@@ -88,7 +89,7 @@ export async function edgeSegments(
 	view: EditorView, options: { ids: readonly string[]; signal: AbortSignal; progress(done: number, total: number): void },
 	{ request = fetch, read = readPixels }: Tools = {}
 ): Promise<{ complete: boolean; changed: boolean; ids: string[] }> {
-	const { rows, count } = segmentRows(view);
+	const { rows, count } = segmentRows({ deck: outputDeck(view.deck), generation: view.generation });
 	const stops = rows.filter((row) => options.ids.includes(row.id) && !row.missing).flatMap(({ id, first, segment }) =>
 		Array.from({ length: 1 + segment.beats.length }, (_, beat) => ({ id, segment, index: first + beat })));
 	const halt = new AbortController();

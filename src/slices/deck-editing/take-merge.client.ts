@@ -80,7 +80,7 @@ export function splitTake(
 	if (segments.some((row) => row.id === newId)) return { refused: 'repeated', segment: newId };
 	const scene = sceneOf(wanted.at === undefined ? { scene: wanted.scene } : { scene: wanted.scene, at: wanted.at });
 	if (scene === null) return { refused: 'undrawable', segment: id };
-	const alone = written({ id: newId, section: home.section, ...lookOf(wanted), scene, take: take === newId ? undefined : take });
+	const alone = written({ id: newId, section: home.section, skip: home.skip, ...lookOf(wanted), scene, take: take === newId ? undefined : take });
 	return [...segments.slice(0, at), withTakes(home, home.takes.filter((row) => row !== wanted)), alone, ...segments.slice(at + 1)];
 }
 

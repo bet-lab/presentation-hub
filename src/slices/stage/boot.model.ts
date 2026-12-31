@@ -1,4 +1,4 @@
-import type { DeckId, DeckInput, DeckScreen, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine, RequestPictures } from './boot.values.ts';
+import type { DeckId, DeckInput, DeckScreen, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine, RequestPictures, SourceStops } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
 import type { BakedScenes, SceneLibrary, ThemeLibrary } from './deck.model.ts';
 import type { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -50,7 +50,8 @@ export class DeckReferences {
 	declare private readonly nominal: void;
 	constructor(
 		readonly deck: ReferenceLine,
-		readonly slides: readonly SlideReference[]
+		readonly slides: readonly SlideReference[],
+		readonly sourceStops: SourceStops | null = null
 	) {}
 }
 

@@ -20,7 +20,7 @@ const segment = v.looseObject({
 	enter: v.exactOptional(v.looseObject({ kind: text, dur: v.exactOptional(v.number()), ease: v.exactOptional(text) })),
 	part: v.exactOptional(text), notes: v.exactOptional(text), source: v.exactOptional(text), pageFrame: v.exactOptional(v.boolean()),
 	canvas: v.exactOptional(canvas), adjust: v.exactOptional(v.array(adjust)),
-	section: v.exactOptional(text), take: v.exactOptional(text),
+	skip: v.exactOptional(v.literal(true)), section: v.exactOptional(text), take: v.exactOptional(text),
 	links: v.exactOptional(v.array(v.object({
 		at: text, text: v.exactOptional(text), tag: v.exactOptional(text), of: v.exactOptional(v.number()),
 		to: v.exactOptional(v.union([v.object({ segment: text }), v.object({ url: text })]))
@@ -32,7 +32,7 @@ const segment = v.looseObject({
 	takes: v.exactOptional(v.array(v.object({ id: text, name: text, use: v.exactOptional(v.literal(true)) })))
 });
 const side = v.object({ number: count, first: count, count, segment, picture: v.exactOptional(v.pipe(text, v.regex(/^[a-f0-9]{64}$/))) });
-const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes', 'section', 'links', 'marks']);
+const cause = v.picklist(['props', 'scene', 'code', 'theme', 'adjust', 'canvas', 'beats', 'enter', 'source', 'pageFrame', 'notes', 'takes', 'skip', 'section', 'links', 'marks']);
 const change = v.object({
 	id: text, kind: v.picklist(['changed', 'added', 'removed', 'moved']), moved: v.boolean(), causes: v.array(cause),
 	both: v.boolean(), behind: v.boolean(), now: v.nullable(side), next: v.nullable(side)
@@ -98,7 +98,7 @@ export function readVersion(raw: unknown) {
 	return last?.tag ? last.commit : null;
 }
 /** 덱의 한 판을 지금 장면으로 연 것이다. dropped는 읽을 수 없어 뺀 구간이고, 정지 자리의 번호는 뺀 뒤에 센다. */
-export const readStops = (raw: unknown) => read(v.object({ generation: v.pipe(text, v.nonEmpty()), dropped: v.array(text) }), raw);
+export const readStops = (raw: unknown) => read(v.object({ generation: v.pipe(text, v.nonEmpty()), dropped: v.array(text), sourceStops: v.exactOptional(v.array(count)) }), raw);
 
 const font = v.object({ font: v.exactOptional(text), weight: v.exactOptional(v.number()) });
 const fullDeck = v.object({

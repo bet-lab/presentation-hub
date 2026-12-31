@@ -10,6 +10,7 @@ export type ClearanceStopJson = { segment: number; stop: number } & (
 export type DeckCheckJson = {
 	deck: string;
 	segments: number;
+	excluded?: number;
 	stops: number;
 	drawn: number;
 	clearance: ClearanceStopJson[];
@@ -75,11 +76,12 @@ const byPlace = (a: DeckFindingJson, b: DeckFindingJson): number =>
 	(a.segment ?? -1) - (b.segment ?? -1) || Number(a.level === 'warning') - Number(b.level === 'warning') || stopOrder(a) - stopOrder(b);
 
 export function deckCheckJson(o: {
-	deck: string; segments: readonly SegmentNameJson[]; stops: number; drawn: number; clearance: ClearanceStopJson[]; findings: readonly DeckFindingJson[];
+	deck: string; segments: readonly SegmentNameJson[]; excluded?: number; stops: number; drawn: number; clearance: ClearanceStopJson[]; findings: readonly DeckFindingJson[];
 }): DeckCheckJson {
 	return {
 		deck: o.deck,
 		segments: o.segments.length,
+		...(o.excluded && { excluded: o.excluded }),
 		stops: o.stops,
 		drawn: o.drawn,
 		clearance: o.clearance,
@@ -110,7 +112,7 @@ export function deckCheckText(report: DeckCheckJson): string[] {
 	const count = (level: 'error' | 'warning') => report.issues.filter((issue) => issue.level === level).length;
 	return [
 		[
-			`덱 ${report.deck}`, `구간 ${report.segments}개`, `정지 자리 ${report.stops}개`,
+			`덱 ${report.deck}`, `구간 ${report.segments}개`, ...(report.excluded ? [`제외 ${report.excluded}개`] : []), `정지 자리 ${report.stops}개`,
 			...(report.drawn < report.stops ? [`그려 본 정지 자리 ${report.drawn}개`] : [])
 		].join(' · '),
 		...report.issues.map((issue) => [

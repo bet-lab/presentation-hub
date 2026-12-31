@@ -1,6 +1,7 @@
 /** 고르기 화면이 버전마다 트는 것. 덱 전체를 그 버전으로 바꿔 틀므로 앞뒤 슬라이드와 이어지는 움직임까지 견준다. */
 import type { EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson, type TakeJson } from './format.wire.ts';
+import { previewDeckFor } from './output.client.ts';
 import { sceneIn, undrawable } from './take-view.client.ts';
 import { deckWithTake, withoutTakes } from './takes.client.ts';
 
@@ -50,7 +51,8 @@ export function previewFilm({ deck, generation }: Pick<EditorView, 'deck' | 'gen
 	if (!take || take.use || undrawable({ deck, generation }, segment, take)) return null;
 	const made = deckWithTake(deck, segment.id, id, { sceneOf: sceneIn(generation), commit: null });
 	if ('refused' in made) return null;
-	return { deck: steady(made), take, ...placeIn(made, segment.id) };
+	const shown = previewDeckFor(made, segment.id);
+	return { deck: steady(shown), take, ...placeIn(shown, segment.id) };
 }
 
 type Playing = { text: string; deck: DeckJson; key: string; reel: number };
@@ -68,7 +70,7 @@ export function createFilms() {
 			const why = take && undrawable({ deck, generation }, segment, take);
 			const made = why !== null ? null : take && !take.use ? deckWithTake(deck, segment.id, take.id, code) : withoutTakes(deck);
 			if (!made || 'refused' in made) return { take, why: why ?? '지금 그릴 수 없습니다.', made: null, text: '' };
-			const still = steady(made);
+			const still = steady(previewDeckFor(made, segment.id));
 			return { take, why: null, made: still, text: formatDeck(still) };
 		});
 		// 내용이 같은 것이 먼저 제 플레이어를 찾아간다. 남긴 모습과 아직 고치지 않은 새 버전처럼 내용이 같은 버전이 둘이면 플레이어도 둘이다.

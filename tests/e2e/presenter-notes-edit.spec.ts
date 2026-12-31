@@ -1,5 +1,5 @@
 /** 실제 발표 창, 발표자 보기, 저장 API, 독립된 예제 Git을 함께 대조한다. */
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Response } from '@playwright/test';
 import { putDeck } from '../helpers/decks.ts';
 import { source, tag, test } from '../helpers/editor-save.ts';
 
@@ -13,16 +13,19 @@ const slide = (view: Page) => view.getByRole('textbox', { name: '슬라이드 �
 const beat = (view: Page) => view.getByRole('textbox', { name: '2번째 장면 노트' });
 const linked = (view: Page) => expect(view.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', { timeout: 10_000 });
 
-async function open(stage: Page, base: string, query = '') {
-	await stage.goto(base + '/decks/demo/present' + query + '#s=' + token + '&at=1');
+async function open(stage: Page, base: string, query = '', at = 1) {
+	await stage.goto(base + '/decks/demo/present' + query + '#s=' + token + '&at=' + at);
 	await stage.evaluate(() => window.__deck.ready());
 	const [view] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
 	await linked(view);
 	return view;
 }
 
+/** 저장 전에 청한 그림은 저장한 뒤에 409 로 늦게 올 수 있다. 화면이 새 비교값으로 다시 받은 답을 본다 */
+const picture = (response: Response) => response.url().includes('/thumbnails/') && response.status() !== 409;
+
 async function overviewImage(view: Page) {
-	const [response] = await Promise.all([view.waitForResponse('**/thumbnails/*', saved), view.keyboard.press('o')]);
+	const [response] = await Promise.all([view.waitForResponse(picture, saved), view.keyboard.press('o')]);
 	expect(response.status()).toBe(200);
 	await expect(view.locator('.ph-overview img').first()).toBeVisible(saved);
 	await view.keyboard.press('Escape');
@@ -335,3 +338,117 @@ test('허브가 관리하는 실험에서 저장하면 실험 원문만 바뀐�
 	await linked(latest);
 	await site.check(site.original);
 });
+
+test('발표에서 제외한 둘째 장을 건너뛴 뒤 고친 노트와 요청은 원본 셋째 장에 붙는다', async ({ page, site }) => {
+	const changed = structuredClone(site.original);
+	const [board, first, last] = changed.segments;
+	board.skip = true;
+	changed.segments = [first, board, last];
+	const response = await page.request.put(site.url + api, {
+		headers: { origin: site.url, 'if-match': tag(site.original), 'x-deck-operations': 'setDeck' },
+		data: changed
+	});
+	expect(response.status(), await response.text()).toBe(204);
+	const view = await open(page, site.url);
+	await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
+	await expect(view.locator('.ph-presenter-note')).toHaveText(last.notes ?? '');
+	await page.keyboard.press('ArrowLeft');
+	await expect(view.locator('.ph-presenter-place-now')).toHaveText('1');
+	await view.keyboard.press('ArrowRight');
+	await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
+	await expect(page).toHaveURL(new RegExp('&at=' + (2 + first.beats.length + board.beats.length) + '$'));
+	await button(view, '노트 편집').click();
+	const note = '셋째 장의 노트입니다.';
+	await slide(view).fill(note);
+	await button(view, '저장').click();
+	await expect(view.locator('.ph-presenter-note')).toHaveText(note, saved);
+	const current = await (await page.request.get(site.url + api)).json();
+	expect(current.segments).toEqual([first, board, { ...last, notes: note }]);
+	await view.locator('#nr-open').click();
+	await view.locator('#nr-prompt').fill('대본을 줄여 주세요.');
+	await view.locator('#nr-send').click();
+	await expect(view.locator('#nr-inbox')).toBeVisible(saved);
+	const inbox = await view.request.get(site.url + api + '/note-requests', { headers: { origin: site.url } });
+	expect(await inbox.json()).toMatchObject({ items: [{ segment: 1, segmentId: last.id, beat: 0, source: note }] });
+});
+
+test('발표에서 제외한 장만 남아도 원문은 저장하고 발표와 이전 파일 받기는 거절한다', async ({ page, site }) => {
+	const changed = structuredClone(site.original);
+	for (const segment of changed.segments) segment.skip = true;
+	const response = await page.request.put(site.url + api, {
+		headers: { origin: site.url, 'if-match': tag(site.original), 'x-deck-operations': 'setDeck' },
+		data: changed
+	});
+	expect(response.status(), await response.text()).toBe(204);
+	expect(await (await page.request.get(site.url + api)).json()).toEqual(changed);
+	for (const suffix of ['', '?format=zip']) {
+		const offline = await page.request.get(site.url + '/decks/demo/offline' + suffix);
+		expect(offline.status()).toBe(409);
+		expect(await offline.text()).toContain('모든 슬라이드가 제외');
+	}
+	const pdf = await page.request.post(site.url + '/decks/demo/export', {
+		headers: { origin: site.url }, data: { format: 'pdf', pages: 'slide' }
+	});
+	expect(pdf.status()).toBe(409);
+	expect(await pdf.text()).toContain('모든 슬라이드가 제외');
+	const stage = await page.request.get(site.url + '/decks/demo/present');
+	const body = await stage.text();
+	expect(body).toContain('모든 슬라이드가 제외');
+	expect(body).not.toContain(changed.segments[0].id);
+});
+
+test('발표에서 제외한 장의 글·노트·영상 이름은 저장 전 사본의 두 창에도 없다', async ({ page, site }) => {
+	const changed = structuredClone(site.original);
+	const [board, first, last] = changed.segments;
+	board.skip = true;
+	board.props.title = 'PRIVATEBOARD';
+	board.notes = 'PRIVATENOTE';
+	changed.segments = [first, board, last];
+	const response = await page.request.post(site.url + api + '/present', {
+		headers: { origin: site.url, 'if-match': tag(site.original), 'x-deck-operations': 'setDeck' },
+		data: changed
+	});
+	expect(response.status()).toBe(201);
+	const { copy } = await response.json();
+	for (const mode of ['present', 'presenter']) {
+		const result = await page.request.get(site.url + '/decks/demo/' + mode + '?copy=' + copy);
+		expect(result.status()).toBe(200);
+		const body = await result.text();
+		for (const value of [board.id, board.props.title, board.notes, String(board.props.clip).slice(6)]) expect(body.includes(String(value)), String(value)).toBe(false);
+		expect(body.includes(changed.title)).toBe(true);
+	}
+	expect(await (await page.request.get(site.url + api)).json()).toEqual(site.original);
+});
+
+for (const restore of [true, false]) {
+	test(`제외한 장을 ${restore ? '다시 포함한 뒤' : '새로 정하고 두 창을 새로고침한 뒤'} 발표 화면을 다시 열어도 같은 장이다`, async ({ page, site }) => {
+		const [board, first, last] = site.original.segments;
+		const tail = { ...first, id: 'tail', props: { title: '끝 장' } };
+		delete tail.enter;
+		const deck = (skip: boolean) => ({
+			...site.original, segments: [first, skip ? { ...board, skip: true as const } : board, last, ...(restore ? [] : [tail])]
+		});
+		const save = async (before: typeof site.original, skip: boolean) => {
+			const response = await page.request.put(site.url + api, {
+				headers: { origin: site.url, 'if-match': tag(before), 'x-deck-operations': 'setDeck' }, data: deck(skip)
+			});
+			expect(response.status(), await response.text()).toBe(204);
+		};
+		await save(site.original, restore);
+		const at = restore ? 5 : 6;
+		const view = await open(page, site.url, '', at);
+		await save(deck(restore), !restore);
+		if (!restore) {
+			await page.reload();
+			await page.evaluate(() => window.__deck.ready());
+			await view.reload();
+			await linked(view);
+		}
+		await expect(view.locator('.ph-presenter-place-now')).toHaveText(restore ? '2' : '3');
+		await page.close();
+		const [again] = await Promise.all([view.waitForEvent('popup'), button(view, '발표 화면 다시 열기').click()]);
+		await again.evaluate(() => window.__deck.ready());
+		await expect(again).toHaveURL(new RegExp('&at=' + at + '$'));
+		await expect(again.locator('body')).toContainText(restore ? String(last.props.title) : '끝 장');
+	});
+}

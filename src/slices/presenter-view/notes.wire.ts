@@ -22,6 +22,17 @@ export const readReason = (raw: unknown): string | null =>
 
 export type NoteFile = { segments: Record<string, unknown>[] };
 
+/** 발표 순번은 원본 순번과 다를 수 있다. 옛 문서에만 번호를 쓰고, 제외가 있으면 추측하지 않는다. */
+export function originalIndex(file: NoteFile, segment: number, id?: string) {
+	if (id === undefined) return file.segments.some((row) => row.skip) ? -1 : segment;
+	let shown = 0;
+	for (const [index, row] of file.segments.entries()) {
+		if (row.skip) continue;
+		if (shown++ === segment) return row.id === id ? index : -1;
+	}
+	return -1;
+}
+
 /** GET 으로 받은 원문에서 쓰는 버전의 두 칸만 찾는다. 저장할 덱의 검사는 PUT 쪽이 맡는다. */
 export function readNoteFile(raw: unknown, id: string): NoteFile | null {
 	if (!record(raw) || raw.v !== 1 || raw.id !== id || !Array.isArray(raw.segments) || !raw.segments.every(record)) return null;
@@ -64,9 +75,9 @@ function screenText(row: Record<string, unknown>, key: string, replacement?: str
 
 /** 요청이 다룬 칸만 원문에서 읽는다. 발표자 표시의 자리와 파일의 멈춤점은 한 칸 차이다. */
 export function requestedValues(file: NoteFile, target: {
-	segment: number; beat: number; field: 'notes' | 'beatNotes'; props: Record<string, string>
+	segment: number; segmentId?: string; beat: number; field: 'notes' | 'beatNotes'; props: Record<string, string>
 }) {
-	const row = file.segments[target.segment];
+	const row = file.segments[originalIndex(file, target.segment, target.segmentId)];
 	if (!row || !Array.isArray(row.beats) || !record(row.props)) return null;
 	const at: unknown = target.field === 'notes' ? row : row.beats[target.beat - 1];
 	if (!record(at) || (at.notes !== undefined && typeof at.notes !== 'string')) return null;
@@ -94,9 +105,4 @@ export function changeNotesAt(file: NoteFile, segment: number, beat: number, cha
 		if (screenText(row, key, text) === null) return null;
 	}
 	return next;
-}
-
-/** 편집기와 제안 검토가 같은 복사본 작성 규칙을 쓴다. */
-export function changeNotes(file: NoteFile, target: StopNotes, change: NoteChange): NoteFile | null {
-	return changeNotesAt(file, target.segment.value, target.beat.value, change);
 }

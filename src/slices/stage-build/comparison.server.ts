@@ -96,7 +96,13 @@ export async function comparisonResponse(
 	const issue = generationIssue(query, generation);
 	if (issue) return failure(issue);
 	const themes = query.getAll('theme');
-	if (view === 'capture') return deckCaptureDocument({ generations, ...source }, themes);
+	if (view === 'capture') {
+		const applied = query.getAll('applied');
+		if (applied.length > 1 || (applied.length && (applied[0] !== '1' || id === null))) {
+			return failure(invalid(400, '덱에 적용한 결과(applied)는 내용 덱에 1로 한 번만 지정합니다.'));
+		}
+		return deckCaptureDocument({ generations, ...source }, themes, applied.length === 1);
+	}
 	const { opened, dropped } = source;
 	if (themes.length) {
 		const selected = withCaptureTheme(generations.generation, opened, themes);
@@ -110,7 +116,7 @@ export async function comparisonResponse(
 		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length,
 		slideStops: slideStopsOf(timeline.stops),
 		generation, input,
-		dropped,
+		dropped, ...(opened.sourceStops && { sourceStops: opened.sourceStops }),
 		...(timeline.type !== undefined && { withoutType: true })
 	}, { headers: { 'cache-control': 'no-store' } });
 }

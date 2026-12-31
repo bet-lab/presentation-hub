@@ -262,3 +262,13 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		]);
 	});
 });
+
+it('제외 뒤의 진단은 파일 번호를 쓰고 제외한 장수를 적는다', { timeout: 120_000 }, async () => {
+	await put('numbered', [title('first', { skip: true }), title('middle'), title('last', { scene: 'missing' })]);
+	const ran = await run(['numbered', '--no-draw']);
+	expect(ran.out).toMatch(/구간 3개 · 제외 1개 · 정지 자리 2개.*\n오류 · 3번 「제목 last」/);
+	await put('none', [title('first', { skip: true })]);
+	const none = await run(['none', '--no-draw']);
+	expect(none.code).toBe(1);
+	expect(none.out).toContain('모든 슬라이드가 제외');
+});

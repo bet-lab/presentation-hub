@@ -115,3 +115,11 @@ describe('openedDeckMediaUses', () => {
 		expect(openedDeckMediaUses({ ok: false, errors: [] }, { scenes: [] })).toEqual([]);
 	});
 });
+
+it('제외한 구간만 쓰는 매체도 정리 대상에서 보호하고 같은 매체를 쓰는 포함 장을 구별한다', () => {
+	const refs = readDeckMediaRefs(deck([
+		{ id: 'one', skip: true, props: { image: 'media:' + A, clip: 'media:' + B } },
+		{ id: 'two', props: { clip: 'media:' + B } }
+	]));
+	expect(refs).toEqual([{ segment: 'one', sha256: A, skipped: true }, { segment: 'one', sha256: B, skipped: true }, { segment: 'two', sha256: B }]);
+});

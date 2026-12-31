@@ -40,7 +40,7 @@ export class Fields {
 	}
 
 	inSectionOf(other: Fields): Fields {
-		return this.with(new Fields({ section: other.data['section'] ?? null }));
+		return this.with(new Fields({ section: other.data['section'] ?? null, skip: other.data['skip'] ?? null }));
 	}
 
 	withProps(props: Props, { links, marks }: Annotations): Fields {

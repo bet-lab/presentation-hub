@@ -256,6 +256,20 @@ describe('구간마다 맞춤', () => {
 		expect(t.find).not.toHaveBeenCalled();
 	});
 
+	it.each(['비율', '맞춤'])('%s을 바꿀 때 이어진 장은 제외한 장까지 같이 그리며 안내에서 뺀다', async (way) => {
+		const change = way === '비율';
+		const canvas = change ? {} : keep;
+		const t = open({ canvas: change ? wide : tall, segments: [
+			row('a', { ...canvas, part: 'one', skip: true }), row('b', { ...canvas, part: 'one' }), row('c', canvas)
+		] });
+		if (change) t.ratio.change('16:10');
+		else t.ratio.fit('each');
+		t.found(['b', 'c']);
+		await vi.advanceTimersByTimeAsync(0);
+		expect(fits(t.deck)).toEqual(['redraw', 'redraw', 'redraw']);
+		expect(t.tell).not.toHaveBeenCalled();
+	});
+
 	it('구간마다 맞춤은 다시 찾고, 이어진 구간은 하나라도 끝에 닿으면 함께 다시 그린다', async () => {
 		const t = open({ canvas: tall, segments: [
 			row('a', { ...keep, part: 'one' }), row('b', { ...keep, part: 'one', props: { title: '글' } }), row('c', redraw), row('d')
@@ -282,4 +296,15 @@ describe('구간마다 맞춤', () => {
 		expect(unread.commit).not.toHaveBeenCalled();
 		expect(unread.tell).toHaveBeenCalledExactlyOnceWith('그림을 다 확인하지 못해 맞춤을 바꾸지 않았습니다.');
 	});
+});
+
+it('비율을 바꾸거나 슬라이드마다 맞출 때 그림을 확인하지 않는 장수를 알린다', async () => {
+	const t = open({ segments: [row('a', { skip: true }), row('b')] });
+	t.ratio.change('16:10');
+	t.found(['b']);
+	await vi.waitFor(() => expect(t.commit).toHaveBeenCalledOnce());
+	expect(t.tell).toHaveBeenCalledWith(expect.stringContaining('제외한 슬라이드 1장'));
+	t.ratio.fit('each');
+	expect(t.tell).toHaveBeenCalledTimes(2);
+	expect(t.find).toHaveBeenCalledOnce();
 });

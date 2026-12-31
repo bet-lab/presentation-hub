@@ -10,10 +10,10 @@ const pair = v.strictTuple([finite, finite]);
 const box = v.object({ x: finite, y: finite, w: finite, h: finite });
 const place = v.object({ at: text, text: v.optional(text), tag: v.optional(text), of: v.optional(counter) });
 const letters = v.object({
-	family: v.nullable(text), size: finite, weight: finite, align: v.picklist(['left', 'center', 'right'])
+	family: v.nullable(text), role: v.optional(v.picklist(['heading', 'sans', 'mono'])), size: finite, weight: finite, align: v.picklist(['left', 'center', 'right'])
 });
 const picked = v.object({
-	place, list: v.nullable(v.object({ at: text, shown: index })), own: v.nullable(index), all: v.nullable(index),
+	place, list: v.nullable(v.object({ at: text, shown: index })), own: v.nullable(index), all: v.nullable(index), letterItems: v.optional(v.array(index)),
 	name: text, text: v.string(), top: v.boolean(), box, unit: finite, shift: v.nullable(v.object({ x: pair, y: pair })),
 	lines: v.object({ x: v.array(finite), y: v.array(finite) }),
 	letters: v.nullable(v.object({ now: letters, without: letters, scene: letters })),
@@ -29,7 +29,7 @@ const stamp = {
 	segment: text, load: counter, seq: counter, batch: counter, serial: counter
 };
 const state = v.variant('act', [
-	v.object({ ...stamp, act: v.picklist(['look', 'pick', 'up']), picked: v.nullable(picked), columns: v.nullable(columns) }),
+	v.object({ ...stamp, act: v.picklist(['look', 'pick', 'up', 'next-text']), picked: v.nullable(picked), columns: v.nullable(columns) }),
 	v.object({ ...stamp, act: v.literal('hover'), over: v.nullable(box) }),
 	v.object({ ...stamp, act: v.literal('try'), box: v.nullable(box) })
 ]);
@@ -44,6 +44,7 @@ export type ElementActJson =
 	| { act: 'look'; place: PlaceJson | null }
 	| { act: 'pick'; x: number; y: number }
 	| { act: 'up' }
+	| { act: 'next-text' }
 	| { act: 'hover'; x: number; y: number }
 	| { act: 'try'; adjust: object[] | null };
 type Picture = { generation: string; document: string; segment: string; load: number; seq: number; layout: { batch: number } };

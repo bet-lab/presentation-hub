@@ -59,7 +59,7 @@ async function run(
 }
 
 /** 매체 칸 하나에 그 참조를 둔 구간 */
-const mediaSegment = (id: string, ref: string): unknown => ({ id, scene: 'media-card', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] });
+const mediaSegment = (id: string, ref: string) => ({ id, scene: 'media-card', sceneVersion: 1, seed: 1, props: { image: ref }, beats: [] });
 
 const hexOf = (ref: string): string => ref.slice('media:'.length);
 const metaPath = (hex: string): string => `media/meta/${hex.slice(0, 2)}/${hex}.json`;
@@ -141,6 +141,22 @@ describe('pnpm check:scenes 의 매체 검사', { timeout: 300_000 }, () => {
 		expect(ran.output).toContain('매체 검사: 통과(덱 2개가 가리키는 매체 2개)');
 		expect(ran.output).toContain('check:scenes: 통과');
 		expect(ran.code).toBe(0);
+	});
+
+	it('제외한 장만 쓰는 누락 매체는 알리고 포함한 장도 쓰면 계속 막는다', async () => {
+		const root = await content();
+		const ref = 'media:' + 'f'.repeat(64);
+		const skip = { ...mediaSegment('gone', ref), skip: true };
+		const album = (image: string) => deckJson({ id: 'album', title: '앨범', segments: [skip, mediaSegment('show', image)] });
+		await putDeck(root, 'album', album(PROBE_IMAGE));
+		const warning = await run(root, scanScenes, fakeDraw().draw);
+		expect(warning.code, warning.output).toBe(0);
+		expect(warning.output).toContain('제외한 슬라이드의 누락 매체 1건');
+		await putDeck(root, 'album', album(ref));
+		const blocked = await run(root, scanScenes, fakeDraw().draw);
+		expect(blocked.code).toBe(1);
+		expect(blocked.output).toContain('[media-missing] 덱 album 구간 show');
+		expect(blocked.output).not.toContain('[media-missing] 덱 album 구간 gone');
 	});
 
 	it('이 기기에 바이트가 없는 매체와 메타 파일이 없는 매체를 덱 id, 구간 id 와 함께 알리고 실패한다', async () => {

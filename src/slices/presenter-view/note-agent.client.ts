@@ -8,7 +8,7 @@ import { readNoteDraft, readNoteList, type NoteAccepted, type NoteDraft, type No
 import { sessionDrafts } from './note-request-panel-state.client.ts';
 import type { PresenterStore } from './notes-store.client.ts';
 import type { Notes } from './notes.client.ts';
-import { changeNotesAt, requestedValues, type NoteFile } from './notes.wire.ts';
+import { changeNotesAt, originalIndex, requestedValues, type NoteFile } from './notes.wire.ts';
 
 export type { NoteAccepted, NoteDraft, NoteRequest, NoteTarget } from './note-agent.wire.ts';
 
@@ -96,7 +96,7 @@ function sameNoteSource(file: NoteFile, item: NoteRequest) {
 /** 요청의 판으로 읽은 덱에 승인 가능한 글만 적용한 사본을 만든다. 원문이나 선택 범위가 바뀌면 그리지 않는다. */
 export function previewNoteChange(file: NoteFile, item: NoteRequest, choice: NoteDraft['scope'], accepted?: NoteAccepted) {
 	const change = approvedNoteChange(item, choice, accepted);
-	return change && sameNoteSource(file, item) ? changeNotesAt(file, item.segment, item.beat, change) : null;
+	return change && sameNoteSource(file, item) ? changeNotesAt(file, originalIndex(file, item.segment, item.segmentId), item.beat, change) : null;
 }
 
 const unconfirmed = '덱은 저장했지만 요청의 반영 기록을 확인하지 못했습니다. 연결을 확인한 뒤 반영 기록을 다시 확인하세요.';

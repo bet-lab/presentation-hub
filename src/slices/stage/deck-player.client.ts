@@ -1,5 +1,7 @@
 import type { Motions } from './animations.client.ts';
 import { createAudience, type Audience, type Unseen } from './audience.client.ts';
+import { createAutoWait } from './auto-wait.client.ts';
+import type { LogicalCanvas } from './canvas.values.ts';
 import type { DeckWatch } from './capture.client.ts';
 import { Detail, StopIndex, type FontTimeout } from './deck.values.ts';
 import { InvalidValue, type Mode } from './scene-input.values.ts';
@@ -136,6 +138,10 @@ export type DeckPlayer = {
 	freeze(on: boolean): void;
 	/** 화면을 가리거나 요청을 적는 동안 freeze 처럼 세워 둔다. 풀면 이어 흐르고, 자동 진행의 대기는 처음부터 다시 센다(풀자마자 넘어가지 않게) */
 	cover(on: boolean): void;
+	/** 확대한 동안 자동 진행의 대기만 멈춘다. 그림은 이어 움직이고, 풀면 남은 시간만 더 기다린다 */
+	pause(on: boolean): void;
+	/** 지금 덱의 캔버스. 연 덱이 없으면 null 이다 */
+	canvas(): LogicalCanvas | null;
 	/**
 	 * 새 deck. 번호는 플레이어가 이미 보았다. 처음 자리가 덱 밖이면 거절한다(허브가 보낸 deck). outside 가 first 면 거절하지 않고
 	 * 첫 자리에서 연다(주소의 해시로 받은 자리). place 가 있으면 그 구간에서 연다. 그사이 덱이 바뀌어 번호가 밀렸을 수 있다
@@ -198,13 +204,12 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	/** 앞으로 가는 동안이라 프레임마다 tick 을 넣는다 */
 	let ticking = false;
 	let cancelTick: (() => void) | null = null;
-	let cancelAuto: (() => void) | null = null;
 	let frozen = false;
 	let covered = false;
-	/** 세워 둔 동안 때가 된 자동 진행. 풀면 넘어간다 */
-	let overdue: (() => void) | null = null;
-	/** 지금 자리의 자동 진행 대기를 처음부터 다시 건다. 대기가 없는 자리면 null 이다 */
-	let waitAgain: (() => void) | null = null;
+	/** 지금 자리의 자동 진행 대기 */
+	const auto = createAutoWait(o.effects);
+	/** 확대해 붙들어 둔 대기의 남은 시간. 숨었다 보인 문서가 같은 자리를 다시 그리면 그 자리의 대기가 이어 받는다 */
+	let carried: number | null = null;
 	/** 재생이 마지막으로 받은 때와, 세워 두느라 재생에 알리지 않은 시간 */
 	let clocked = 0;
 	let away = 0;
@@ -296,13 +301,6 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		}
 	});
 
-	const stopAuto = (): void => {
-		cancelAuto?.();
-		cancelAuto = null;
-		overdue = null;
-		waitAgain = null;
-	};
-
 	/** 다음 틱과 프레임 간격의 시작점을 함께 거둔다. */
 	const stopTicks = (): void => {
 		o.timing?.pause();
@@ -350,6 +348,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			fatal(current, `재생이 낸 프레임의 값이 맞지 않다: ${JSON.stringify(json)}`);
 			return false;
 		}
+		const again = direction === 'resume' && current.place.value === frame.stop.value;
 		current.place = frame.stop;
 		current.time = frame.time.seconds;
 		// 전환의 from은 구간 번호다. 실제로 그 구간을 떠나는 프레임일 때만 직전 자리를 연결한다.
@@ -361,13 +360,14 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		// 도착 그림은 새 작업 신호로 그려 준비 중이던 요청·합성·늦은 거절을 모두 끊는다.
 		if (move === null || move.number !== json.move || (move.morphing && !(frame.transition instanceof Transition))) {
 			const changed = move?.number !== json.move;
-			stopAuto();
+			carried = again ? auto.left() ?? carried : null;
+			auto.stop();
 			move = drawing.begin(current.showing, json.move, direction, frame);
 			current.move = move;
 			current.settled = false;
 			if (changed) {
 				current.audience.began(frame.stop.value);
-				o.watch.began(json.move);
+				o.watch.began(json.move, again);
 			}
 		}
 		move.draw(frame, tick);
@@ -397,9 +397,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		if (problem !== null && at >= course.first) return failRun(current, problem);
 		const rest = problem === null ? restAt(timeline, course, at) : 0;
 		if (rest === null) return;
-		stopAuto();
-		cancelAuto = o.effects.after(rest, () => {
-			cancelAuto = null;
+		auto.start(rest, () => {
 			if (at < course.last) return feed({ next: true }, current);
 			drop();
 			o.reply({ type: 'preview-played', ...previewStamp(request), place: settledPlace(course, at) });
@@ -429,20 +427,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				if (move === null || move.number !== effect.settle) continue;
 				move.settle();
 			} else if ('autoAfter' in effect) {
-				stopAuto();
+				auto.stop();
 				if (!o.advances || (current.run !== null && restAt(current.showing.timeline, current.run.course, current.place.value) !== null)) continue;
 				const { move, ms } = effect.autoAfter;
-				const go = (): void => feed({ autoDue: move }, current);
-				const wait = (): void => {
-					stopAuto();
-					waitAgain = wait;
-					cancelAuto = o.effects.after(ms, () => {
-						cancelAuto = null;
-						if (frozen || covered) overdue = go;
-						else go();
-					});
-				};
-				wait();
+				auto.start(ms, () => feed({ autoDue: move }, current), carried ?? undefined);
+				carried = null;
 			} else {
 				const at = StopIndex.parse(effect.arrived);
 				if (at instanceof InvalidValue) {
@@ -500,7 +489,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		ticking = false;
 		queue.length = 0;
 		stopTicks();
-		stopAuto();
+		auto.stop();
+		carried = null;
 		stopListening?.();
 		stopListening = null;
 	};
@@ -656,18 +646,16 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			if (frozen === on) return;
 			frozen = on;
 			schedule();
-			// 화면을 가린 동안이면 걷을 때 대기를 다시 건다
-			if (covered) return;
-			const go = overdue;
-			overdue = null;
-			go?.();
+			auto.freeze(on);
 		},
 		cover: (on) => {
 			if (covered === on) return;
 			covered = on;
 			schedule();
-			if (!on) waitAgain?.();
+			auto.cover(on);
 		},
+		pause: auto.pause,
+		canvas: () => session?.showing.plan.canvas ?? null,
 		open,
 		key: (press) => {
 			const current = session;

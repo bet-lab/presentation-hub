@@ -121,23 +121,26 @@ export function missingSlides(opened: OpenDeckJson) {
 		const index = missingIndex(issue);
 		if (index === null) return [];
 		const slide = opened.deck.segments[index];
-		return slide ? [{ segment: slide.id, number: index + 1, scene: slide.scene }] : [];
+		return slide ? [{ segment: slide.id, number: (opened.sourceIndices?.[index] ?? index) + 1, scene: slide.scene }] : [];
 	});
 }
 
 /** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
 export async function listDecks(
-	reader: DeckReader, o: { contentRoot: string }, older?: (deck: DeckJson) => { segment: string; label: string }[]
+	reader: DeckReader, o: { contentRoot: string }, older?: (deck: DeckJson) => { segment: string; label: string }[],
+	output: (deck: DeckJson) => DeckJson = (deck) => deck
 ): Promise<DeckListJson> {
 	const list: DeckListJson = { decks: [], unreadable: [] };
 	for (const { id, tag, opened } of await openDecks(reader, o.contentRoot)) {
 		if (opened.ok) {
 			const { title, canvas, theme, segments } = opened.deck;
 			const scenes = [...new Set(segments.map(({ scene }) => scene))];
-			const missing = missingSlides(opened);
-			const places = older?.(opened.deck).map(({ segment, label }) => ({ reason: 'migration' as const, segment, label, beat: 0 }));
+			const shown = output(opened.deck);
+			const excluded = segments.length - shown.segments.length;
+			const missing = missingSlides(opened).filter(({ segment }) => shown.segments.some(({ id }) => id === segment));
+			const places = older?.(shown).map(({ segment, label }) => ({ reason: 'migration' as const, segment, label, beat: 0 }));
 			list.decks.push({
-				id, tag, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: segments.length, scenes,
+				id, tag, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: shown.segments.length, ...(excluded && { excluded }), scenes,
 				warnings: opened.warnings, ...(missing.length && { missing }),
 				...(places?.length && tag && { bake: { input: tag.slice(1, -1), state: 'failed', different: [], places } })
 			});

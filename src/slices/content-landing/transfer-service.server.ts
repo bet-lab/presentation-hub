@@ -25,7 +25,11 @@ export async function transferRequest(request: Request, localOrigin: string | un
 	const input = await localCommand(request, localOrigin, readTransferCommand, 2 * 1024 * 1024 + 8192);
 	if (input instanceof Response || input.action !== 'sync') return input;
 	const report = await schedule.manual();
-	return report ? reply({ state: 'sync', report }) : transferBlocked();
+	if (!report) return transferBlocked();
+	// 기존 CLI는 정해진 칸 외에는 거절한다. 덱 진단은 브라우저 상태 조회에서만 내보낸다.
+	const command = { ...report };
+	delete command.checks;
+	return reply({ state: 'sync', report: command });
 }
 
 /** 공유는 직접 만든 브랜치를 허용하지 않는다. 인수한 작업 사본이 보낸 저장 전 커밋을 대조한 뒤 새 커밋만 보낸다. */

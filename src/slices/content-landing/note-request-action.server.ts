@@ -41,7 +41,7 @@ function sameTarget(item: NoteRequest, draft: NoteDraft) {
 
 /** 목록에 보이는 행과 수정할 수 있는 행을 같은 필터로 고른다. */
 export function presenterNotes(queue: NoteQueue, current: NoteDeck, viewer: EditorAccount, input: NoteAction | null, now: number) {
-	const own = (row: NoteRow) => row.owner === viewer.id;
+	const own = (row: NoteRow) => row.owner === viewer.id && !current.deck.excludedIds?.includes(row.segmentId);
 	const list = () => Response.json({
 		items: queue.rows.filter(own).map((row) => visible(row, current)),
 		fields: current.screens?.map(({ labels }) => labels),
@@ -128,7 +128,7 @@ export function agentNote(queue: NoteQueue, current: NoteDeck, command: NoteRequ
 	const show = (item: NoteRequest | null) => Response.json({ item }, { headers: responseHeaders() });
 	const row = queue.rows.find((one) => command.id ? one.item.id === command.id :
 		one.item.state === 'pending' && !visible(one, current).stale);
-	if (!row || row.item.state === 'deleted') return command.id ? missing() : show(null);
+	if (!row || current.deck.excludedIds?.includes(row.segmentId) || row.item.state === 'deleted') return command.id ? missing() : show(null);
 	const { item } = row;
 	const target = visible(row, current);
 	if (command.action === 'show') return show(target);

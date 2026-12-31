@@ -19,6 +19,7 @@ import type { MarkHistory } from './review-store.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unreadText, unseenText, type UnseenState } from './unseen.client.ts';
+import { createZoomView, type ZoomView } from './zoom.client.ts';
 
 // 발표자 보기 화면. 발표 화면이 보낸 상태만 그린다: 지금 자리, 전체 자리 수, 경과 시간, 이어져 있는지. 스스로 자리를 정하지 않고,
 // 누른 단추와 키는 명령으로 보내기만 한다(발표 화면이 처리하고 새 상태로 답한다).
@@ -46,11 +47,16 @@ export type LinkState = {
 	mediaUnread?: true;
 	/** 청중 화면에 그림이 나오지 않은 자리 */
 	unseen?: UnseenState;
+	/** 청중 화면이 확대해 보이는 영역. 덱 캔버스의 좌표(px)다 */
+	zoom?: { x: number; y: number; w: number; h: number };
+	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
+	zoomTurn?: number;
 };
-export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite';
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom';
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = {
-	send(action: LinkAction, at?: number): void;
+	/** aim 은 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다 */
+	send(action: LinkAction, at?: number, zoom?: LinkState['zoom']): void;
 	/** 끊긴 발표 화면을 마지막 자리에서 다시 연다 */
 	reopen(): void;
 	close(): void;
@@ -102,6 +108,8 @@ export type Parts = {
 	readonly all: HTMLButtonElement;
 	readonly cover: HTMLButtonElement;
 	readonly coveredNotice: HTMLElement;
+	readonly nowHead: HTMLElement;
+	readonly zoom: ZoomView;
 	readonly reopen: HTMLButtonElement;
 	/** 전체 보기가 덮는 것. 상태 글과 복구 단추는 전체 보기로 옮긴다. */
 	readonly covered: readonly HTMLElement[];
@@ -116,7 +124,7 @@ const COVER_LABEL = { open: '화면 가리기', covered: '화면 보이기' };
 const COVERED = { black: '청중 화면을 검게 가렸습니다', white: '청중 화면을 희게 가렸습니다' };
 
 /** 화면의 뼈대를 만든다. 값은 render 가 채운다. timer 는 머리 띠의 끝에 놓을 시계 자리이고 notesBox 는 노트 칸이다 */
-function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notesBox: HTMLElement): Parts {
+function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notesBox: HTMLElement, tellZoom: Parameters<typeof createZoomView>[2]): Parts {
 	const doc = root.ownerDocument;
 	const main = element(doc, 'main', 'ph-presenter');
 	main.style.setProperty('--ph-canvas', `${deck.canvas.w} / ${deck.canvas.h}`);
@@ -154,6 +162,8 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const nowFit = element(doc, 'div', 'ph-presenter-fit');
 	const coveredNotice = element(doc, 'p', 'ph-presenter-covered');
 	coveredNotice.setAttribute('aria-live', 'polite');
+	const zoom = createZoomView(nowFrame, deck.canvas, tellZoom);
+	nowHead.append(zoom.tip, zoom.button);
 	nowFrame.append(coveredNotice);
 	const reopen = button(doc, 'ph-presenter-reopen', '발표 화면 다시 열기');
 	reopen.hidden = true;
@@ -212,7 +222,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	return {
 		layout, cue, steps, timer, audience, nowLabel, nextLabel,
 		main, nav, strip, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
-		cover, coveredNotice, reopen
+		cover, coveredNotice, reopen, nowHead, zoom
 	};
 }
 
@@ -247,7 +257,13 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		deck: new URL(deck.frame.href).pathname,
 		wall: o.wall ?? (() => new Date())
 	});
-	const parts = build(root, deck, timer.element, notes.element);
+	const parts = build(root, deck, timer.element, notes.element, {
+		aim: (at) => send('aim', at),
+		send: (zoom) => {
+			if (zoom === null) send('unzoom');
+			else send('zoom', zoom.at, zoom.area);
+		}
+	});
 	const places = placesBySegment(deck);
 	let cardExpired = false;
 	const expired = (): void => {
@@ -407,6 +423,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.next.disabled = !usable || state === null || (state.at >= state.total - 1 && !covered && state.unseen?.failed !== true);
 		parts.cover.disabled = !usable;
 		drawCover(usable ? state?.cover : null);
+		// 다시 이어졌을 때 가림을 먼저 되살리고 확대한 영역을 그 아래에 그린다
+		parts.zoom.draw(usable ? state : null);
 		timer.reset.disabled = !usable;
 		for (const go of parts.stops) go.disabled = !usable;
 		overview.draw(state?.at ?? null, usable);
@@ -473,9 +491,10 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	});
 
 	// 키도 단추와 같은 때에만 보낸다. 판이나 자리 수가 다르면 이 창의 자리 번호를 발표 화면에 쓸 수 없다.
-	const send = (action: LinkAction, at?: number): void => {
+	const send = (action: LinkAction, at?: number, zoom?: LinkState['zoom']): void => {
 		if (linkOf(last) !== 'linked') return;
-		port.send(action, at);
+		if (zoom === undefined) port.send(action, at);
+		else port.send(action, at, zoom);
 	};
 
 	/** 번호로 간다 */
@@ -514,6 +533,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		last: () => send('goto', deck.stops.length - 1),
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
+		zoom: parts.zoom,
 		notes,
 		marks,
 		number,
@@ -562,6 +582,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		stopLayout();
 		overview.stop();
 		port.close();
+		parts.zoom.stop();
 		nowFrame.close();
 		nextFrame.close();
 		parts.prev.removeEventListener('click', onPrev);

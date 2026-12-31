@@ -375,3 +375,10 @@ describe('쓰지 않는 장면 삭제', { timeout: 180_000 }, () => {
 		expect(await asked(last)).toEqual(CHANGED);
 	});
 });
+
+it('발표에서 제외한 장에만 있는 장면도 미사용 목록에는 없다', async () => {
+	const { hub } = await stocked({ [path]: format({ ...book, segments: [segment('a', 'title'), segment('b', 'graph', { skip: true })] }) });
+	const ids = (await unused(hub)).rows.map(([id]) => id);
+	expect(ids).toContain('lone');
+	expect(ids).not.toContain('graph');
+}, 120_000);
