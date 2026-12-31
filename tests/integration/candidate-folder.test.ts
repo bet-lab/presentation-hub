@@ -96,8 +96,11 @@ it('반영 도중 강제 종료된 서버의 검사 사본을 다음 시작에�
 		['--import', join(HUB, 'tests/helpers/write-interrupt.ts')]);
 	const landing = await run(process.execPath, [join(HUB, 'build/hub.js'), '--server', hub.url, 'land'], draft);
 	expect(landing.code).toBe(1);
-	expect(await left(), landing.output + hub.output()).toHaveLength(1);
+	const dead = await left();
+	expect(dead, landing.output + hub.output()).toHaveLength(1);
 	await hub.close();
 	await open({});
-	expect(await left()).toEqual([]);
+	expect(await left()).not.toContain(dead[0]);
+	// 새 서버도 켜지며 저장 검사를 준비하는 동안 자기 사본을 하나 둔다. 준비가 끝나면 그것까지 치운다.
+	await expect.poll(left, { timeout: 120_000, interval: 250 }).toEqual([]);
 });
