@@ -339,3 +339,51 @@ it.each([
 	expect(mergeDecks(base, styled, edited)).toBeNull();
 	expect(mergeDecks(base, edited, styled)).toBeNull();
 });
+
+it('다른 창에서 강조한 글 앞뒤를 고친 단계가 있으면 옮기고 없거나 글을 지웠으면 묻는다', () => {
+	const title = '발표 시간은 15분입니다';
+	const mark = { at: '/title', text: '15분', bold: true } as const;
+	const base = deck([segment('a', title)]);
+	const styled = deck([segment('a', title, { marks: [mark] })]);
+	const after = '새 ' + title + '요';
+	const changed = deck([segment('a', after)]);
+	const end = after.length - 1;
+	const steps = [{ start: 0, end: 0, insert: '새 ' }, { start: end, end, insert: '요' }];
+	expect(mergeDecks(base, changed, styled, () => steps)).toEqual(deck([segment('a', after, { marks: [mark] })]));
+	expect(mergeDecks(base, changed, styled)).toBeNull();
+	expect(mergeDecks(base, styled, changed)).toBeNull();
+	const removed = deck([segment('a', title.replace('15분', ''))]);
+	expect(mergeDecks(base, removed, styled, () => [{ start: 7, end: 10, insert: '' }])).toBeNull();
+});
+
+it('여러 자리를 고치는 두 창을 자동으로 합쳤다면 새 강조가 남는다', () => {
+	let seed = 242;
+	const random = (n: number) => {
+		seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+		return seed % n;
+	};
+	const title = '발표 시간은 15분입니다';
+	const base = deck([segment('a', title), segment('b'), segment('c')]);
+	let joined = 0;
+	for (let i = 0; i < 100; i++) {
+		const words = title.replaceAll(' ', '');
+		const text = words[random(words.length)];
+		const mark = { at: '/title', text, bold: true } as const;
+		const styled = deck([segment('a', title, { marks: [mark] }), segment('b', '밖' + i), segment('c')]);
+		let after = title;
+		const steps = Array.from({ length: 3 }, () => {
+			const start = random(after.length + 1);
+			const end = Math.min(start + random(3), after.length);
+			const insert = ['', '새', '다른'][random(3)];
+			after = after.slice(0, start) + insert + after.slice(end);
+			return { start, end, insert };
+		});
+		const changed = deck([segment('a', after), segment('b'), segment('c', '안' + i)]);
+		for (const result of [mergeDecks(base, changed, styled), mergeDecks(base, styled, changed), mergeDecks(base, changed, styled, () => steps)]) {
+			if (!result) continue;
+			joined++;
+			expect(result.segments[0].marks?.some(mark => mark.bold)).toBe(true);
+		}
+	}
+	expect(joined).toBeGreaterThan(0);
+});

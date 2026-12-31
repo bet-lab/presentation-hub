@@ -5,6 +5,9 @@ import { openDeckText, validateDeck, type DeckIssueJson } from './deck.wire.ts';
 import { applyEdit, edit, historyOf, redo, stacksOf, startHistory, undo, type EditHistory, type EditJson, type InverseJson } from './edit.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import type { EditorActions, EditorPosition, EditorProps, EditorView, Peek } from './editor.client.ts';
+import type { TextStep } from './emphasis.values.ts';
+import { propAt, stepsOf } from './inspector.client.ts';
+import { isJsonObject } from './props.values.ts';
 import { positionOf, samePosition, sameTarget, targetIn } from './editor-position.client.ts';
 import { mediaProblem, missingMedia, type AskedMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
@@ -162,9 +165,27 @@ export function createEditorSession(options: Options) {
 			if (!history) return null;
 			const { sceneMetas } = generation;
 			const { deck: mine } = history;
+			// 이번 창의 확정 이력에서 같은 칸을 고친 단계만 출발 판까지 거슬러 모은다.
+			function localSteps(id: string, at: string, before: string) {
+				const path = stepsOf(at);
+				if (!path || !history) return;
+				const edits: TextStep[][] = [];
+				for (let item = stacksOf(history).past; item; item = item.rest) {
+					const { op } = recorded(item.step);
+					const rows = item.step.deck.segments;
+					if (!Array.isArray(rows)) return;
+					const old: unknown = rows.find(row => isJsonObject(row) && row.id === id);
+					if (!isJsonObject(old) || !isJsonObject(old.props)) return;
+					if (op.kind === 'setProps' && op.id === id) {
+						if (op.list || op.edits?.at !== at) return;
+						edits.push(op.edits.steps);
+					} else if (RESTORES.has(op.kind) || op.kind === 'swapScene') return;
+					if (propAt(old.props, path) === before) return edits.reverse().flat();
+				}
+			}
 			/** 합친 덱도 편집의 결과처럼 덱 검사를 지나야 한다 */
 			const join = (state: DeckJson) => {
-				const deck = mergeDecks(base, state, theirs);
+				const deck = mergeDecks(base, state, theirs, state === mine ? localSteps : undefined);
 				const checked = deck && validateDeck(deck, { id, scenes: sceneMetas });
 				return checked?.ok ? checked : null;
 			};

@@ -6,6 +6,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import EmphasisTools from './EmphasisTools.svelte';
+	import { draftHistory } from './emphasis.client.ts';
 	import { textStep, type TextStep } from './emphasis.values.ts';
 	import { readPaste, type CopiedCells } from './paste-table.client.ts';
 	import type { PasteSelection } from './paste.client.ts';
@@ -47,10 +48,9 @@
 		if (composing || !last || !field) return;
 		if (field.selectionStart !== field.selectionEnd || field.selectionStart !== last.start + last.insert.length) continuing = false;
 	}
-	const tracking = $derived(emphasis && !!at && !!part.view.segment && (
-		part.view.segment.marks?.some((mark) => mark.at === at) ||
-		part.view.segment.takes?.some((take) => !take.use && take.marks?.some((mark) => mark.at === at))
-	));
+	// 이 창에서 강조하지 않은 글도 다른 창이 쓰는 동안 강조할 수 있다.
+	const tracking = $derived(emphasis && !!at);
+	let history = draftHistory();
 	let selection: { start: number; end: number } | undefined;
 	function remember() {
 		if (tracking && field && !composing) selection = { start: field.selectionStart ?? 0, end: field.selectionEnd ?? 0 };
@@ -74,9 +74,10 @@
 		{ segment: place?.id ?? null, ...(place && { take: usedId(place) }), at, label });
 	let kept: DraftCell | null = null;
 
-	function hold(next: string | null) {
+	function hold(next: string | null, keepHistory = false) {
 		draft = left = next;
 		if (next === null) {
+			if (!keepHistory) history = draftHistory();
 			steps = [];
 			continuing = false;
 		}
@@ -143,7 +144,7 @@
 			if (previewing) actions.cancel();
 			previewing = false;
 			issue = '';
-			if (final || raw === text) hold(null);
+			if (final || raw === text) hold(null, !final);
 		} else {
 			issue = change(next, !final, undefined, at && steps.length ? { at, steps } : undefined);
 			if (issue && previewing) actions.cancel();
@@ -154,6 +155,7 @@
 
 	function finish() {
 		if (draft !== null && !composing) edit(draft, true);
+		if (draft === null) history = draftHistory();
 	}
 	/**
 	 * Chromium은 초점이 있던 칸을 걷기 직전에도 blur를 보낸다. 그때는 요소도 부품도 남아 있어 사람이 칸을 떠난 것과 구별되지 않는다.
@@ -163,7 +165,7 @@
 		queueMicrotask(() => {
 			if (gone) return;
 			if (draft === null) issue = '';
-			else finish();
+			finish();
 		});
 	}
 	/** 여러 줄 칸은 Enter가 줄을 바꾸므로 Esc로 확정하고 떠난다. 긴 글을 버리지 않는다. 확정하지 못했으면 칸에 남는다. */
@@ -229,7 +231,11 @@
 			if (draft === null) origin = text;
 			hold(node.value);
 		} else {
-			if (tracking && node.value !== before) {
+			const restored = tracking && event instanceof InputEvent && history.restore(event.inputType, node.value);
+			if (restored) {
+				steps = restored;
+				continuing = false;
+			} else if (tracking && node.value !== before) {
 				if (selection && selection.start === selection.end && node.value.length < before.length) {
 					selection.start = Math.min(selection.start, node.selectionStart ?? selection.start);
 				}
@@ -242,6 +248,7 @@
 				} else {
 					steps = [...steps, step];
 				}
+				history.add(before, node.value, steps);
 				continuing = typing || (event instanceof InputEvent && event.inputType.startsWith('delete'));
 			}
 			selection = undefined;

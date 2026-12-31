@@ -250,6 +250,62 @@ test('요점 중간에 같은 낱말을 여러 줄 붙여도 원래 낱말을 �
 	expect((await stored(page, site)).segments[1].marks).toEqual([{ at: '/points/1', text: '15분', nth: 3, bold: true }]);
 });
 
+test('제목 앞뒤를 쓰는 사이 다른 창에서 저장한 굵기를 함께 담는다', async ({ page, site, context }) => {
+	const other = await context.newPage();
+	await open(other, site, deck);
+	await open(page, site, deck);
+	const field = page.locator('[data-at="/title"]');
+	await field.focus();
+	await field.press('Home');
+	await page.keyboard.insertText('새 ');
+	await field.press('End');
+	await page.keyboard.insertText('요');
+	await select(other.locator('[data-at="/title"]'), '15분');
+	await button(other, '굵게').click();
+	const marks = [{ at: '/title', text: '15분', bold: true }];
+	expect((await stored(other, site)).segments[0].marks).toEqual(marks);
+	await field.press('Enter');
+	const saved = (await stored(page, site)).segments[0];
+	expect(saved.props.title).toBe('새 ' + title + '요');
+	expect(saved.marks).toEqual(marks);
+	await expect(stage(page).locator('h1 span')).toHaveText('15분', wait);
+});
+
+test('확정 전 되돌리기와 다시 하기는 그때의 글과 굵기를 함께 살린다', async ({ page, site }) => {
+	await open(page, site, deck);
+	const field = page.locator('[data-at="/title"]');
+	await select(field, '15분');
+	await button(page, '굵게').click();
+	await stored(page, site);
+	await field.press('End');
+	await page.keyboard.insertText('요');
+	await select(field, '15분');
+	await field.press('Backspace');
+	await field.press('ControlOrMeta+z');
+	await expect(field).toHaveValue(title + '요');
+	await field.press('Enter');
+	const marks = [{ at: '/title', text: '15분', bold: true }];
+	expect((await stored(page, site)).segments[0].marks).toEqual(marks);
+
+	await field.press('End');
+	await field.press('1');
+	await select(field, '15분');
+	await page.keyboard.insertText('20');
+	await field.press('ControlOrMeta+z');
+	await expect(field).toHaveValue(title + '요1');
+	await field.press('ControlOrMeta+Shift+z');
+	await expect(field).toHaveValue(title.replace('15분', '20') + '요1');
+	await select(field, '20');
+	await expect(button(page, '굵게')).toHaveAttribute('aria-pressed', 'true');
+	await field.press('ControlOrMeta+z');
+	await field.press('End');
+	await field.press('2');
+	await field.press('ControlOrMeta+Shift+z');
+	await expect(field).toHaveValue(title + '요12');
+	await field.press('Enter');
+	expect((await stored(page, site)).segments[0].marks).toEqual(marks);
+});
+
 const folder = 'themes/paper-register/';
 const paperFiles = Object.fromEntries(await Promise.all([
 	'theme.css', 'fonts/LICENSE.txt', 'fonts/Pretendard-Medium.subset.woff2', 'fonts/Pretendard-Bold.subset.woff2'

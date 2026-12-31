@@ -85,20 +85,39 @@ export function textStep(before: string, after: string, selection?: { start: num
 }
 
 /** 바꾼 범위 전체에 공통인 서식만 잇는다. 삽입은 양옆에 같은 서식이 있을 때만 안쪽이다. */
+function shift(values: Uint8Array, { start, end, insert }: TextStep) {
+	const common = start === end ? values[start - 1] & values[end] :
+		values.subarray(start, end).reduce((a, b) => a & b);
+	const next = new Uint8Array(values.length + insert.length - (end - start));
+	next.set(values.subarray(0, start));
+	next.fill(common, start, start + insert.length);
+	next.set(values.subarray(end), start + insert.length);
+	return next;
+}
+
+/** 다른 창에서 바꾼 서식을 추측으로 덮거나, 실제 입력을 따라가도 잃는 경우는 사람이 고른다. */
+export function carriesChanges(before: string, after: string, changes: Uint8Array, steps?: readonly TextStep[]) {
+	let current = before;
+	for (const step of steps ?? [textStep(before, after)]) {
+		const { start, end, insert } = step;
+		if (start < 0 || start > end || end > current.length) return false;
+		const replaced = changes.subarray(start, end);
+		if (replaced.some(Boolean) && (!steps || !insert.trim() || !replaced.every(value => value === replaced[0]))) return false;
+		changes = shift(changes, step);
+		current = current.slice(0, start) + insert + current.slice(end);
+	}
+	return current === after;
+}
+
 export function movedMarks(marks: readonly TextMark[], at: string, before: string, after: string, steps?: readonly TextStep[]): TextMark[] {
 	if ((before === after && !steps) || !marks.some((mark) => mark.at === at)) return [...marks];
 	let values = formatsOf(marks, at, before);
 	let current = before;
-	for (const { start, end, insert } of steps ?? [textStep(before, after)]) {
+	for (const step of steps ?? [textStep(before, after)]) {
+		const { start, end, insert } = step;
 		if (start < 0 || start > end || end > current.length) return movedMarks(marks, at, before, after);
-		const common = start === end ? values[start - 1] & values[end] :
-			values.subarray(start, end).reduce((a, b) => a & b);
-		const next = new Uint8Array(values.length + insert.length - (end - start));
-		next.set(values.subarray(0, start));
-		next.fill(common, start, start + insert.length);
-		next.set(values.subarray(end), start + insert.length);
+		values = shift(values, step);
 		current = current.slice(0, start) + insert + current.slice(end);
-		values = next;
 	}
 	if (current !== after) return movedMarks(marks, at, before, after);
 	return updated(marks, at, before, after, values);
