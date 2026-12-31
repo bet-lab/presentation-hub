@@ -2,7 +2,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { button, test } from '../helpers/library-e2e.ts';
-import { deck, NIGHT, PAPER, readyStage, stop, WAIT } from '../helpers/theme-e2e.ts';
+import { deck, NIGHT, PAPER, readyStage, review, stop, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
 
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
@@ -113,6 +113,63 @@ test('덱 배율과 요소 설정을 지키고 초안을 취소한 뒤 같은 �
 	expect(worktreeChanges(before, await worktreeSnapshot(root))).toEqual([]);
 });
 
+test('원본 여백이 바뀌면 입력칸과 그림이 새 원본을 따르고 이전 값도 다시 입력할 수 있다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const { root, git } = library.repo;
+	const file = join(root, 'themes', PAPER, 'theme.css');
+	const hub = await library.start();
+	await page.goto(hub.url + '/themes?view=detail&theme=' + PAPER);
+	await edit(page).click({ timeout: WAIT });
+	await readyStage(page, PAPER, 0);
+	const left = field(page, '왼쪽 여백');
+	const reset = button(page, '왼쪽 여백 초기화');
+	await expect(left).toHaveValue('64');
+	await field(page, '강조색').fill('#446688');
+	await writeFile(file, (await readFile(file, 'utf8'))
+		.replace('--layout-margin-left: var(--spacing-16)', '--layout-margin-left: 90px')
+		.replace('--layout-margin-right: var(--spacing-16)', '--layout-margin-right: 50vw'));
+	await git('commit', '-qam', '왼쪽 여백 변경');
+	await expect(draft(page)).toContainText('원본이 바뀌었습니다', { timeout: WAIT });
+	await expect.poll(() => variable(page, '--layout-margin-left'), { timeout: WAIT }).toBe('90px');
+	await expect(left).toHaveValue('90');
+	await expect(draft(page).locator('label').filter({ hasText: '왼쪽 여백' })).toContainText('원본 90px');
+	await expect(reset).toBeDisabled();
+	await expect(field(page, '오른쪽 여백')).toHaveValue('50vw');
+	await left.fill('640');
+	await expect(draft(page)).toContainText('양쪽 여백 사이에 16px 이상');
+	await expect.poll(() => variable(page, '--layout-margin-left')).toBe('90px');
+	await left.fill('64');
+	await expect.poll(() => variable(page, '--layout-margin-left')).toBe('64px');
+	await expect(reset).toBeEnabled();
+	await reset.click();
+	await expect(left).toHaveValue('90');
+	await expect.poll(() => variable(page, '--layout-margin-left')).toBe('90px');
+	await left.fill('80');
+	await left.fill('90');
+	await expect(reset).toBeDisabled();
+	await expect(field(page, '강조색')).toHaveValue('#446688');
+	await expect.poll(() => variable(page, '--color-accent')).toBe('#446688');
+	await expect(draft(page)).toContainText('원본이 바뀌었습니다');
+});
+
+test('판정 메모만 저장하면 초안에 원본 변경 알림이 뜨지 않는다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const hub = await library.start();
+	await page.goto(hub.url + '/themes?view=detail&theme=' + PAPER);
+	await edit(page).click({ timeout: WAIT });
+	await readyStage(page, PAPER, 0);
+	await field(page, '강조색').fill('#446688');
+	await page.locator('#close-stage').click();
+	await unfoldReview(page);
+	await review(page).getByRole('textbox', { name: '메모' }).fill('판정만 바꾼다');
+	await button(review(page), '저장').click();
+	await expect(review(page)).toContainText('저장됨', { timeout: WAIT });
+	await button(page, '초안 이어서 편집').click();
+	await readyStage(page, PAPER, 0);
+	await expect.poll(() => variable(page, '--color-accent'), { timeout: WAIT }).toBe('#446688');
+	await expect(draft(page)).not.toContainText('원본이 바뀌었습니다');
+});
+
 test('작업 사본에서 저장 제한을 알리고 원본 글꼴이 달라져도 입력을 남긴다', async ({ page, library }) => {
 	test.setTimeout(120_000);
 	const copy = await library.repo.addWorktree('draft', 'draft');
@@ -134,6 +191,25 @@ test('작업 사본에서 저장 제한을 알리고 원본 글꼴이 달라져�
 	await expect(lost).toContainText('본문 크기 32', { timeout: WAIT });
 	await button(lost, '‘' + PAPER + '’ 초안 취소').click();
 	await expect(lost).toHaveCount(0);
+});
+
+test('보이지 않을 만큼 작은 글자와 투명한 배경은 입력만 남기고 강조색의 공백은 무시한다', async ({ page }) => {
+	await page.goto('/themes?view=detail&theme=' + PAPER);
+	await edit(page).click({ timeout: WAIT });
+	await readyStage(page, PAPER, 0);
+	const size = field(page, '본문 크기');
+	const background = field(page, '슬라이드 배경색');
+	const before = await variable(page, '--color-slide-bg');
+	await size.fill('0.0000001');
+	await expect(draft(page)).toContainText('글자 크기는 8px 이상');
+	await expect(size).toHaveValue('0.0000001');
+	await expect.poll(() => variable(page, '--font-size-base')).toBe('25px');
+	await background.fill('#00000000');
+	await expect(draft(page)).toContainText('불투명한 배경색을 입력하세요.');
+	await expect(background).toHaveValue('#00000000');
+	await expect.poll(() => variable(page, '--color-slide-bg')).toBe(before);
+	await field(page, '강조색').fill(' #44668880 ');
+	await expect.poll(() => variable(page, '--color-accent')).toBe('#44668880');
 });
 
 test('테마의 글꼴 파일을 받지 못한 캡처도 편집한 값을 보존하고 대체 글꼴을 알린다', async ({ page }) => {

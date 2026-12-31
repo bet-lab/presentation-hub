@@ -5,7 +5,7 @@ import type { SpecFont, ThemeSpec } from '../../src/slices/themes/theme-spec.cli
 
 const font: SpecFont = { families: [], faces: [], value: { state: 'read', text: 'sans-serif' } };
 const spec: ThemeSpec = {
-	fonts: { heading: font, body: font, mono: font }, value: () => ({ state: 'read', text: '60px' })
+	fonts: { heading: font, body: { ...font, value: { state: 'read', text: 'serif' } }, mono: font }, value: () => ({ state: 'read', text: '60px' })
 };
 const canvas = { w: 1280, h: 720 };
 
@@ -34,4 +34,33 @@ it('바깥 여백은 반대편 여백과 합쳐 캔버스 안에 남고 글자�
 	expect(previewValues(input, spec, { ...canvas, h: 800 }).values).toMatchObject({
 		'--layout-margin-top': '600px', '--layout-margin-bottom': '120px', '--font-size-3xl': '721px'
 	});
+});
+
+it('새 원본과 같아진 입력은 지우지 않고 원본 위에 덧씌우지 않는다', () => {
+	const input = { '--layout-margin-left': '60', '--font-sans': 'serif' };
+	expect(previewValues(input, spec, canvas).values).toEqual({});
+	expect(input).toEqual({ '--layout-margin-left': '60', '--font-sans': 'serif' });
+});
+
+it('글자는 8px부터, 본문은 가로와 세로에 16px 이상을 남긴다', () => {
+	const input = { '--font-size-base': '0.0000001', '--layout-margin-left': '1219.9', '--layout-margin-top': '645' };
+	expect(Object.keys(previewValues(input, spec, canvas).errors)).toHaveLength(3);
+	expect(previewValues({ '--font-size-base': '8', '--layout-margin-left': '1204', '--layout-margin-top': '644' }, spec, canvas).errors).toEqual({});
+});
+
+it('원본 여백의 화면 단위는 캔버스에서 재고, 셈할 수 없으면 알리되 입력을 막지 않는다', () => {
+	const input = { '--layout-margin-left': '640' };
+	const withMargin = (text: string): ThemeSpec => ({ ...spec, value: () => ({ state: 'read', text }) });
+	expect(previewValues(input, withMargin('50vw'), canvas).errors['--layout-margin-left']).toContain('16px');
+	expect(previewValues(input, withMargin('50vh'), canvas).errors).toEqual({});
+	const result = previewValues(input, withMargin('calc(1em + 20px)'), canvas);
+	expect(result.values['--layout-margin-left']).toBe('640px');
+	expect(result.notices['--layout-margin-left']).toContain('확인할 수 없습니다');
+});
+
+it('색의 앞뒤 공백을 무시하고 슬라이드 배경색에만 투명도를 허용하지 않는다', () => {
+	const result = previewValues({ '--color-accent': ' #446688 ', '--color-slide-bg': '#00000000', '--color-text-primary': '#ffffff80' }, spec, canvas);
+	expect(result.values).toEqual({ '--color-accent': '#446688', '--color-text-primary': '#ffffff80' });
+	expect(result.errors['--color-slide-bg']).toContain('불투명');
+	expect(previewValues({ '--color-slide-bg': ' #123456FF ' }, spec, canvas).values).toEqual({ '--color-slide-bg': '#123456FF' });
 });

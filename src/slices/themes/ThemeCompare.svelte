@@ -214,12 +214,12 @@
 	const specs = themeSpecs(() => wantedSpecs.map((theme) => ({ id: theme.id, css: styleOf(theme), canvas })));
 	const css = $derived(selected && styleOf(selected));
 	const reading = $derived(specs.of(css));
-	// 주소의 세대 번호는 다른 테마를 고쳐도 바뀐다. 이 테마의 파일과 CSS 해시만 견준다.
-	const sourceTag = $derived(JSON.stringify([folderTag, css?.split('/').at(-1)]));
+	// 세대 번호는 다른 테마를, 폴더 태그는 판정만 고쳐도 바뀐다. 이 테마의 CSS 해시만 견준다.
+	const sourceTag = $derived(css?.split('/').at(-1) ?? '');
 	const changed = $derived(!!draft && draft.source !== sourceTag);
 	const lostDrafts = $derived([...drafts].filter(([id, item]) =>
 		Object.keys(item.input).length && !themes.some((theme) => theme.id === id)));
-	const original = $derived(changed ? draft?.original ?? reading.spec : reading.spec ?? draft?.original);
+	const original = $derived(reading.spec ?? draft?.original);
 	const preview = $derived(draft && reading.spec && previewValues(draft.input, reading.spec, canvas));
 	const picture = $derived(selected ? enlargedUrl(selected) + '#' + stop + JSON.stringify(preview?.values ?? {}) : '');
 	let fontMissing = $state(false);
@@ -233,7 +233,7 @@
 	function changeDraft(name: DraftName, text?: string) {
 		if (!draft || !selectedId || !original) return;
 		const input = { ...draft.input };
-		if (text === undefined || text === inputValue(original, name)) delete input[name];
+		if (text === undefined || (reading.spec && text === inputValue(reading.spec, name))) delete input[name];
 		else input[name] = text;
 		drafts.set(selectedId, { ...draft, original, input });
 	}
@@ -581,7 +581,7 @@
 {#snippet editPanel()}
 	{#if draft}
 		{#if original}
-			<ThemeDraft spec={original} current={reading.spec ?? original} input={draft.input} errors={preview?.errors ?? {}} {changed} {fontMissing}
+			<ThemeDraft spec={original} input={draft.input} errors={preview?.errors ?? {}} notices={preview?.notices ?? {}} {changed} {fontMissing}
 				restricted={catalog?.writable ? '' : workspace ? '읽기 전용 공간이나 파일 편집용 작업 사본에서는 화면에서 저장할 수 없습니다. ' : '읽기 전용 공간에서는 저장할 수 없습니다. '}
 				change={changeDraft} cancel={cancelDraft} />
 		{:else}
