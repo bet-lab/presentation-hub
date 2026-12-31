@@ -18,7 +18,7 @@
 	import LayoutFacts from './LayoutFacts.svelte';
 	import ThemeSpec from './ThemeSpec.svelte';
 	import { deckThemes } from './deck-theme.svelte.ts';
-	import { deckLanguageName, languageRefusal, languageWarning, themeFit, unfitReason, usableThemes } from './theme-language.wire.ts';
+	import { deckLanguageName, languageRefusal, languageWarning, themeFit, unfitReason, usableThemes, type DeckLanguage } from './theme-language.wire.ts';
 	import ThemeFilter from './ThemeFilter.svelte';
 	import { columnLabel, duplicateDeckIds, fullPositionLabel, slidePlaces } from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
@@ -232,9 +232,9 @@
 		return '';
 	});
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
-	const refusalOf = (themeId: string): string => {
+	const refusalOf = (themeId: string, language: DeckLanguage | undefined): string => {
 		const theme = themes.find(({ id }) => id === themeId);
-		return theme ? applyRefusal(theme) || languageRefusal(deckLanguage, theme, themes) : '';
+		return theme ? applyRefusal(theme) || languageRefusal(language, theme, themes) : '';
 	};
 	/** 쓸 수 있는 테마는 위의 덱 정보에 한 번 적으므로 줄마다 까닭만 적는다 */
 	const shortRefusal = (theme: ThemeMeta) => applyRefusal(theme) || unfitReason(deckLanguage, theme);
@@ -247,7 +247,7 @@
 		void update({ ...patch, ...(selected && !filterOf(next)(selected) && { theme: null, other: null }) });
 	}
 	const isApplyLocked = (themeId: string): boolean =>
-		applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId) || !!refusalOf(themeId);
+		applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId) || !!refusalOf(themeId, deckLanguage);
 	const requestBlocked = $derived(session.problem || catalog?.held || catalog?.issues.some(({ file }) => file.startsWith('themes/' + selectedId + '/')));
 	/** 요청에 적는 견본의 말과 비율. 처음 보이는 한국어 16:9는 적지 않는다 */
 	const specimenNote = (theme: ThemeMeta) =>

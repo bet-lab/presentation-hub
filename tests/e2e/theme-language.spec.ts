@@ -72,6 +72,31 @@ test('영어 덱에는 한국어 테마를 적용할 수 없고 까닭과 쓸 �
 	await expect(row(page, PAPER).locator('[data-language-warning]')).toHaveText(WARNED);
 });
 
+test('「이 덱에 쓰기」를 누른 뒤 다른 탭이 덱의 언어를 바꿨으면 최신 언어로 다시 확인하고 적용하지 않는다', async ({ page, library }) => {
+	await prepare(library.repo);
+	const hub = await library.start();
+	const url = hub.url + '/api/decks/korean';
+	let puts = 0;
+	await page.route(url, async (route) => {
+		if (route.request().method() === 'PUT' && !puts++) {
+			const read = await page.request.get(url);
+			const saved = await page.request.put(url, {
+				headers: { 'Content-Type': 'application/json', 'If-Match': read.headers().etag, Origin: hub.url },
+				data: JSON.stringify({ ...await read.json(), language: 'en' })
+			});
+			expect(saved.status()).toBe(204);
+		}
+		await route.continue();
+	});
+	await page.goto(hub.url + '/themes?deck=korean');
+	const use = page.locator(`[data-use="${PAPER}"]`).first();
+	await expect(use).toBeEnabled({ timeout: WAIT });
+	await use.click();
+	await expect(page.locator('[data-sonner-toast]').filter({ hasText: REFUSED })).toBeVisible(SAVED);
+	expect(puts).toBe(1);
+	expect(JSON.parse(await fileOf(library.repo, 'korean'))).toMatchObject({ language: 'en', theme: 'default' });
+});
+
 test('혼합 덱의 비교에서는 지금 쓰는 테마 다음에 두 언어를 지원하는 테마를 놓고, 한 언어만 지원하는 테마에는 알린다', async ({ page, library }) => {
 	await prepare(library.repo);
 	await putDeck(library.repo.root, 'plain', deckText('plain', { language: 'mixed' }, [slide('a', '냉방 부하 Cooling load 24')]));

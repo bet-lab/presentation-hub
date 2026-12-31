@@ -60,6 +60,22 @@ it('덱을 읽는 사이에 새 테마를 사용하지 않게 됐으면 저장�
 	expect(site.puts).toHaveLength(1);
 });
 
+it('보낼 때마다 방금 읽은 덱의 언어로 확인한다. 화면을 읽은 뒤 다른 탭이 언어를 바꿨어도 맞지 않는 테마를 적용하지 않는다', async () => {
+	const apply = (site: ReturnType<typeof server>) => changeDeckTheme({
+		url: '/api/decks/rules', target, from: 'default', to: 'paper', refusal: (language) => language === 'en' ? '영어 덱' : ''
+	}, site.request);
+	const early = server();
+	early.edit({ language: 'en' });
+	expect(await apply(early)).toEqual({ ok: false, message: '영어 덱' });
+	expect(early.puts).toHaveLength(0);
+	const late = server({ before: [() => late.edit({ language: 'en' })] });
+	expect(await apply(late)).toEqual({ ok: false, message: '영어 덱' });
+	expect([late.puts.length, late.deck.theme]).toEqual([1, 'default']);
+	// 다른 탭이 맞는 언어로 바꾸거나 지웠으면 적용한다
+	late.edit({ language: undefined });
+	expect(await apply(late)).toEqual({ ok: true });
+});
+
 it('읽은 판의 태그로 테마만 바꾸고, 같은 길로 되돌린다', async () => {
 	const site = server();
 	expect(await move(site.request)).toEqual({ ok: true });
