@@ -89,6 +89,17 @@ describe('같은 간격', () => {
 		expect(rects[0].x).toBe(517);
 		expect(gaps(guides, 'x')).toEqual([]);
 	});
+	it('세로를 맞추면서 옆줄로 비켜나면 가로는 끌려가지 않는다', () => {
+		// 두 이웃의 아래끝 200에 맞으면 더는 나란하지 않아 양쪽 간격 50의 근거가 없다
+		const { rects, guides } = drop([box(500, 500, 100, 100)], [box(100, 100, 100, 100), box(400, 100, 100, 100)], { x: -247, y: -302 });
+		expect(rects[0]).toMatchObject({ x: 253, y: 200 });
+		expect(guides.map(({ axis }) => axis)).toEqual(['y']);
+	});
+	it('같은 간격이 서지 않게 되면 닿는 거리 안의 끝이나 가운데에 맞춘다', () => {
+		const { rects, guides } = drop([box(500, 500, 100, 100)], [box(100, 100, 100, 100), box(400, 100, 100, 100), box(257, 500, 60, 60)], { x: -247, y: -302 });
+		expect(rects[0]).toMatchObject({ x: 257, y: 200 });
+		expect(lines(guides, 'x')).toEqual([257]);
+	});
 });
 
 describe('격자와 화면 끝', () => {

@@ -54,8 +54,12 @@ function around({ blocks }: Row, own: Block) {
 	return { before, after };
 }
 
+/** 무엇에 맞출지. 앞의 것이 놓인 자리에서 맞지 않으면 다음 것으로 물러난다 */
+const levels = ['all', 'lines', 'none'] as const;
+
 /** 가장 가까운 맞춤까지 옮길 거리. 닿는 것이 없으면 null이다 */
-function pull(row: Row, own: Block, reach: number): number | null {
+function pull(row: Row, own: Block, reach: number, level: typeof levels[number]): number | null {
+	if (level === 'none') return null;
 	let best: number | null = null;
 	const offer = (by: number) => { if (Math.abs(by) <= reach && (best === null || Math.abs(by) < Math.abs(best))) best = by; };
 	for (const { at, middle } of row.lines) {
@@ -65,6 +69,7 @@ function pull(row: Row, own: Block, reach: number): number | null {
 			offer(at - own.high);
 		}
 	}
+	if (level === 'lines') return best;
 	const { before, after } = around(row, own);
 	if (before && after && after.low - before.high >= own.high - own.low) offer((before.high + after.low) / 2 - mid(own));
 	for (const { low, high, cross } of row.gaps) {
@@ -113,13 +118,25 @@ export function snapBoxes(boxes: readonly Box[], lead: Box, delta: Point, snappi
 		return { x: spanOf(outlines.map(({ x }) => x)), y: spanOf(outlines.map(({ y }) => y)) };
 	};
 	const seen = whole(free);
-	const by = { x: pull(near.x, { ...seen.x, cross: seen.y }, reach), y: pull(near.y, { ...seen.y, cross: seen.x }, reach) };
 	const plain = grid ? moveBoxes(boxes, lead, delta, true, canvas) : free;
-	// 화면 끝에 막힌 자리에서 잰 거리이므로 거기까지 온 만큼에 더한다
-	const to = (axis: Axis) => free[0][axis] - boxes[0][axis] + (by[axis] ?? 0);
-	const pulled = moveBoxes(boxes, lead, { x: to('x'), y: to('y') }, false, canvas);
-	const rects = plain.map((rect, at) => ({
-		...rect, x: by.x === null ? rect.x : tidy(pulled[at].x), y: by.y === null ? rect.y : tidy(pulled[at].y)
-	}));
-	return { rects, guides: guidesAt(near, whole(rects)) };
+	const place = (by: Record<Axis, number | null>) => {
+		// 화면 끝에 막힌 자리에서 잰 거리이므로 거기까지 온 만큼에 더한다
+		const to = (axis: Axis) => free[0][axis] - boxes[0][axis] + (by[axis] ?? 0);
+		const pulled = moveBoxes(boxes, lead, { x: to('x'), y: to('y') }, false, canvas);
+		return plain.map((rect, at) => ({
+			...rect, x: by.x === null ? rect.x : tidy(pulled[at].x), y: by.y === null ? rect.y : tidy(pulled[at].y)
+		}));
+	};
+	// 같은 간격은 다른 축에서 나란할 때만 선다. 다른 축을 맞추면서 나란하지 않게 됐거나 화면 끝에 막혔으면 그 축은 물러나, 안내 없이 끌려가지 않는다
+	const level = { x: 0, y: 0 };
+	for (;;) {
+		const by = {
+			x: pull(near.x, { ...seen.x, cross: seen.y }, reach, levels[level.x]), y: pull(near.y, { ...seen.y, cross: seen.x }, reach, levels[level.y])
+		};
+		const rects = place(by);
+		const guides = guidesAt(near, whole(rects));
+		const lost = axes.filter((axis) => by[axis] !== null && !guides.some((guide) => guide.axis === axis));
+		if (!lost.length) return { rects, guides };
+		for (const axis of lost) level[axis]++;
+	}
 }
