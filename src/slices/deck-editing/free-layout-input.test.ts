@@ -284,11 +284,11 @@ describe('자유 배치 입력의 수명', () => {
 		h.tools.choose([1]);
 		expect(h.commands.at(-1)).toMatchObject({ picks: [], rects: null });
 	});
-	it.each([{ writable: false }, { workspace: 'other' }])('기다리는 사이 편집할 수 없게 되거나 편집 대상이 바뀌면 고르지 않는다 %j', (change) => {
+	it('기다리는 사이 편집 대상이 바뀌면 고르지 않는다', () => {
 		const h = start();
 		h.sync({ revision: 2, preview: null });
 		h.tools.choose([0]);
-		h.sync(change);
+		h.sync({ workspace: 'other' });
 		const sent = h.commands.length;
 		h.sync({ writable: true, preview: h.preview });
 		expect(h.commands.slice(sent).filter(({ picks }) => picks.length)).toEqual([]);
@@ -657,15 +657,48 @@ describe('여러 상자 고르기', () => {
 		h.key('Delete');
 		expect(h.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ list: { at: '/boxes', remove: [1, 2] } }));
 	});
-	it('뺀 그림을 기다리는 사이 저장이 잠겼다 풀려도 뺀 상자는 돌아오지 않는다', () => {
+	it.each([[[0, 1, 2], [1, 2]], [[1], [1, 0]]])('그림을 기다리는 사이 저장이 잠겼다 풀려도 Shift로 더하거나 뺀 결과가 남는다 %j → %j', (before, after) => {
 		const h = open();
-		h.tools.choose([0, 1, 2]);
+		h.tools.choose(before);
 		h.cover.addEventListener('focus', () => h.update({ revision: 3, preview: null }), { once: true });
 		h.pointer('pointerdown', AT[0], 1, undefined, { shiftKey: true });
 		h.sync({ writable: false });
-		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [1, 2] }));
+		// 잠긴 동안에는 정렬할 것이 없어 단추가 꺼진다
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: after, aim: [] }));
 		h.sync({ writable: true, preview: h.preview });
-		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [1, 2], chosen: [1, 2] }));
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: after, chosen: after, aim: after }));
+	});
+	it('Shift로 더하고 새 그림이 오기 전에도 정렬 메뉴가 세는 상자를 그대로 옮긴다', () => {
+		const h = open();
+		h.tools.choose([1]);
+		h.cover.addEventListener('focus', () => h.update({ revision: 3, preview: null }), { once: true });
+		h.pointer('pointerdown', AT[0], 1, undefined, { shiftKey: true });
+		h.sync({});
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [1], aim: [1, 0] }));
+		h.tools.align('top', 'picks');
+		const level = [row[0], { ...row[1], y: 60 }, row[2]];
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setProps', id: 'one', props: { boxes: level } });
+		h.sync({ revision: 4, segment: props(...level) });
+		h.sync({ preview: h.preview });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [1, 0], chosen: [1, 0], aim: [1, 0] }));
+	});
+	it('정렬한 직후에도 옮길 상자를 센 채로 둔다. 잠깐이라도 0이 되면 정렬 단추가 꺼져 초점을 잃는다', () => {
+		const h = open();
+		h.tools.choose([1, 0]);
+		h.commit.mockImplementationOnce(() => {
+			h.update({ revision: 3, segment: props(row[0], { ...row[1], y: 60 }, row[2]), preview: null });
+			return true;
+		});
+		h.tools.align('top', 'picks');
+		expect(h.commit).toHaveBeenCalledOnce();
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [1, 0], aim: [1, 0] }));
+	});
+	it('이 구간 밖만 바뀐 것을 합친 뒤에 고친 상자는 고른 채로 둔다', () => {
+		const h = open();
+		h.tools.choose([0, 1]);
+		h.sync({ outside: 1 });
+		h.sync({ revision: 3, segment: props(row[0], { ...row[1], y: 73 }, row[2]) });
+		expect(h.picks()).toEqual([0, 1]);
 	});
 	it('바깥에서 바뀐 목록에서는 내용까지 그대로인 상자만 고른 채로 둔다. 하나를 골랐어도 같다', () => {
 		const [a, b, c] = row, moved = { ...b, y: b.y + 25 };
@@ -751,6 +784,31 @@ describe('끄는 동안의 안내선', () => {
 		h.pointer('pointermove', 0, 1, undefined, at(387));
 		expect(h.now()?.rects?.[0].x).toBeCloseTo(387);
 		expect(h.now()?.guides).toEqual([]);
+	});
+	it.each([1, 2])('화면 너비가 소수여서 플레이어의 너비가 반올림돼도 맞춤 거리의 경계에서 같은 자리에 놓는다. 상자 %i개', (count) => {
+		const pair = { ...own, x: 160, y: 200 };
+		const drop = (outer: number, scale: number, x: number) => {
+			// 앞의 무대가 남아 있으면 그 덮개를 잡는다
+			for (const dispose of cleanup.splice(0)) dispose();
+			document.body.replaceChildren();
+			const h = open([pair]);
+			const inner = Math.round(outer);
+			const result = h.preview?.result;
+			if (!result) throw new Error('그림이 없다');
+			Object.defineProperties(h.frame.contentWindow, { innerWidth: { value: inner }, innerHeight: { value: 500 } });
+			h.sync({ preview: { ...result, pending: false, error: null, result: { ...result, seq: 6, layout: { ...result.layout, width: inner, height: 500, s: scale, batch: 3 } } } });
+			vi.mocked(h.frame.getBoundingClientRect).mockReturnValue(new DOMRect(10.3, 7, outer, 500));
+			if (count > 1) h.tools.choose([2, 0]);
+			const at = (x: number) => ({ clientX: 10.3 + (x - own.x + 100) * scale, clientY: 7 + 100 * scale });
+			h.pointer('pointerdown', 0, 1, undefined, at(own.x));
+			h.pointer('pointermove', 0, 1, undefined, at(x));
+			return h.now()?.rects?.map((rect) => rect.x);
+		};
+		for (const [x, to] of [[389, 400], [388, 400], [387, 387]]) {
+			for (const [outer, scale] of [[890.265625, 890 / 1280], [488.5, 0.38055419921875], [655, 655 / 1280], [363.4, 364 / 1280]]) {
+				expect(drop(outer, scale, x), `${outer} ${x}`).toEqual(count === 1 ? [to] : [to + 100, to]);
+			}
+		}
 	});
 	it('격자를 켰어도 이웃이 가까우면 이웃을 따르고, 멀면 격자를 따르며 선이 없다', () => {
 		const h = open([{ ...still, x: 803, y: 500 }]);

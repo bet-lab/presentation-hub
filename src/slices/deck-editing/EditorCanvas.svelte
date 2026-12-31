@@ -16,6 +16,7 @@
 	import ElementLayer from './ElementLayer.svelte';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
+	import { heldBoxes, type HeldBoxes } from './box-choice.client.ts';
 	import { drawing, scenePoint } from './free-layout-input.client.ts';
 	import { sceneSpace } from './free-layout.client.ts';
 	import { closedToPictures, createPictureInsert, fileProblem, pictureSpot } from './picture-insert.client.ts';
@@ -83,16 +84,22 @@
 		const at = rows.findIndex((row) => row.id === (candidate ?? take));
 		if (rows.length) choose(rows[(at + step + rows.length) % rows.length].id);
 	}
+	/**
+	 * 상자 도구가 입력을 놓은 동안 무엇을 끝내야 상자를 고칠 수 있는지. 비었으면 도구가 붙어 있다. 도구를 내리는 조건은 여기에만 더한다. 상자를 고치는
+	 * 단축키와 고른 번호를 맞춰 보는 일이 모두 이 값을 본다
+	 */
+	const away = $derived(pins.active ? '요청을 보내거나 취소한 뒤' : interactive ? '직접 조작을 끝낸 뒤' : candidate ? '버전 미리보기를 끝낸 뒤' :
+		running ? '재생을 멈춘 뒤' : tool.copying ? '서식 복사를 끝낸 뒤' : '');
 	/** 자유 배치에서 상자 도구가 마지막에 고른 상자 */
 	let box = $state<number | null>(null);
 	/** 지금 자리에 보이지 않는 것까지 고른 상자 */
-	let held = $state.raw<{ segment: string; indexes: readonly number[] } | null>(null);
+	let held = $state.raw<HeldBoxes | null>(null);
 
 	/**
 	 * 고른 번호가 가리키던 버전과 목록. 버전이 바뀌거나, 상자 도구가 내려가 있거나 다른 슬라이드를 보는 사이에 목록이 바뀌었으면 번호를 버린다.
-	 * 남겨 두면 도구가 다시 뜰 때 그 번호에 온 다른 상자를 고른다. 도구가 보고 있는 동안의 변화는 도구가 맞춰 본다.
+	 * 남겨 두면 도구가 다시 뜰 때 그 번호에 온 다른 상자를 고른다. 도구가 보고 있는 동안의 변화는 도구가 맞춰 본다. 무대에서 고른 held는 쓸 때마다 heldBoxes가 견준다.
 	 */
-	let known: { picked: BoxPick; indexes: readonly number[]; owner: string; items: JsonValue[]; tools: boolean; outside?: number } | null = null;
+	let known: { picked: BoxPick; owner: string; items: JsonValue[]; tools: boolean; outside?: number } | null = null;
 	$effect.pre(() => {
 		const now = picked;
 		// 지난 판의 목록과는 견주지 않는다. 돌아오면 그 전의 목록과 견준다
@@ -102,13 +109,12 @@
 		}
 		const home = view.deck.segments.find(({ id }) => id === now?.segment) ?? null;
 		const items = Array.isArray(home?.props.boxes) ? home.props.boxes : [];
-		const owner = lookOwner(home), tools = !candidate && !blocked && !running && segment?.id === now?.segment;
+		const owner = lookOwner(home), tools = !away && segment?.id === now?.segment;
 		const same = known?.outside === view.outside ? sameItem : sameValue;
 		const other = now && known?.picked === now && (known.owner !== owner ||
-			(!(known.tools && tools) && ![now.index, ...known.indexes].every((index) => same(known?.items ?? [], items, index))));
-		const kept = untrack(() => held);
-		known = now && !other ? { picked: now, indexes: kept?.segment === now.segment ? kept.indexes : [], owner, items, tools, outside: view.outside } : null;
-		if (other) picked = held = null;
+			(!(known.tools && tools) && ![now.index, ...now.others ?? []].every((index) => same(known?.items ?? [], items, index))));
+		known = now && !other ? { picked: now, owner, items, tools, outside: view.outside } : null;
+		if (other) picked = null;
 	});
 
 	// 버전을 바꾸면 장면이 통째로 바뀌어 무대가 잠깐 빈다. 새로 그릴 때까지 그 버전의 그림으로 덮는다.
@@ -151,11 +157,11 @@
 	onDestroy(pictures.dispose);
 	/** 무대나 속성의 목록에서 고른 상자들. 지난 판을 보는 동안에는 없다 */
 	export function pickedBoxes() {
-		const boxes = segment?.scene === 'free-layout' && !view.peek ? segment.props.boxes : null;
-		return held && held.segment === segment?.id && Array.isArray(boxes) ? held.indexes.filter((index) => index < boxes.length) : [];
+		return segment?.scene === 'free-layout' && !view.peek ? heldBoxes(held, segment, view.outside) : [];
 	}
-	/** 상자 도구가 입력을 놓은 동안 무엇을 끝내야 상자를 고칠 수 있는지 */
-	export const boxesLocked = () => pins.active ? '요청을 보내거나 취소한 뒤' : interactive ? '직접 조작을 끝낸 뒤' : candidate ? '버전 미리보기를 끝낸 뒤' : '';
+	export const boxesLocked = () => away;
+	/** 상자 도구가 내려가 있는 자유 배치다. 무대에서 누른 키를 구간의 것으로 읽지 않는다 */
+	export const boxesParked = () => segment?.scene === 'free-layout' && !!away;
 	/** 새로 놓은 상자들을 무대에서 고르고, 속성에는 맨 위의 것을 연다 */
 	export function chooseBoxes(indexes: number[]) {
 		const index = indexes.at(-1);
@@ -322,7 +328,7 @@
 		<div inert={blocked} class={['shrink-0', stacked && pins.pointing && '[@media(hover:none)]:hidden']}>
 			{#if !candidate && frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools bind:this={layoutTools} blocked={blocked || running || tool.copying} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box bind:held
+					<FreeLayoutTools bind:this={layoutTools} blocked={!!away} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box bind:held
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}

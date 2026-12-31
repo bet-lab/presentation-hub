@@ -5,8 +5,10 @@
 	import { Grid2x2, BringToFront, SendToBack, SquareDashedMousePointer } from '@lucide/svelte';
 	import AlignMenu from './AlignMenu.svelte';
 	import type { BoxPick, EditorPart } from './editor.client.ts';
+	import type { HeldBoxes } from './box-choice.client.ts';
 	import { bindLayoutTools, drawing } from './free-layout-input.client.ts';
 	import type { Rect } from './free-layout.wire.ts';
+	import { lookOwner } from './take-view.client.ts';
 
 	let { view, actions, frame, blocked, write, picked = $bindable(), box = $bindable(null), held = $bindable(null), busy = $bindable(false) }: EditorPart & {
 		frame: HTMLIFrameElement; blocked: boolean; picked: BoxPick | null; busy?: boolean;
@@ -14,17 +16,15 @@
 		write(index: number): void;
 		/** 무대에서 마지막에 고른 상자. 고른 것을 풀면 null이다 */
 		box?: number | null;
-		/** 보이지 않는 것까지 고른 상자들과 그 구간. 재생처럼 입력을 잠깐 놓은 동안에도 남는다 */
-		held?: { segment: string; indexes: readonly number[] } | null;
+		/** 보이지 않는 것까지 고른 상자들. 재생처럼 입력을 잠깐 놓은 동안에도 남는다 */
+		held?: HeldBoxes | null;
 	} = $props();
-	type Selection = { picks: readonly number[]; rect: Rect | null; grid: boolean; several: boolean };
-	const none: Selection = { picks: [], rect: null, grid: false, several: false };
+	type Selection = { picks: readonly number[]; aim: readonly number[]; rect: Rect | null; grid: boolean; several: boolean };
+	const none: Selection = { picks: [], aim: [], rect: null, grid: false, several: false };
 	let controls = $state.raw<ReturnType<typeof bindLayoutTools>>(null);
 	let selection = $state.raw(none);
 	const result = $derived(drawing(view));
 	const locked = $derived(!view.writable || !result || !controls);
-	/** 정렬은 새 그림을 기다리지 않고 이어서 누를 수 있다. 전환 중에는 고칠 자리가 없다 */
-	const still = $derived(view.writable && !!controls && !!view.target && !('t' in view.target));
 	const boxes = $derived(view.segment?.props.boxes);
 	const last = $derived(Array.isArray(boxes) ? boxes.length - 1 : -1);
 	const count = $derived(selection.picks.length);
@@ -32,7 +32,7 @@
 	const one = $derived(count === 1 ? selection.picks[0] : null);
 	/** 끄는 동안의 자리와 크기. 적어 고치는 칸은 속성에만 있고 놓을 때까지 바뀌지 않는다 */
 	const status = $derived.by(() => {
-		if (count > 1) return count + '개 선택';
+		if (selection.aim.length > 1) return selection.aim.length + '개 선택';
 		if (!selection.rect) return '';
 		const { x, y, width, height } = selection.rect;
 		return `X ${Math.round(x)} Y ${Math.round(y)} · ${Math.round(width)}×${Math.round(height)}`;
@@ -54,7 +54,8 @@
 			else if (!next.chosen.length && picked?.segment === segment && picked?.others?.length && (picked.by === 'stage' || picked === heard)) picked = { ...picked, others: [], by: 'stage' };
 			selection = next;
 			box = index ?? null;
-			held = segment && next.chosen.length ? { segment, indexes: next.chosen } : null;
+			const row = commands.current().segment;
+			held = segment && row?.id === segment && next.chosen.length ? { segment, owner: lookOwner(row), indexes: next.chosen, items: next.items, outside: next.outside } : null;
 			// 무대가 놓은 번호를 목록만 붙들고 있으면 보이지 않는 다른 상자가 고른 것처럼 열려 있다.
 			if (next.lost !== null && picked?.segment === segment && picked?.index === next.lost) picked = null;
 		}, (value) => busy = value, (index) => {
@@ -89,7 +90,7 @@
 		onclick={() => controls?.layer(1)}><BringToFront />앞으로 가져오기</Button>
 	<ToggleButton pressed={selection.several} disabled={locked} title="누르는 상자마다 더하거나 뺍니다 (Shift를 누른 채 눌러도 같습니다)"
 		onclick={() => controls?.gather()}><SquareDashedMousePointer />여러 개 고르기</ToggleButton>
-	<AlignMenu {count} disabled={!still} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
+	<AlignMenu count={selection.aim.length} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
 	<!-- 끄는 동안 줄이 늘면 무대의 크기가 바뀌어 끌기가 끊긴다. 남은 자리만 쓰고 자리를 요구하지 않는다. -->
-	<p class="min-w-0 flex-1 basis-0 truncate text-right text-2xs tabular-nums text-muted-foreground" role={count > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
+	<p class="min-w-0 flex-1 basis-0 truncate text-right text-2xs tabular-nums text-muted-foreground" role={selection.aim.length > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
 </div>

@@ -9,9 +9,9 @@
 	import type { AlignBase, Edge } from './free-layout-align.client.ts';
 	import type { Axis } from './free-layout.client.ts';
 
-	let { count, disabled, align, distribute }: {
-		/** 고른 상자의 수 */
-		count: number; disabled: boolean; align(edge: Edge, base: AlignBase): void; distribute(axis: Axis): void;
+	let { count, align, distribute }: {
+		/** 지금 옮길 수 있는 상자의 수. 0이면 정렬할 수 없다 */
+		count: number; align(edge: Edge, base: AlignBase): void; distribute(axis: Axis): void;
 	} = $props();
 	let chosen = $state<AlignBase>('picks');
 	const base = $derived(count > 1 ? chosen : 'slide');
@@ -26,7 +26,7 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
-			<Button {...props} variant="outline" class="[@media(hover:none)]:h-11" disabled={disabled || !count} title={count ? '고른 상자 정렬' : '상자를 고르면 정렬할 수 있습니다'}>
+			<Button {...props} variant="outline" class="[@media(hover:none)]:h-11" disabled={!count} title={count ? '고른 상자 정렬' : '상자를 고르면 정렬할 수 있습니다'}>
 				<AlignStartVertical />정렬<ChevronDown class="text-muted-foreground" />
 			</Button>
 		{/snippet}

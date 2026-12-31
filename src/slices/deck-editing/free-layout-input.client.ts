@@ -8,8 +8,11 @@ import { layoutMessage, noMarks, readLayoutReceipt, sameLayout, type LayoutComma
 import { neighborsOf, snapBoxes, type Neighbors } from './free-layout-snap.client.ts';
 import { boxRemoval } from './free-layout-boxes.client.ts';
 import { sameItem, sameValue } from './inspector.client.ts';
-import { logicalPoint, type PreviewLayoutJson, type PreviewResultJson } from './preview.client.ts';
+import { frameZoom, logicalPoint, type PreviewLayoutJson, type PreviewResultJson } from './preview.client.ts';
 import { usedId } from './takes.client.ts';
+
+/** 화면의 px를 장면의 px로 풀며 남는 소수 오차를 버린 끈 거리. 남기면 맞춤 거리의 경계에서 화면 너비마다 다른 자리에 놓인다 */
+const span = (by: number) => Math.round(by * 100) / 100;
 
 /** 포인터가 있던 화면의 자리 */
 type Spot = { clientX: number; clientY: number; pointerType: string };
@@ -35,6 +38,11 @@ type State = {
 	rect: Rect | null;
 	/** 고른 상자. 지금 자리에 보이지 않거나 새 그림을 기다리느라 무대에 표시하지 못했으면 picks는 비었어도 여기에는 있다 */
 	chosen: readonly number[];
+	/** chosen이 가리키는 목록과, 그 목록을 맞춰 본 때의 EditorView.outside */
+	items: readonly JsonValue[];
+	outside: number | undefined;
+	/** 정렬이 지금 옮길 상자. 지금 정렬할 수 없으면 비었다 */
+	aim: readonly number[];
 	/** 되돌려서 놓은 번호. 그 자리에는 이제 다른 상자가 있고 지금 보이지 않는다 */
 	lost: number | null;
 };
@@ -63,7 +71,7 @@ const unchanged = (box: Rect, rect: Rect) =>
 export function scenePoint(frame: HTMLIFrameElement, layout: PreviewLayoutJson, space: ReturnType<typeof sceneSpace>, event: { clientX: number; clientY: number }) {
 	const { left, top, width, height } = frame.getBoundingClientRect();
 	if (!width || !height) return null;
-	const sx = width / layout.width, sy = height / layout.height;
+	const sx = frameZoom(width, layout.width), sy = frameZoom(height, layout.height);
 	const at = logicalPoint(layout, (event.clientX - left) / sx, (event.clientY - top) / sy);
 	return { ...logicalPoint(space, at.x, at.y), width, height, scale: layout.s * space.s * Math.min(sx, sy) };
 }
@@ -99,9 +107,8 @@ export function bindLayoutTools(
 	let doubled = false;
 	let pending: Pending | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
-	/** 상자를 마지막으로 맞춰 본 뒤에 덱이 바깥에서 바뀌었다 */
-	let foreign = false;
-	let outside = view.outside;
+	/** 상자를 마지막으로 맞춰 본 때의 EditorView.outside. 지금과 다르면 그 뒤에 덱이 바깥에서 바뀌었다 */
+	let { outside } = view;
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
 	const itemsOf = ({ segment }: EditorView) => Array.isArray(segment?.props.boxes) ? segment.props.boxes : [];
 	const items = () => itemsOf(view);
@@ -119,7 +126,7 @@ export function bindLayoutTools(
 	const engaged = () => drag ?? pending?.drag ?? lasso;
 	function show(rect: Rect | null = null) {
 		busy?.(!!engaged());
-		publish({ segment: view.segment?.id, picks: choice.picks, grid, several, rect, chosen: choice.chosen(), lost: choice.takeLost() });
+		publish({ segment: view.segment?.id, picks: choice.picks, grid, several, rect, chosen: choice.chosen(), items: choice.items, outside, aim: aim().map(({ index }) => index), lost: choice.takeLost() });
 	}
 	function send(marks: Partial<LayoutMarks> = {}) {
 		if (!picture || !page || page !== frame.contentDocument) return null;
@@ -159,10 +166,17 @@ export function bindLayoutTools(
 		const different = view.segment?.id !== next.segment?.id || view.workspace !== next.workspace ||
 			view.deck.id !== next.deck.id || view.generation.id !== next.generation.id ||
 			(!!view.segment && !!next.segment && usedId(view.segment) !== usedId(next.segment));
-		foreign ||= next.outside !== outside;
-		outside = next.outside;
+		const foreign = next.outside !== outside;
 		if (!different && next.revision === view.revision && next.writable === view.writable && page === frame.contentDocument &&
-			result && picture && result.seq === picture.seq && result.document === picture.document && result.layout.batch === picture.layout.batch) return;
+			result && picture && result.seq === picture.seq && result.document === picture.document && result.layout.batch === picture.layout.batch) {
+			// 바깥에서 바뀐 것이 이 구간 밖이다. 여기서 맞춰 두지 않으면 다음 편집까지 바깥 것으로 본다
+			if (foreign) {
+				choice.follow(itemsOf(next), false, true);
+				({ outside } = next);
+				show();
+			}
+			return;
+		}
 		const held = drag && !drag.moved ? drag : null;
 		const meant = held ? held.tap ?? choice.picks : [];
 		cancel();
@@ -180,7 +194,7 @@ export function bindLayoutTools(
 		if (!next.peek || different) {
 			choice.follow(itemsOf(next), different, foreign);
 			if (missed && foreign) missed = { ...missed, picks: missed.picks.filter((index) => sameValue(missed?.items ?? [], itemsOf(next), index)) };
-			foreign = false;
+			({ outside } = next);
 		}
 		const soon = next.writable && next.segment && boxesAt(next.segment, next.target);
 		if (soon) choice.leave((index) => soon.some((row) => row.index === index));
@@ -215,7 +229,7 @@ export function bindLayoutTools(
 	}
 
 	/** 고른 상자들의 자리와 크기를 연산 하나로 바꾼다. 되돌리기 한 번으로 돌아온다 */
-	function place(rects: ReadonlyMap<number, Partial<Rect>>) {
+	function place(rects: ReadonlyMap<number, Partial<Rect>>, indexes = choice.picks) {
 		const segment = view.segment;
 		const source = items();
 		const boxes = source.map((box, index) => {
@@ -223,7 +237,10 @@ export function bindLayoutTools(
 			return isBox(box) && rect && !unchanged(box, { ...box, ...rect }) ? { ...box, ...rect } : box;
 		});
 		if (!segment || boxes.every((box, index) => box === source[index])) return;
-		if (actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } })) choice.committed(boxes, choice.picks);
+		if (actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } })) {
+			missed = null;
+			choice.committed(boxes, indexes);
+		}
 		else send();
 		show();
 	}
@@ -252,19 +269,27 @@ export function bindLayoutTools(
 	}
 
 	/**
-	 * 고른 상자들을 새 자리로 옮긴다. 옮긴 그림이 오기 전에 이어서 눌러도 앞의 결과에서 셈한다. 지금 자리에서 보일 상자가 아니면 옮기지 않는다.
-	 * 셈이 까닭을 주면 옮기지 않고 알린다.
+	 * 정렬이 지금 옮길 상자들. 메뉴가 세는 수와 켜짐도 이것을 본다. 새 그림을 기다리는 동안에도 고른 것과 보일 자리는 편집 자료로 안다. 고른 것 가운데
+	 * 하나라도 지금 자리에 보이지 않으면 비었다.
 	 */
+	function aim(): Drawing[] {
+		const shown = settled() && view.segment && boxesAt(view.segment, view.target) || [];
+		const rows = choice.chosen().map((pick) => shown.find(({ index }) => index === pick));
+		return rows.every((row) => row !== undefined) ? rows : [];
+	}
+
+	/** 고른 상자들을 새 자리로 옮긴다. 옮긴 그림이 오기 전에 이어서 눌러도 앞의 결과에서 셈한다. 셈이 까닭을 주면 옮기지 않고 알린다. */
 	function arrange(to: (boxes: Box[], canvas: { w: number; h: number }) => Point[] | string) {
 		cancel();
-		if (!settled() || choice.waiting || !view.segment) return;
-		const { picks } = choice;
-		const shown = boxesAt(view.segment, view.target) ?? [];
-		const boxes = choice.chosen().length ? picks.flatMap((pick) => shown.find(({ index }) => index === pick)?.box ?? []) : [];
-		if (!boxes.length || boxes.length !== picks.length) return;
-		const next = to(boxes, sceneSpace(view.deck.canvas, view.segment));
+		const rows = aim();
+		if (!rows.length || !view.segment) return;
+		const next = to(rows.map(({ box }) => box), sceneSpace(view.deck.canvas, view.segment));
 		if (typeof next === 'string') actions.notify(next);
-		else place(new Map(picks.map((pick, at) => [pick, next[at]])));
+		else {
+			place(new Map(rows.map(({ index }, at) => [index, next[at]])), rows.map(({ index }) => index));
+			// 옛 자료를 보는 채로 두면 옮길 상자가 없다고 알려 단추가 잠깐 꺼지고, 메뉴가 닫히며 돌려준 초점을 잃는다
+			sync(actions.current());
+		}
 	}
 
 	function point(event: Spot, inside: boolean) {
@@ -355,7 +380,7 @@ export function bindLayoutTools(
 		const p = point(hand.last, false);
 		const lead = hand.held.find(({ index }) => index === hand.hit.index)?.box;
 		if (!p || !lead || !view.segment || p.width !== hand.width || p.height !== hand.height) return null;
-		const delta = hand.again || hand.still ? { x: 0, y: 0 } : { x: p.x - hand.x, y: p.y - hand.y };
+		const delta = hand.again || hand.still ? { x: 0, y: 0 } : { x: span(p.x - hand.x), y: span(p.y - hand.y) };
 		const space = sceneSpace(view.deck.canvas, view.segment);
 		const boxes = hand.held.map(({ box }) => box);
 		const snapped = !hand.hit.corner && hand.slid && !free ? snapBoxes(boxes, lead, delta, { grid, near: hand.near, reach: REACH }, space) : null;

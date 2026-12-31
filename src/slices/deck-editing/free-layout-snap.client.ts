@@ -61,7 +61,7 @@ const levels = ['all', 'lines', 'none'] as const;
 function pull(row: Row, own: Block, reach: number, level: typeof levels[number]): number | null {
 	if (level === 'none') return null;
 	let best: number | null = null;
-	const offer = (by: number) => { if (Math.abs(by) <= reach && (best === null || Math.abs(by) < Math.abs(best))) best = by; };
+	const offer = (by: number) => { if (tidy(Math.abs(by)) <= reach && (best === null || Math.abs(by) < Math.abs(best))) best = by; };
 	for (const { at, middle } of row.lines) {
 		if (middle) offer(at - mid(own));
 		else {

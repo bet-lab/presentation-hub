@@ -2,8 +2,28 @@
  * 자유 배치에서 고른 상자들. 상자에는 id가 없어 목록의 번호로 적고, 목록이 바뀔 때마다 그 번호에 같은 상자가 있는지 맞춰 본다. 마지막에 고른
  * 것이 끝에 오고 속성에는 그 상자가 열린다. 고른 것은 덱에 저장하지 않는다.
  */
-import type { JsonValue } from './format.wire.ts';
+import type { JsonValue, SegmentJson } from './format.wire.ts';
 import { sameItem, sameValue } from './inspector.client.ts';
+import { lookOwner } from './take-view.client.ts';
+
+/**
+ * 무대에서 고른 상자들과, 그 번호가 가리키는 목록. 상자 도구는 재생이나 서식 복사처럼 내려가 있는 동안 목록을 맞춰 보지 못한다. 번호만 남기면 그사이
+ * 바뀐 목록의 다른 상자를 가리키므로 쓸 때마다 heldBoxes로 견준다
+ */
+export type HeldBoxes = {
+	segment: string;
+	/** 이 목록이 든 버전 */
+	owner: string;
+	indexes: readonly number[]; items: readonly JsonValue[]; outside: number | undefined;
+};
+
+/** 고른 상자 가운데 지금 목록에서도 같은 상자인 것. 이 탭의 편집을 거치지 않고 바뀌었으면 내용까지 같아야 한다 */
+export function heldBoxes(held: HeldBoxes | null, segment: SegmentJson | null, outside: number | undefined): number[] {
+	const boxes = segment?.props.boxes;
+	if (!held || !segment || segment.id !== held.segment || lookOwner(segment) !== held.owner || !Array.isArray(boxes)) return [];
+	const same = held.outside === outside ? sameItem : sameValue;
+	return held.indexes.filter((index) => same([...held.items], boxes, index));
+}
 
 /** 하나를 더하거나 뺀 목록 */
 export const toggled = (picks: readonly number[], index: number): number[] =>
@@ -39,6 +59,8 @@ export function createBoxChoice() {
 	return {
 		get picks() { return picks; },
 		get waiting() { return wanted !== undefined; },
+		/** 고른 번호가 가리키는 목록 */
+		get items() { return base; },
 		get visited() { return visited ?? numbers().at(-1) ?? null; },
 		numbers,
 		/** 어느 상자인지 분명한 번호 */
@@ -65,10 +87,9 @@ export function createBoxChoice() {
 			resting = [];
 			wanted = undefined;
 		},
-		/** 무대의 표시만 거둔다. 다른 구간이나 버전으로 갔으면 고른 것도 잊는다. 그림을 기다리던 선택은 버리되 거기서 뺀 상자는 되살리지 않는다 */
+		/** 무대의 표시만 거둔다. 다른 구간이나 버전으로 갔으면 고른 것도 잊는다. 그림을 기다리던 선택이 있으면 그것이 고른 것이다 */
 		park(forget: boolean) {
-			const last = picks.length ? picks : resting;
-			resting = forget ? [] : last.filter((index) => !wanted || wanted.includes(index));
+			resting = forget ? [] : numbers();
 			picks = [];
 			wanted = undefined;
 		},
@@ -88,6 +109,7 @@ export function createBoxChoice() {
 		/** 편집기가 스스로 고친 목록이다. 어느 상자인지 안다 */
 		committed(items: JsonValue[], indexes: readonly number[]) {
 			picks = [...indexes];
+			wanted = undefined;
 			base = items;
 			loose = false;
 			visited = null;

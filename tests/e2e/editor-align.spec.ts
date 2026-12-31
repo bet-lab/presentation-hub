@@ -58,10 +58,9 @@ const align = async (page: Page, name: string, by?: '고른 상자끼리' | '슬
 	}
 	await page.getByRole('menuitem', { name }).click();
 };
-/** 플레이어가 그린 상자의 보이는 외곽을 슬라이드의 px로 잰다. 화면 배율이 달라도 같은 수가 나온다 */
-const seen = (page: Page) => stage(page).locator('[data-box]').first().evaluate((node) => {
+const outlines = (page: Page) => stage(page).locator('[data-box]').first().evaluate((node) => {
 	const root = node.closest<HTMLElement>('.ph-theme');
-	if (!root) throw new Error('무대가 없다');
+	if (!root) return null;
 	const all = root.getBoundingClientRect(), scale = all.width / root.offsetWidth;
 	const round = (value: number) => Math.round(value / scale * 100) / 100;
 	return [...root.querySelectorAll('[data-box]')].map((box) => {
@@ -69,6 +68,14 @@ const seen = (page: Page) => stage(page).locator('[data-box]').first().evaluate(
 		return { left: round(left - all.left), top: round(top - all.top), right: round(right - all.left), bottom: round(bottom - all.top) };
 	});
 });
+/** 플레이어가 그린 상자의 보이는 외곽을 슬라이드의 px로 잰다. 화면 배율이 달라도 같은 수가 나온다. 새 그림으로 갈리는 순간의 옛 상자를 잡았으면 다시 잰다 */
+async function seen(page: Page) {
+	for (let tries = 0; tries < 20; tries++) {
+		const rows = await outlines(page);
+		if (rows) return rows;
+	}
+	throw new Error('무대가 없다');
+}
 const gaps = (rows: Awaited<ReturnType<typeof seen>>, from: 'left' | 'top', to: 'right' | 'bottom') => {
 	const sorted = rows.toSorted((a, b) => a[from] - b[from]);
 	return sorted.slice(1).map((row, at) => Math.round((row[from] - sorted[at][to]) * 100) / 100);
@@ -286,7 +293,7 @@ test('폭이 다른 세 상자의 가운데를 끌면 양쪽 간격이 같은 �
 		await controls.unchanged();
 		if (!grid) continue;
 		// 이웃이 멀면 격자를 따르고 선은 없다
-		await hold(page, 1, 54, 0);
+		await hold(page, 1, 52, 0);
 		await expect.poll(async () => (await seen(page))[1].left).toBe(480);
 		await expect(guides(page)).toHaveCount(0);
 		await page.keyboard.press('Escape');
