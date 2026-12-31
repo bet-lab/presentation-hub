@@ -143,7 +143,9 @@
 	const pictures = untrack(() => createPictureInsert(session.actions, {
 		closed: () => closed, picked: () => place, box: () => box,
 		choose: (index) => chooseBoxes([index]),
+		forget: () => cutter?.forget(),
 		async swap(path, ref) {
+			cutter?.forget();
 			cutting = pointerOf(path);
 			await tick();
 			return cutter?.swap(ref) ?? null;

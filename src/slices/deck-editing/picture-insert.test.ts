@@ -69,7 +69,7 @@ async function open(first: string) {
 	const { actions } = session;
 	await session.saving.refresh();
 	actions.select({ segment: first, beat: 0 });
-	const insert = createPictureInsert(actions, { closed: () => state.closed, picked: () => state.picked, box: () => null, choose, swap });
+	const insert = createPictureInsert(actions, { closed: () => state.closed, picked: () => state.picked, box: () => null, choose, swap, forget: vi.fn() });
 	stops.push(session.dispose, insert.dispose);
 	return {
 		session, actions, notify, choose, swap, state, insert,

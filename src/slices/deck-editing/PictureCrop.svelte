@@ -1,6 +1,8 @@
 <script module lang="ts">
 	/** 새 그림을 넣은 차례. 크기를 읽는 사이에 다른 그림을 넣었으면 앞의 것은 그만둔다. 속성과 무대가 함께 센다 */
 	let swaps = 0;
+	/** 새 그림을 보이는 창을 닫는다. 나중 그림이 창 없이 들어가도 앞 그림의 창이 남지 않게 한다 */
+	let dismiss: (() => void) | undefined;
 </script>
 
 <script lang="ts">
@@ -169,6 +171,7 @@
 		const now = ++turn;
 		start = view;
 		incoming = next;
+		if (next) dismiss = close;
 		before = draft = current;
 		words = fields.words ? String(item[fields.words]) : '';
 		issue = '';
@@ -182,6 +185,7 @@
 		if (!read) issue = '그림의 크기를 읽지 못해 자를 수 없습니다.';
 	}
 	function close() {
+		if (dismiss === close) dismiss = undefined;
 		open = false;
 		turn++;
 		clearTimeout(timer);
@@ -199,7 +203,8 @@
 	 * 끝난다. 넣지 못했으면 까닭을 준다
 	 */
 	export function swap(next: string): Promise<string> | null {
-		const now = ++swaps;
+		forget();
+		const now = swaps;
 		const current = cropOf(item);
 		if (!current || !isCropped(current)) return null;
 		const origin = view, was = String(item[fields.media]);
@@ -211,8 +216,11 @@
 			return '';
 		});
 	}
-	/** 크기를 읽는 중인 그림을 넣지 않는다 */
-	export const forget = () => { swaps++; };
+	/** 크기를 읽는 중이거나 창에서 묻고 있는 앞의 그림을 넣지 않는다 */
+	export function forget() {
+		swaps++;
+		dismiss?.();
+	}
 
 	function apply() {
 		if (!start || stale || !settled) return;

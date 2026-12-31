@@ -106,6 +106,8 @@ type Stage = {
 	choose(index: number): void;
 	/** 구도를 정해 둔 칸이면 자르기 창이 새 그림을 맡는다. 맡지 않으면 null 이고, 넣거나 창을 연 뒤에 끝난다 */
 	swap(path: FieldPath, ref: string): Promise<string | null>;
+	/** 앞서 넣은 그림을 자르기 창이 아직 묻고 있으면 그만둔다 */
+	forget(): void;
 };
 
 type Waiting = { start: EditorView };
@@ -135,8 +137,11 @@ export function createPictureInsert(actions: EditorActions, stage: Stage) {
 		if (closed) return closed;
 		if (!ready.ok) return ready.message;
 		if (spot.kind === 'cell') {
-			return propAt(view.segment.props, spot.path) === ready.ref ? '이미 들어 있는 그림입니다.' :
-				put(view, async () => await stage.swap(spot.path, ready.ref) ?? changeProp({ view, actions }, spot.path, ready.ref));
+			if (propAt(view.segment.props, spot.path) === ready.ref) {
+				stage.forget();
+				return '이미 들어 있는 그림입니다.';
+			}
+			return put(view, async () => await stage.swap(spot.path, ready.ref) ?? changeProp({ view, actions }, spot.path, ready.ref));
 		}
 		const { boxes } = view.segment.props;
 		if (!Array.isArray(boxes)) return CHANGED;

@@ -31,8 +31,8 @@ test.beforeEach(async ({ page, controls }) => {
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
 });
 
-function png(tint: number) {
-	const photo = new PNG({ width: 96, height: 54 });
+function png(tint: number, width = 96, height = 54) {
+	const photo = new PNG({ width, height });
 	for (let i = 0; i < photo.data.length; i += 4) photo.data.set([i % 241, tint, 124, 255], i);
 	const buffer = PNG.sync.write(photo);
 	return { buffer, ref: 'media:' + sha256(buffer) };
@@ -130,6 +130,37 @@ test('구도를 정해 둔 큰 그림에 비율이 다른 그림을 놓거나 �
 	await controls.save('setProps', async () => { await (await dragOver(page, [files[1]]))(); }, async (_, deck) => {
 		expect(deck.segments[4].props).toMatchObject({ image: dropped[1].ref, zoom: 2 });
 	});
+	await expect(dialog).toHaveCount(0);
+});
+
+test('무대에 그림을 잇달아 넣으면 앞 그림의 자르기 창은 닫히고 나중 그림만 남는다', async ({ page, controls }) => {
+	await select(page, 'large');
+	const picture = stage(page).locator('img');
+	await loaded(picture);
+	const [width, height] = await picture.evaluate((node: HTMLImageElement) => [node.naturalWidth, node.naturalHeight]);
+	const dialog = page.getByRole('dialog');
+	// 창이 뜨면 더 넣을 수 없으니 뜨기 전에 함께 넣는다
+	const both = (first: Buffer, second: Buffer) => cover(page).evaluate((node, files) => {
+		for (const bytes of files) {
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File([new Uint8Array(bytes)], '무늬.png', { type: 'image/png' }));
+			node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+		}
+	}, [[...first], [...second]]);
+	const other = png(40), same = png(90, width, height), last = png(200, 60, 90);
+	await controls.save('setProps', () => both(other.buffer, same.buffer), async (_, deck) => {
+		expect(deck.segments[4].props).toMatchObject({ image: same.ref, zoom: 2 });
+	});
+	await expect(dialog).toHaveCount(0);
+	await both(other.buffer, last.buffer);
+	await expect(dialog.locator('[data-crop-window]')).toBeVisible({ timeout: 15_000 });
+	await expect(dialog.locator('img').first()).toHaveJSProperty('naturalWidth', 60);
+	await controls.save('setProps', () => button(dialog, '적용').click(), async (_, deck) => {
+		expect(deck.segments[4].props).toMatchObject({ image: last.ref, fit: 'fill' });
+	});
+	// 이미 든 그림을 나중에 넣어도 앞 그림의 창은 남지 않는다
+	await both(other.buffer, last.buffer);
+	await notice(page, '이미 들어 있는 그림입니다.');
 	await expect(dialog).toHaveCount(0);
 });
 
