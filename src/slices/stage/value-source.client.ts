@@ -118,21 +118,28 @@ function followsDeck(element: Element, root: HTMLElement, property: string, { tr
 	});
 }
 
-/** 요소부터 뿌리까지 전환을 끄고 읽는다. 장면이 !important 로 적은 전환은 문서에 거는 규칙으로 꺼지지 않아, 바꿔 본 값이 바로 움직이지 않는다 */
-const stilled = <T>(element: Element, root: HTMLElement, read: () => T): T =>
-	trying(element, (wear) => {
-		wear('');
-		return element === root || element.parentElement === null ? read() : stilled(element.parentElement, root, read);
-	});
+/**
+ * 장면이 !important 로 적은 전환까지 끄고 읽는다. 전환이 켜져 있으면 바꿔 본 값이 바로 움직이지 않는다. !important 끼리는 층 안의 규칙이 층 밖의
+ * 규칙을 이긴다. 요소에는 아무것도 적지 않는다. style 속성이 생기면 그 속성을 보는 규칙이 켜져 화면과 다른 값을 읽는다
+ */
+export function stilled<T>(doc: Document, read: () => T): T {
+	const still = new (doc.defaultView ?? window).CSSStyleSheet();
+	still.replaceSync('@layer { *, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important } }');
+	doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, still];
+	try {
+		return read();
+	} finally {
+		// 되돌린 값으로 스타일을 계산해 둔 뒤에 걷는다. 함께 걷으면 그 차이만큼 전환이 시작된다
+		void doc.documentElement.getBoundingClientRect();
+		doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((other) => other !== still);
+	}
+}
 
 /**
  * 물려받는 속성의 값을 정한 곳. 요소에서 테마 뿌리까지 올라가며 그 속성을 처음 적은 요소를 찾는다. 같은 요소에 여러 곳이 적었으면 덱이 그
  * 요소에 건 값이 이기고, 나머지는 어느 규칙이 이겼는지 가리지 않고 모른다고 한다
  */
-export const sourceOf = (element: Element, root: HTMLElement, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson =>
-	stilled(element, root, () => stillSourceOf(element, root, tracked, exactly));
-
-function stillSourceOf(element: Element, root: HTMLElement, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson {
+export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson {
 	const { properties } = tracked;
 	const [property = ''] = properties;
 	if (followsDeck(element, root, property, tracked)) {

@@ -248,6 +248,8 @@ test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 �
 		['ul:has(&) { transition: all 1s }', '600', '덱 전체 글자'], ['ul:has(&) { font-weight: 800 } font-weight: inherit', '800', '컴포넌트에서 정한 값'],
 		['font-weight: bolder', '900', '덱 전체 글자 값에 따라 달라짐'], ['font-weight: 300', '300', '컴포넌트에서 정한 값'],
 		['font-weight: var(--font-weight-body)', '600', '덱 전체 글자 · --font-weight-body'],
+		// 재는 동안 조상에 없던 속성이 생기면 켜지는 규칙이다. 화면에는 걸리지 않으므로 출처도 아니다
+		['ul[style] & { font-weight: 300 } font-weight: inherit', '600', '덱 전체 글자'],
 		...['transition: all 1s', ':is(ul, div):has(&), & { transition: all 1s 1s }', ':is(ul, div):has(&), & { transition: all 1s 1s !important }'].flatMap((slow) => [
 			[slow + '; font-weight: bolder', '900', '덱 전체 글자 값에 따라 달라짐'], [slow + '; font-weight: inherit', '600', '덱 전체 글자'],
 			[slow + '; font-weight: var(--font-weight-body)', '600', '덱 전체 글자 · --font-weight-body'], [slow + '; font-weight: 300', '300', '컴포넌트에서 정한 값']
