@@ -196,7 +196,8 @@
 		{/if}
 	</div>
 {:else if selected || total > 0}
-	<p data-target-summary="specimen" class="min-w-0 flex-1 text-2xs text-muted-foreground max-sm:basis-full">
+	<!-- 휴대폰에서는 바로 위의 고르개 셋이 같은 덱, 테마, 자리를 보이므로 그림에 자리를 준다 -->
+	<p data-target-summary="specimen" class="min-w-0 flex-1 text-2xs text-muted-foreground max-sm:sr-only">
 		{total > 0 ? specimenSummary + ' · ' : specimenSummary}{#if total > 0}<span class="tabular-nums" data-target-position>{position}</span>{/if}
 	</p>
 {/if}

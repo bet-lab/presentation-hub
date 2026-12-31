@@ -56,7 +56,7 @@
 	<Dialog.Content closable={false} class="sm:max-w-md" data-linked-move onCloseAutoFocus={(event) => { event.preventDefault(); asked?.request.back(); }}>
 		<Dialog.Header>
 			<Dialog.Title>이어진 슬라이드의 연결이 끊깁니다</Dialog.Title>
-			<Dialog.Description>
+			<Dialog.Description class="text-balance break-keep">
 				{#if asked}{asked.groups.join('과 ')}은 {asked.groups.length > 1 ? '각각 ' : ''}한 장면을 이어서 보여 주는 슬라이드입니다. {asked.together && asked.picked ? `이 가운데 ${asked.picked}만 옮기면` : '이 자리로 옮기면 차례가 바뀌어'} 앞뒤 화면이 이어지지 않습니다.{asked.together ? ` 함께 옮기면 ${asked.range}이 모두 움직입니다.` : ''}{/if}
 			</Dialog.Description>
 		</Dialog.Header>
