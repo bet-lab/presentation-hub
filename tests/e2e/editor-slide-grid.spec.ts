@@ -157,6 +157,8 @@ test.describe('떨어진 여러 장', () => {
 		await page.keyboard.press('ControlOrMeta+z');
 		await inGrid(page, moved);
 		await page.keyboard.press('Tab');
+		await expect(button(panel(page), '고른 슬라이드 메뉴')).toBeFocused();
+		await page.keyboard.press('Tab');
 		await expect(button(panel(page), '선택 해제')).toBeFocused();
 		await page.keyboard.press('Tab');
 		await expect(button(panel(page), '앞으로 옮기기')).toBeFocused();
