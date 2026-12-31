@@ -335,4 +335,34 @@ test.describe('종이 색인', () => {
 		await button(page, '강조색').click();
 		expect((await stored(page, site)).segments[0].marks).toEqual([{ at: '/title', text: '15분', accent: true }]);
 	});
+
+	test('600과 bolder가 모두 700 파일을 고르면 굵기를 더하지 않는다', async ({ page, site }) => {
+		await open(page, site, paper);
+		const heading = stage(page).locator('h1');
+		await expect(heading.locator('span')).toHaveText('15분', wait);
+		await heading.evaluate(async node => {
+			const rules = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]);
+			const medium = rules.find(rule => rule instanceof CSSFontFaceRule &&
+				rule.style.fontWeight === '500' && rule.style.fontFamily.includes('paper-register__body'))!;
+			const style = document.createElement('style');
+			style.textContent = medium.cssText.replace('paper-register__body', 'paper-register__heading');
+			document.head.append(style);
+			node.style.fontWeight = '600';
+			await document.fonts.load('600 32px paper-register__heading');
+		});
+		await expect(heading).toHaveCSS('font-weight', '600');
+		await select(page.locator('[data-at="/title"]'), '발표');
+		await expect(button(page, '굵게')).toHaveAttribute('aria-disabled', 'true');
+	});
+
+	test('굵게가 막힌 제목에서 더 넓게 골라도 기존 굵기를 푼다', async ({ page, site }) => {
+		await open(page, site, paper);
+		await expect(stage(page).locator('h1 span')).toHaveText('15분', wait);
+		const field = page.locator('[data-at="/title"]');
+		await select(field, title);
+		await expect(button(page, '굵게')).toHaveAttribute('aria-pressed', 'true');
+		await field.press('ControlOrMeta+b');
+		await expect(button(page, '굵게')).toHaveAttribute('aria-disabled', 'true');
+		expect((await stored(page, site)).segments[0]).not.toHaveProperty('marks');
+	});
 });

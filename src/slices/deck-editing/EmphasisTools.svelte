@@ -4,9 +4,10 @@
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import * as Tooltip from '$hub-ui/ui/tooltip/index.ts';
 	import { shortcut } from './editor-clipboard.client.ts';
-	import { formats, moveMarks, pressed, toggleMark, type Emphasis, type TextStep } from './emphasis.client.ts';
+	import { hasBold, formats, moveMarks, pressed, toggleMark, type Emphasis, type TextStep } from './emphasis.client.ts';
 	import { propAt, stepsOf, submit } from './inspector.client.ts';
 	import type { EditorPart } from './editor.client.ts';
+	import { sameBoldWeight } from './theme-fonts.client.ts';
 	import { lookOwner } from './take-view.client.ts';
 
 	let { part, at, field, text, shown, steps, finish }: {
@@ -24,8 +25,7 @@
 		const family = style.fontFamily.split(',')[0].trim().replace(/["']/g, '');
 		const faces = [...page.fonts].filter(face => face.family.replace(/["']/g, '') === family && face.style === style.fontStyle);
 		if (!faces.some(face => face.status === 'loaded')) return false;
-		const weights = faces.map(face => face.weight.split(/\s+/).at(-1));
-		return weights.every(weight => Number(weight === 'normal' ? 400 : weight === 'bold' ? 700 : weight) <= Number(style.fontWeight));
+		return sameBoldWeight(Number(style.fontWeight), faces.map(face => face.weight));
 	}
 
 	const tools = [
@@ -55,7 +55,8 @@
 	function apply(style: Emphasis) {
 		if (!range) return;
 		const { start, end } = range;
-		if (style === 'bold' && atHeaviest() && !pressed(values, start, end, style)) return;
+		const clear = style === 'bold' && atHeaviest();
+		if (clear && !hasBold(values, start, end)) return;
 		const text = field.value;
 		const owner = lookOwner(part.view.segment);
 		finish();
@@ -63,7 +64,7 @@
 		const { segment } = view;
 		const path = stepsOf(at);
 		if (!view.writable || !segment || lookOwner(segment) !== owner || !path || propAt(segment.props, path) !== text) return;
-		const marks = toggleMark(segment.marks ?? [], at, text, start, end, style);
+		const marks = toggleMark(segment.marks ?? [], at, text, start, end, style, clear ? 'clear' : 'toggle');
 		const why = submit({ view, actions }, { kind: 'setMarks', id: segment.id, marks: marks.length ? marks : null });
 		if (why) actions.notify(why);
 		field.focus({ preventScroll: true });
@@ -96,7 +97,8 @@
 	<div class="flex gap-1" role="group" aria-label="선택한 글 강조" bind:this={bar}>
 		<Tooltip.Provider delayDuration={200}>
 			{#each tools as { style, name, key, Icon } (style)}
-				{const active = $derived(pressed(values, range.start, range.end, style))}
+				{const active = $derived(style === 'bold' && heaviest
+					? hasBold(values, range.start, range.end) : pressed(values, range.start, range.end, style))}
 				{const unavailable = $derived(style === 'bold' && heaviest && !active)}
 				<Tooltip.Root>
 					<Tooltip.Trigger>

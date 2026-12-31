@@ -65,13 +65,17 @@ function updated(marks: readonly TextMark[], at: string, before: string, after: 
 	return placed ? kept : [...kept, ...next];
 }
 
+export function hasBold(values: Uint8Array, start: number, end: number) {
+	return values.subarray(start, end).some(value => value & styles.bold);
+}
+
 export function pressed(values: Uint8Array, start: number, end: number, style: Emphasis) {
 	return start < end && values.subarray(start, end).every((value) => value & styles[style]);
 }
 
-export function toggled(marks: readonly TextMark[], at: string, text: string, start: number, end: number, style: Emphasis) {
+export function toggled(marks: readonly TextMark[], at: string, text: string, start: number, end: number, style: Emphasis, mode: 'toggle' | 'clear' = 'toggle') {
 	const values = formatsOf(marks, at, text);
-	const clear = pressed(values, start, end, style);
+	const clear = mode === 'clear' || pressed(values, start, end, style);
 	for (let i = start; i < end; i++) values[i] = clear ? values[i] & ~styles[style] : values[i] | styles[style];
 	return updated(marks, at, text, text, values);
 }

@@ -1,6 +1,6 @@
 import type { LookJson } from './format.wire.ts';
 import { formatsOf, movedMarks, toggled, type TextMark, type Emphasis, type TextStep } from './emphasis.values.ts';
-export { pressed, type Emphasis, type TextStep } from './emphasis.values.ts';
+export { hasBold, pressed, type Emphasis, type TextStep } from './emphasis.values.ts';
 
 type Mark = NonNullable<LookJson['marks']>[number];
 const read = (marks: readonly Mark[]) => marks.map(({ bold, accent, ...place }) =>
@@ -11,8 +11,8 @@ const write = (marks: TextMark[]): Mark[] => marks.map(({ style, ...place }) =>
 export const formats = (marks: readonly Mark[], at: string, text: string) => formatsOf(read(marks), at, text);
 export const moveMarks = (marks: readonly Mark[], at: string, before: string, after: string, steps?: readonly TextStep[]) =>
 	write(movedMarks(read(marks), at, before, after, steps));
-export const toggleMark = (marks: readonly Mark[], at: string, text: string, start: number, end: number, style: Emphasis) =>
-	write(toggled(read(marks), at, text, start, end, style));
+export const toggleMark = (marks: readonly Mark[], at: string, text: string, start: number, end: number, style: Emphasis, mode?: 'toggle' | 'clear') =>
+	write(toggled(read(marks), at, text, start, end, style, mode));
 
 /** 브라우저가 여러 입력을 한 번에 되돌리기도 한다. 같은 글은 진행 방향에서 먼저 만나는 판을 쓴다. */
 export function draftHistory() {

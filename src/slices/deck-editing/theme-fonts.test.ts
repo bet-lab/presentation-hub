@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nearestWeight, themeFonts, weightLabel } from './theme-fonts.client.ts';
+import { nearestWeight, sameBoldWeight, themeFonts, weightLabel } from './theme-fonts.client.ts';
 
 const face = (family: string, weight?: string) =>
 	`@font-face { font-family: ${family}; ${weight ? `font-weight: ${weight};` : ''} src: url(fonts/a.woff2) format('woff2'); }\n`;
@@ -42,4 +42,18 @@ it('굵기는 수와 이름을 함께 적는다', () => {
 		'100 아주 얇게', '200 더 얇게', '300 얇게', '400 보통', '500 중간', '600 조금 굵게', '700 굵게', '800 더 굵게', '900 아주 굵게'
 	]);
 	expect(weightLabel(450)).toBe('450');
+});
+
+it.each([
+	[600, ['500', '700'], true],
+	[600, ['600', '700'], false],
+	[400, ['500', '700'], false],
+	[400, ['500'], true],
+	[700, ['400 800'], false],
+	[800, ['400 800'], true],
+	[600, ['normal', 'bold'], true],
+	[400, [], false],
+	[400, ['normal', '알 수 없음'], false]
+] as const)('굵기 %i에서 %j 중 bolder가 같은 굵기를 쓰거나 획만 덧그리는지 본다', (weight, faces, blocked) => {
+	expect(sameBoldWeight(weight, faces)).toBe(blocked);
 });

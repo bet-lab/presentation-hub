@@ -60,3 +60,10 @@ it('같은 글이 두 번 나오면 가장 가까운 이력을 찾고 새 입력
 	history.add(b, b + '!', [...two, { start: b.length, end: b.length, insert: '!' }]);
 	expect(history.restore('historyRedo', a)).toBeUndefined();
 });
+
+it('굵기가 섞인 글은 보통 전부 굵게 하고, 더 굵게 쓸 수 없을 때만 기존 굵기를 걷는다', () => {
+	const both = [{ ...mark, accent: true as const }];
+	const end = before.length;
+	expect(toggleMark(both, at, before, 0, end, 'bold')).toContainEqual({ at, text: before, bold: true });
+	expect(toggleMark(both, at, before, 0, end, 'bold', 'clear')).toEqual([{ at, text: '15분', nth: 2, accent: true }]);
+});
