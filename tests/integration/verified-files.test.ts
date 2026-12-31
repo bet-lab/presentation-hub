@@ -1,8 +1,10 @@
 /** 저장마다 되풀이하는 확인은 파일이 그대로인 동안만 건너뛴다. */
-import { mkdtemp, rename, rm, utimes, writeFile, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, realpath, rename, rm, utimes, writeFile, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { prepareContentMedia } from '../../src/slices/media/index.server.ts';
+import { fakeMedia, PNG_HEAD, sha256 } from '../helpers/media-add.ts';
 import { MediaType } from '../../src/slices/media/media-hash.values.ts';
 import { verifiedType } from '../../src/slices/media/verified-files.server.ts';
 
@@ -64,4 +66,48 @@ it('통과하지 못한 답은 기억하지 않는다', async () => {
 	read.mockResolvedValueOnce(null);
 	expect(await verifiedType(file, 'a', read)).toBeNull();
 	expect(await reads()).toBe(true);
+});
+
+it('겹친 확인은 한 번만 읽고 미리 한 확인이 실패하면 저장이 다시 읽는다', async () => {
+	later(HOUR);
+	for (const success of [true, false]) {
+		const start = Promise.withResolvers<void>();
+		const stop = Promise.withResolvers<void>();
+		const warm = verifiedType(file, String(success), async () => {
+			start.resolve();
+			await stop.promise;
+			return success ? MediaType.PDF : null;
+		});
+		await start.promise;
+		read.mockClear();
+		const save = verifiedType(file, String(success), read);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		stop.resolve();
+		await warm;
+		expect(await save).toBe(MediaType.PDF);
+		expect(read).toHaveBeenCalledTimes(success ? 0 : 1);
+	}
+});
+
+it('덱과 참고에 쓴 원본만 커밋의 메타로 미리 확인한다', async () => {
+	const root = await realpath(dirname(file));
+	const media = await Promise.all([1, 2, 3].map(async () => {
+		const bytes = fakeMedia(PNG_HEAD);
+		const hash = sha256(bytes);
+		const folder = hash.slice(0, 2);
+		const object = join(root, 'media/objects', folder, hash);
+		await mkdir(dirname(object), { recursive: true });
+		await writeFile(object, bytes);
+		const meta = Buffer.from(JSON.stringify({ sha256: hash, size: bytes.length, type: 'image/png' }));
+		return { object, hash, file: { path: 'media/meta/' + folder + '/' + hash + '.json', bytes: meta, mode: '100644' } };
+	}));
+	later(HOUR);
+	await prepareContentMedia({ hubRoot: root, contentRoot: root }, [media[0].hash], {
+		ok: true, mediaUses: [], value: { items: [{ id: 'item', media: ['media:' + media[1].hash] }] }
+	}, { readCheckout: async () => null, committed: media.map(({ file }) => file) }, new AbortController().signal);
+	read.mockClear();
+	for (const { object, hash } of media.slice(0, 2)) expect(await verifiedType(object, hash, read)).toBe(MediaType.PNG);
+	expect(read).not.toHaveBeenCalled();
+	await verifiedType(media[2].object, media[2].hash, read);
+	expect(read).toHaveBeenCalledOnce();
 });

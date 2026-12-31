@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
+import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { commandCheckout, HUB_COMMAND_VERSION } from '../../src/slices/content-landing/index.server.ts';
 import { HUB } from '../helpers/build.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -28,8 +29,8 @@ async function command(hub: Hub, body: object, path = 'transfer') {
 /** 한 쌍의 기기가 전용 폴더에만 쓰고 각자의 허브에서 같은 원격을 선택한다. */
 async function pair() {
 	const repos = await syncRepos();
-	const start = async (content: string, env: Record<string, string> = {}) => {
-		const hub = await startHub({ content, env: {
+	const start = async (content: string, env: Record<string, string> = {}, nodeArgs?: string[]) => {
+		const hub = await startHub({ content, nodeArgs, env: {
 			HUB_SYNC_REMOTE: 'origin', HUB_MEDIA_STORE: repos.store, HUB_AUTOSAVE_MS: '120000',
 			HUB_SYNC_INTERVAL_MS: '120000', HUB_SYNC_QUIET_MS: '120000', pnpm_config_offline: 'true', ...env
 		} });
@@ -156,3 +157,32 @@ it('실제 서버가 반영 후 조용한 시간에 보내고 다른 기기는 �
 	expect(manual.status, await manual.clone().text()).toBe(200);
 	expect(await manual.json()).toMatchObject({ sync: { report: { state: 'synced' } } });
 });
+
+it('원격 후보 검사 중 강제 종료하면 라이브를 보존하고 다시 켠 뒤 한 번만 반영한다', async () => {
+	const { first, second, a, b, start, close, base } = await pair();
+	const barrier = await builderBarrier();
+	close.push(barrier.cleanup);
+	const hub = await start(first, { PH_TEST_BUILDER: barrier.builderJs }, ['--import', join(HUB, 'tests/helpers/swap-builder.ts')]);
+	close.push(barrier.open);
+	await fetch(hub.url + '/decks.json');
+	await writeFile(join(second, 'article.txt'), '받을 변경');
+	await b('commit', '-qam', '받을 변경');
+	await b('push', '-q', 'origin', 'main');
+	const head = (await b('rev-parse', 'HEAD')).trim();
+	const builds = await barrier.starts();
+	await barrier.hold();
+	const pending = command(hub, { action: 'sync' }).catch(() => null);
+	await barrier.started(builds + 1);
+	process.kill(hub.pid, 'SIGKILL');
+	expect(await pending).toBeNull();
+	await barrier.open();
+	expect((await a('rev-parse', 'HEAD')).trim()).toBe(base);
+	expect(await a('status', '--porcelain')).toBe('');
+	const next = await start(first);
+	for (let i = 0; i < 2; i++) {
+		expect(await (await command(next, { action: 'sync' })).json(), next.output()).toMatchObject({ report: { state: 'synced', head } });
+	}
+	expect((await a('rev-parse', 'HEAD^')).trim()).toBe(base);
+	expect(await readFile(join(first, 'article.txt'), 'utf8')).toBe('받을 변경');
+	expect(await a('status', '--porcelain')).toBe('');
+}, 120_000);

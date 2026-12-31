@@ -48,9 +48,14 @@ export async function syncService(place: 'folder' | 'git' = 'folder') {
 	}
 
 	/** 같은 서버에서 CLI와 브라우저 상태가 한 회차를 함께 본다. contentRoot를 주면 다른 기기의 허브다. */
-	function open(overrides: Partial<SyncOptions> = {}, firstBuild?: () => Promise<void>, contentRoot = first) {
+	function open(overrides: Partial<SyncOptions> = {}, firstBuild?: () => Promise<void>, contentRoot = first, finalsChanged?: () => void) {
 		const writes = createWriteService({ hubRoot, contentRoot }, {
 			readCheckout, firstBuild, validate: async () => true, sync: { ...ports(contentRoot), ...overrides },
+			finals: finalsChanged && {
+				baked: async () => ({ state: 'checking' }), cover: async () => null,
+				pin: async () => ({ ok: false, message: '' }), reopen: async () => ({ ok: false, issues: [], message: '' }), blocked: async () => null,
+				withoutNotes: async () => null, eventRevision: () => '', changed: finalsChanged
+			},
 			experiments: {
 				delayMs: 120000,
 				prepare: async () => {

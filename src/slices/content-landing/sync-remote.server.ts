@@ -88,7 +88,7 @@ export async function connect(site: SyncSite) {
 		return { remote: next, problem: null };
 	}
 
-	return { fetch: () => logged(fetch), observe, take, deliver };
+	return { fetch: () => logged(fetch), observe, tips: () => logged(() => advertised(site, git)), take, deliver };
 }
 
 /** 다시 물어도 같은 답이 오고 사람이 고쳐야 풀리는 까닭이다. 이름을 모르는 까닭은 연결이 돌아오면 풀리는 것으로 본다. */

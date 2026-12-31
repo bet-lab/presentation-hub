@@ -84,4 +84,4 @@ export async function validateSave(input: CandidateInput, referenceBase?: Refere
 }
 
 /** 허브를 켠 뒤 첫 저장이 쓸 답을 미리 만든다. commit에는 브랜치 이름을 주어도 된다. */
-export const prepareWriteAnswer = (input: CandidateInput): Promise<void> => prepareAnswer(input, readCheckout);
+export const prepareWriteAnswer = (input: CandidateInput) => prepareAnswer(input, readCheckout);

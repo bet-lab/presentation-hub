@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { setPriority } from 'node:os';
 
 // 자식 프로세스와 JSON 한 줄씩 주고받는다. 요청 한 줄을 쓰고, 자식이 표준 출력에 쓴 한 줄을 답으로 읽는다.
 // 자식이 멈추거나 죽어도 부른 쪽은 던지지 않고 실패를 값으로 받는다. 자식의 표준 오류는 이 프로세스로 흘리지 않고
@@ -32,6 +33,7 @@ export type ChildJsonRequest = {
 	args: string[];
 	input: unknown;
 	timeoutMs: number;
+	priority?: number;
 	cwd?: string;
 	/** 자식의 환경 변수. 없으면 이 프로세스의 것을 물려준다 */
 	env?: NodeJS.ProcessEnv;
@@ -135,6 +137,13 @@ export function runJsonChild(req: ChildJsonRequest): Promise<ChildJsonResult> {
 		// 그룹은 떼어 띄우되(detached) unref 하지 않는다. 자식이 끝날 때까지 기다리고 그 답을 읽는다
 		const group = req.ownGroup === true && process.platform !== 'win32';
 		const child = spawn(req.command, req.args, { cwd: req.cwd, env: req.env, stdio: ['pipe', 'pipe', 'pipe'], detached: group });
+		if (req.priority !== undefined && child.pid !== undefined) {
+			try {
+				setPriority(child.pid, req.priority);
+			} catch {
+				// 이미 끝났거나 우선순위를 바꿀 수 없는 기기에서도 같은 종료와 응답 검사를 한다.
+			}
+		}
 		// 출력이 닫히기 전에 돌려줄 때 표준 입출력을 놓는다. 끝난 자식의 출력을 다른 프로세스가 쥐고 있어도 붙잡히지 않는다
 		const release = (): void => {
 			child.stdin.destroy();
