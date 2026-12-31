@@ -335,10 +335,21 @@ function followPlaces(items: readonly Item[], change: PropsChange) {
 	return settled(items, nexts);
 }
 
+function keptFields<T extends Item>(items: readonly T[], props: Props): T[] {
+	return items.filter((item) => {
+		const path = pathOf(item.at);
+		return path !== null && locate(item, path, props) !== null;
+	});
+}
+
 /** 링크는 요소 조정과 같은 단서로 찾되, 서로 다른 링크의 대상을 합치지 않는다. 강조할 글은 단서가 아니다. */
 export class Annotations {
 	declare private readonly nominal: void;
 	constructor(readonly links: readonly Item[], readonly marks: readonly { at: string }[]) {}
+
+	keptIn(props: Props): Annotations {
+		return new Annotations(keptFields(this.links, props), this.marks);
+	}
 
 	follow(before: Props, after: Props, list: ListShift | null): Annotations {
 		const change = new PropsChange(before, after, list);
@@ -403,10 +414,7 @@ export class Adjustments {
 
 	/** 장면을 바꾼 뒤에도 남는 값. 내용에 있는 칸의 값만이다. 새 장면에 없는 칸이 내용에 있으면 덱 검사가 거절한다 */
 	keptIn(props: Props): Adjustments {
-		return new Adjustments(this.items.filter((item) => {
-			const path = pathOf(item.at);
-			return path !== null && locate(item, path, props) !== null;
-		}));
+		return new Adjustments(keptFields(this.items, props));
 	}
 
 	/** 다른 구간의 요소 하나에서 온 값을 적거나 지운다. 다른 요소의 값은 남는다 */

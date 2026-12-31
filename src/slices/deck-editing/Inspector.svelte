@@ -250,7 +250,7 @@
 				{:else}
 					<ElementPanel {view} {actions} {tool} {undo} {pins} />
 					{#if segment.scene !== 'free-layout'}<ColumnPanel {tool} />{/if}
-					<AdjustList {view} {tool} />
+					<AdjustList {view} {actions} {tool} />
 					<div class="grid min-w-0 gap-1.5 border-b pb-3">
 						<h2 class="flex items-start gap-2 text-sm font-semibold wrap-anywhere">
 							<PanelsTopLeft class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

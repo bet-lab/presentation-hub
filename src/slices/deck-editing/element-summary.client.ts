@@ -79,14 +79,25 @@ export function itemName(
 
 /** 지금 그림에서 걸지 못한 까닭. 다른 구간에서 퍼뜨린 자식 차례의 값은 그 자리가 없을 수 있어 세지 않는다 */
 export function lackOf(view: EditorView, index: number): string {
-	const { segment, deck, missing = [] } = view;
+	const { segment, missing = [] } = view;
 	const item = segment?.adjust?.[index];
 	if (item && isLost(item)) return '어느 글의 값인지 알 수 없음';
 	if (!item || !segment || view.preview?.result?.segment !== segment.id) return '';
-	const mine = missing.filter((one) => one.item === index && one.segment === deck.segments.indexOf(segment));
+	const mine = missing.filter((one) => one.item === index && one.segment === segment.id);
 	if (mine.some(({ font }) => font !== null)) return '이 테마에 없는 글꼴';
 	const counts = pathOf(item.at) !== null || item.text !== undefined || item.of !== undefined;
 	return counts && mine.length > 0 ? '이 장면에 없음' : '';
+}
+
+/** 아직 보이지 않는 링크는 다른 멈춤점에서 쓰일 수 있으므로 지금 장면의 결과만 보인다. */
+export function missingLinks({ segment, missing, preview }: EditorView) {
+	if (!segment?.links) return [];
+	const current = preview?.result?.segment === segment.id && !preview.result.transition;
+	const absent = new Set(missing?.filter(item => item.segment === segment.id).map(item => item.link));
+	return segment.links.flatMap((item, index) => {
+		const reason = isLost(item) ? '어느 글의 값인지 알 수 없음' : current && absent.has(index) ? '이 장면에 없음' : '';
+		return reason ? [{ item, reason, index }] : [];
+	});
 }
 
 /** 같은 장면과 버전의 다른 구간. 이어진 구간은 늘 함께 바뀌므로 뺀다 */

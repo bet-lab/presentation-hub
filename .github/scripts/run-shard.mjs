@@ -53,7 +53,7 @@ const BROWSER_SECONDS = {
 	'ux-present-source': 70, 'ux-theme-target': 70, 'deck-arrival': 60, 'editor-history': 60, finals: 60, 'free-layout': 60, 'hub-shell': 60,
 	'take-strip': 60, 'theme-detail': 60, 'sync-checks': 60, 'default-scenes': 50, 'library-recovery': 50, 'library-removal': 50, offline: 50,
 	pdf: 50, 'presenter-version': 50, runs: 90, 'request-roundtrip': 50, 'scene-recovery': 50, 'synced-deck': 50, 'take-recovery': 50, 'theme-export': 50,
-	'unused-slides': 50, 'theme-diff': 50, 'present-zoom': 50, 'bake-equivalence': 40, 'detail-history': 40, 'editor-adjust': 40,
+	'unused-slides': 50, 'theme-diff': 50, 'present-zoom': 50, 'element-links': 60, 'bake-equivalence': 40, 'detail-history': 40, 'editor-adjust': 40,
 	'editor-conflict': 40, morph: 40, 'morph-pseudo': 40, preload: 40, 'presenter-marks': 40, 'presenter-rehearsal': 40, 'sync-status': 40,
 	'theme-removal': 40, 'ux-experiment-scope': 40, authoring: 30, 'editor-present': 30, 'editor-transitions': 30, 'editor-wait': 30, 'slide-png': 30, 'frame-timing': 30,
 	'inspector-media-focus': 30, library: 30, 'rapid-morph': 30, 'take-chooser': 30, 'take-removal': 30, 'theme-judgment-conflict': 30,

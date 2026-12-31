@@ -17,7 +17,12 @@ export function outputDeck(deck: DeckJson, run?: string | RunOrder): DeckJson {
 	const result = { ...deck };
 	delete result.runs;
 	if (run && !order) return { ...result, segments: [] };
-	if (!order && !deck.segments.some(row => row.skip)) return deck.runs ? result : deck;
+	if (!order && !deck.segments.some(row => row.skip)) {
+		const plain = deck.runs ? result : deck;
+		if (!deck.segments.some(row => row.links)) return plain;
+		const ids = new Set(deck.segments.map(row => row.id));
+		if (!deck.segments.some(row => row.links?.some(({ to }) => to && 'segment' in to && !ids.has(to.segment)))) return plain;
+	}
 	const indexed = deck.segments.map((row, index) => ({ row, index }));
 	const byId = new Map(indexed.map(item => [item.row.id, item]));
 	const rows = order ? order.flatMap(id => byId.get(id) ?? []) : indexed;
@@ -96,7 +101,8 @@ export function forOutput(opened: OpenDeckJson, run?: string | RunOrder): OpenDe
 	if (!opened.ok) return opened;
 	const deck = outputDeck(opened.deck, run);
 	if (deck === opened.deck) return opened;
-	if (deck.segments === opened.deck.segments) return { ...opened, deck };
+	// 삭제된 대상의 링크만 껐을 때는 발표 순서와 요청 범위를 바꾸지 않는다.
+	if (deck.segments === opened.deck.segments || (!run && deck.segments.length === opened.deck.segments.length)) return { ...opened, deck };
 	if (!deck.segments.length) return { ok: false, errors: [{ rule: 'deck-empty', path: '/segments', message: run ? EMPTY_RUN : ALL_SKIPPED }] };
 	const positions = new Map(deck.segments.map(({ id }, at) => [id, at]));
 	const warnings = opened.warnings.flatMap((issue) => {

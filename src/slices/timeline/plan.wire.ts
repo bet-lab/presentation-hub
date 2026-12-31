@@ -65,6 +65,7 @@ export type SegmentPlanJson = {
 	canvas?: JsonObject;
 	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
 	adjust?: JsonObject[];
+	links?: JsonObject[];
 };
 
 /** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */
@@ -144,7 +145,8 @@ const segmentJson = (plan: SegmentPlan): SegmentPlanJson => {
 		},
 		...pairingJson(plan),
 		...(body.canvas instanceof Unset ? {} : { canvas: body.canvas.json }),
-		...(body.adjust.length === 0 ? {} : { adjust: body.adjust.map((item) => item.json) })
+		...(body.adjust.length === 0 ? {} : { adjust: body.adjust.map((item) => item.json) }),
+		...(body.links.length === 0 ? {} : { links: body.links.map((item) => item.json) })
 	};
 };
 

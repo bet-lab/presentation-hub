@@ -139,7 +139,7 @@ describe('편집기 창의 미리보기', () => {
 		h.ready();
 		const good = h.result();
 		h.reply(good);
-		const missing = [{ segment: 0, item: 1, font: null }];
+		const missing = [{ segment: 'one', item: 1, font: null }];
 		const told = { type: 'values-missing', seq: good.seq, generation: id, document: good.document, load: good.load, missing };
 		h.bridge.preview(deck, { segment: 'one', progress: 0.6 });
 		h.reply(told);

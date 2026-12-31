@@ -4,6 +4,7 @@ import type { DeckWatch } from './capture.client.ts';
 import { DeckFileProblem, DeckMessage, KeyPress, type PlayerFault } from './deck.model.ts';
 import { Detail, KeyCode, StopIndex } from './deck.values.ts';
 import type { DeckPlayer } from './deck-player.client.ts';
+import { elementLinks } from './element-links.client.ts';
 import type { StageEffects } from './effects.client.ts';
 import { issuesText, showErrorScreen } from './error-screen.client.ts';
 import type { Fullscreen } from './fullscreen.client.ts';
@@ -270,6 +271,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		else holds.delete(why);
 		o.decks.cover(holds.size > 0);
 	};
+	let links: ReturnType<typeof elementLinks> | undefined;
+	const previous = () => {
+		if (!links?.previous()) o.decks.prev();
+	};
 	/** 다음과 이전. 화면을 가렸으면 걷기만 하고 넘기지 않는다 */
 	const turn = (go: () => void): void => {
 		if (cover?.lift() !== true) go();
@@ -298,6 +303,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				held.push(() => notice?.remove());
 			} : undefined,
 			began: (move, again) => {
+				links?.clear();
 				notice?.remove();
 				notice = undefined;
 				const position = o.decks.position();
@@ -322,11 +328,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				o.capture.appeared();
 			},
 			// 해시를 먼저 적는다. ready 를 기다리던 쪽이 깨어 주소를 읽을 때 이미 그 자리다
-			arrived: (at) => {
+			arrived: (at, stage) => {
 				zoom?.seen();
 				remember?.();
 				warm('stand');
 				desk?.moved();
+				links?.arrive(at, stage);
 				o.capture.arrived(at);
 			},
 			failed: (at, outcome) => {
@@ -347,7 +354,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				if (!presenting || !started) return;
 				awake?.renew();
 				if (order.action === 'next') turn(o.decks.next);
-				else if (order.action === 'prev') turn(o.decks.prev);
+				else if (order.action === 'prev') turn(previous);
 				else if (order.action === 'resetClock') clock?.reset();
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
@@ -442,6 +449,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					relay: (turn, data) => relay?.(turn, data)
 				});
 				drawing = ink;
+				links = elementLinks(o.root, o.decks, () => holds.size > 0 || ink.tool() !== 'off' || lens.active() || pauses.has('zoom'));
+				held.push(() => { links?.clear(); links = undefined; });
 				held.push(() => { ink.close(); drawing = null; });
 				ownKeys.set(ZOOM_KEY, lens.toggle);
 				held.push(() => {
@@ -508,6 +517,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 							const play = (): void => o.decks.key(new KeyPress(KeyCode.of(code)));
 							if (own !== undefined) {
 								own();
+							} else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(code)) {
+								turn(previous);
 							} else if (EDGE_KEYS.includes(code)) {
 								cover?.lift();
 								play();
@@ -517,7 +528,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						}
 					})
 				);
-				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped, dragged: lens.dragged, width: () => doc.documentElement.clientWidth - side }));
+				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(previous), middle: buttons.tapped,
+					links, dragged: lens.dragged, width: () => doc.documentElement.clientWidth - side }));
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), !presenting && mode.onlyAt ? 'reject' : 'first', place);
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다

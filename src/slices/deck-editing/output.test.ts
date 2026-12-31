@@ -91,3 +91,16 @@ it('제외가 없어도 출력 덱과 그림 입력에는 구성 이름과 순�
 	expect(outputDeck(deck)).toEqual(full);
 	expect(forOutput({ ok: true, deck, warnings: [] })).toEqual({ ok: true, deck: full, warnings: [] });
 });
+
+it('제외한 장이 없어도 삭제된 대상은 발표 사본에서만 지운다', () => {
+	const source = { ...segment('a'), links: [{ at: '/title', to: { segment: 'gone' } }] };
+	expect(outputDeck({ ...abc, segments: [source] }).segments[0].links).toEqual([{ at: '/title' }]);
+	expect(source.links[0].to.segment).toBe('gone');
+});
+
+it('원본 순서인 덱은 링크 때문에 발표 구성의 멈춤점 대응표를 만들지 않는다', () => {
+	const source = { ...segment('a'), links: [{ at: '/title', to: { segment: 'b' } }] };
+	const deck = { ...abc, segments: [segment('b'), source] };
+	expect(outputDeck(deck)).toBe(deck);
+	expect(forOutput({ ok: true, deck: { ...deck, segments: [source] }, warnings: [] })).not.toHaveProperty('sourceStops');
+});

@@ -74,6 +74,7 @@ export type SegmentPlanJson = {
 	canvas?: { [key: string]: JsonValue };
 	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
 	adjust?: { [key: string]: JsonValue }[];
+	links?: { [key: string]: JsonValue }[];
 };
 
 /** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */

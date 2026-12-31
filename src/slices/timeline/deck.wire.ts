@@ -603,7 +603,8 @@ const segmentOf = (raw: ReadSegmentJson): Segment => {
 		enterOf(raw.enter),
 		frameOf(raw),
 		optional(raw.canvas, Overlaid.parse),
-		(raw.adjust ?? []).map((item) => must(Overlaid.parse(item)))
+		(raw.adjust ?? []).map((item) => must(Overlaid.parse(item))),
+		(raw.links ?? []).map((item) => must(Overlaid.parse(item)))
 	);
 	return raw.part === undefined ? new StandaloneSegment(body) : new PartSegment(body, must(PartName.parse(raw.part)));
 };
