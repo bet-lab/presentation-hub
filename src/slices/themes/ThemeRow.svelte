@@ -7,11 +7,14 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { WatchPicture } from './comparison.svelte.ts';
 	import { statuses } from './comparison.client.ts';
+	import { themeLanguagesName, UNKNOWN_LANGUAGE } from './theme-language.wire.ts';
 	import type { ThemeMeta } from './theme.wire.ts';
 	import ThemeSlide from './ThemeSlide.svelte';
 
-	let { theme, chosen, comparing, unsaved, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton, facts }: {
+	let { theme, decks, chosen, comparing, unsaved, problem, visible, stop, ratio, caption, src, check, watchPicture, choose, show, use, sources, copyButton, facts }: {
 		theme: ThemeMeta;
+		/** 이 테마를 쓰는 덱의 제목 */
+		decks: readonly string[];
 		/** 지금 판정하는 테마인지 */
 		chosen: boolean; comparing: boolean;
 		/** 저장하지 않은 판정의 상태. 없으면 비었다 */
@@ -36,13 +39,16 @@
 
 <section class="@container min-w-0" data-theme-row={theme.id} aria-label={theme.name}>
 	<div class="mb-2 flex flex-wrap items-center gap-1 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11">
-		<button type="button" aria-pressed={chosen} data-choose={theme.id}
-			class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline [@media(hover:none)]:min-h-11 aria-pressed:text-selected"
-			onclick={choose}>
-			{#if chosen}<Check class="size-4 shrink-0" />{:else}<Circle class="size-4 shrink-0 text-muted-foreground" />{/if}
-			<span class="min-w-0 break-keep wrap-anywhere">{theme.name}</span>
-		</button>
-		<span class="text-2xs text-muted-foreground">{statuses[theme.status]}</span>
+		<!-- 좁은 줄에서는 상태와 언어를 이름 바로 아래에 두어 뒤의 단추가 다음 줄로 밀리지 않게 한다. -->
+		<div class="flex min-w-0 max-w-full items-center gap-1 @max-md:flex-col @max-md:items-start @max-md:gap-0">
+			<button type="button" aria-pressed={chosen} data-choose={theme.id}
+				class="flex min-w-0 max-w-full items-center gap-2 py-1 pr-1 text-left text-base font-semibold hover:underline [@media(hover:none)]:min-h-11 aria-pressed:text-selected"
+				onclick={choose}>
+				{#if chosen}<Check class="size-4 shrink-0" />{:else}<Circle class="size-4 shrink-0 text-muted-foreground" />{/if}
+				<span class="min-w-0 break-keep wrap-anywhere">{theme.name}</span>
+			</button>
+			<span class="text-2xs text-muted-foreground @max-md:-mt-2.5 @max-md:pl-6" data-theme-facts>{statuses[theme.status]} · {theme.languages?.length ? themeLanguagesName(theme.languages) : '언어 ' + UNKNOWN_LANGUAGE} · <span title={decks.join('\n') || undefined}>{decks.length ? `쓰는 덱 ${decks.length}개` : '쓰는 덱 없음'}</span></span>
+		</div>
 		{#if unsaved}<span class="text-2xs font-medium" data-unsaved>평가 {unsaved}</span>{/if}
 		{@render copyButton(theme)}
 		{#if use}

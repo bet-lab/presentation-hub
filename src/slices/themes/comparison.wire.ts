@@ -11,7 +11,7 @@ export const listing = v.object({
 	writable: v.boolean(), held: v.optional(v.boolean(), false), themes: v.array(v.looseObject({ id: themeId })),
 	folderTags: v.optional(v.array(v.object({ id: v.string(), tag: v.pipe(v.string(), v.regex(/^"[0-9a-f]{64}"$/)) }))),
 	reasons: v.object({ v: v.literal(1), like: names, dislike: names }),
-	issues: v.array(issue), decks: v.array(v.object({ id: deckId, theme: themeId }))
+	issues: v.array(issue), decks: v.array(v.object({ id: deckId, theme: themeId, language: v.exactOptional(v.picklist(['ko', 'en', 'mixed'])) }))
 });
 
 const deckList = v.object({
@@ -39,7 +39,7 @@ export const readPositions = (raw: unknown) => v.parse(position, raw);
 export const readDecks = (raw: unknown) => v.parse(deckList, raw).decks;
 export const readListing = (raw: unknown) => v.parse(listing, raw);
 
-const themed = v.looseObject({ id: deckId, title: v.string(), theme: v.string(), segments: v.array(v.unknown()) });
+const themed = v.looseObject({ id: deckId, title: v.string(), theme: v.string(), language: v.optional(v.picklist(['ko', 'en', 'mixed'])), segments: v.array(v.unknown()) });
 /** 적용 대상과 장수, 테마를 확인할 원문. 그 밖의 칸은 그대로 되돌려 보낸다. */
 export function readDeckFile(text: string) {
 	try {

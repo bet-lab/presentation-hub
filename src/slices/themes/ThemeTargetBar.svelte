@@ -7,7 +7,7 @@
 
 	let {
 		mode, deck, title, showDeckId = false, duplicateDecks = new Set<string>(), slideCount, usingId, usingName, selected, place, stop, total, editHref, decks, canChooseDeck,
-		applyBlockedReason = '', applyBlockId, chooseDeck, useAction
+		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction
 	}: {
 		mode: 'compare' | 'enlarged';
 		/** 비어 있으면 내장 견본 덱을 보는 중이다 */
@@ -31,6 +31,8 @@
 		/** 최신 덱 판을 확인하지 못해 적용이 막힌 이유 */
 		applyBlockedReason?: string;
 		applyBlockId?: string;
+		/** 덱의 언어와 그 언어로 쓸 수 있는 테마 */
+		language?: string;
 		chooseDeck: (id: string) => void;
 		useAction?: Snippet<[ThemeMeta]>;
 	} = $props();
@@ -91,6 +93,7 @@
 						{/if}
 					</p>
 				{/if}
+				{#if language}<p class="text-2xs text-muted-foreground break-keep wrap-anywhere" data-target-language>{language}</p>{/if}
 				{#if applyBlockedReason}
 					<p id={applyBlockId} data-apply-blocked class="text-2xs text-muted-foreground break-keep wrap-anywhere">{applyBlockedReason}</p>
 				{/if}
@@ -187,6 +190,7 @@
 					<span class="tabular-nums" data-target-position>{position}</span>
 				{/if}
 			</p>
+			{#if language}<p class="text-2xs text-muted-foreground break-keep wrap-anywhere" data-target-language>{language}</p>{/if}
 			{#if applyBlockedReason}
 				<p id={applyBlockId} data-apply-blocked class="text-2xs text-muted-foreground break-keep wrap-anywhere">{applyBlockedReason}</p>
 			{/if}
