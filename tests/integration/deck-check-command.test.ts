@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkMedia } from '../../src/apps/cli/check-media.ts';
-import { openCheckedDeck } from '../../src/apps/cli/print-deck.ts';
+import { checkedThemeWarning, openCheckedDeck } from '../../src/apps/cli/print-deck.ts';
 import { segmentTitle } from '../../src/slices/deck-editing/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { deckCheckMain, type DrawDeckStops } from '../../src/slices/stage-build/index.server.ts';
@@ -38,7 +38,8 @@ async function run(args: string[], draw: DrawDeckStops = noDraw): Promise<{ code
 	vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { seen.out += String(chunk); return true; });
 	vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => { seen.err += String(chunk); return true; });
 	const code = await deckCheckMain([...args, '--content', root], {}, HUB, MODULE, {
-		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openCheckedDeck, checkMedia, expandDeck, segmentTitle, drawStops: draw
+		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openCheckedDeck, checkMedia, expandDeck, segmentTitle, drawStops: draw,
+		themeWarning: checkedThemeWarning
 	});
 	return { code, ...seen };
 }
@@ -91,6 +92,22 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 				segment: { number: 2, id: 'two', title: '제목 two', scene: 'absent' }
 			}]
 		});
+	});
+
+	it('덱의 언어를 테마가 다 지원하지 않으면 경고만 적고 0으로 끝난다', async () => {
+		const file = join(root, 'themes/night-field/theme.json');
+		const text = await readFile(file, 'utf8');
+		await writeFile(file, JSON.stringify({ ...JSON.parse(text), languages: ['ko'] }));
+		try {
+			await put('english', [title('one')], { theme: 'night-field', language: 'en' });
+			const ran = await run(['english', '--no-draw', '--json']);
+			expect(ran.code).toBe(0);
+			expect(JSON.parse(ran.out).issues).toMatchObject([{ level: 'warning', rule: 'theme-language', path: '/theme', segment: null }]);
+			await put('unset', [title('one')], { theme: 'night-field' });
+			expect(JSON.parse((await run(['unset', '--no-draw', '--json'])).out).issues).toEqual([]);
+		} finally {
+			await writeFile(file, text);
+		}
 	});
 
 	it('구간이 없는 덱은 발표할 수 없으니 오류로 적고 1로 끝난다', async () => {
