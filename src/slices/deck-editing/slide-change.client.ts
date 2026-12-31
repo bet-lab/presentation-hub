@@ -6,7 +6,7 @@ import { applyEdit, copySegments, transferredLinks } from './edit.client.ts';
 import { otherRatio, placeClip } from './editor-clipboard.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
 import { wholeName } from './picture-look.client.ts';
-import type { SceneMetaListJson } from './ports.ts';
+import type { DeckLanguage, SceneMetaListJson } from './ports.ts';
 import { fitsRequest } from './save-api.wire.ts';
 import { CHOSEN_CHANGED, openReceiver, READ_MS, readNow, RECEIVER_CHANGED, write, type Place, type Receiver } from './segment-send.client.ts';
 import { sameDeck, slideKey, type Slide } from './slide-find.client.ts';
@@ -133,7 +133,13 @@ export async function addSlides(
 /** 고른 슬라이드가 가장 많은 덱. 수가 같으면 먼저 고른 쪽이다 */
 export const mostChosen = (slides: readonly Slide[]): Slide['deck'] => byDeck(slides).sort((a, b) => b.length - a.length)[0][0].deck;
 
-/** 고른 슬라이드로 시작할 새 덱의 내용. 테마, 비율, 쪽 번호, 글자 설정은 mostChosen에서 가져온다. id와 제목은 창에서 정한다 */
+/** 고른 슬라이드가 든 덱들의 언어를 합친 것. 하나라도 정하지 않았으면 undefined다 */
+export function sharedLanguage(slides: readonly Slide[]): DeckLanguage | undefined {
+	const [first, ...others] = new Set(slides.map(({ deck }) => deck.language));
+	return !others.length ? first : first && others.every(Boolean) ? 'mixed' : undefined;
+}
+
+/** 고른 슬라이드로 시작할 새 덱의 내용. 테마, 비율, 쪽 번호, 글자 설정은 mostChosen에서 가져온다. id와 제목, 언어는 창에서 정한다 */
 export async function deckOfSlides(slides: readonly Slide[], signal: AbortSignal, space: Space = {}): Promise<{ ok: true; deck: DeckJson } | Failed> {
 	const from = await origins(slides, signal, space);
 	if (!from.ok) return from;

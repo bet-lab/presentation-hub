@@ -14,8 +14,9 @@
 	import { addSlides, openTarget } from './slide-change.client.ts';
 	import type { Slide } from './slide-find.client.ts';
 	import type { SlideDeckJson } from './slide-list.wire.ts';
-	import { alikeDecks } from './slide-view.client.ts';
+	import { alikeDecks, themedSlides } from './slide-view.client.ts';
 	import { announceAdded, type SlideSpace } from './slide-work.svelte.ts';
+	import ThemedSlides from './ThemedSlides.svelte';
 
 	let { decks, space, added }: {
 		/** 최근에 고친 덱부터 */
@@ -166,7 +167,10 @@
 					</ToggleGroup.Root>
 				</div>
 			{/if}
-			{#if restyled}<p class="text-muted-foreground">글꼴과 색은 이 덱의 테마로 바뀝니다.</p>{/if}
+			{#if target && restyled}
+				<p class="text-muted-foreground">글꼴과 색은 이 덱의 테마로 바뀝니다.</p>
+				<ThemedSlides theme={target.theme} workspace={space.workspace} slides={themedSlides(slides, space.workspace)} />
+			{/if}
 			{#if issue}<p role="alert" class="break-words text-destructive">{issue}</p>{/if}
 			{#if to && !receiver && !opening}
 				<Button variant="outline" size="sm" class="justify-self-start" onclick={() => { if (to) void choose(to); }}>덱 다시 읽기</Button>

@@ -89,7 +89,7 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('setFrame'), id: target, source: v.optional(required), pageFrame: v.optional(required) }),
 	v.strictObject({
 		kind: v.literal('setDeck'), title: v.optional(required), theme: v.optional(required),
-		pageFrame: v.optional(required), type: v.optional(required)
+		pageFrame: v.optional(required), type: v.optional(required), language: v.optional(required)
 	}),
 	v.strictObject({ kind: v.literal('setCanvas'), canvas, redraw: v.array(target) }),
 	v.strictObject({ kind: v.literal('setFit'), keep: v.array(target), redraw: v.array(target) }),
@@ -159,7 +159,7 @@ export function readEdit(
 		case 'setEnters': return new SetEnters(op.items.map(({ id, enter }) => new SetEnter(id, new Fields({ enter }))));
 		case 'setNotes': return new SetNotes(op.id, new Fields({ notes: op.notes }));
 		case 'setFrame': return new SetFrame(op.id, new Fields({ source: op.source }), new Fields({ pageFrame: op.pageFrame }));
-		case 'setDeck': return new SetDeck(new Fields({ title: op.title, theme: op.theme, pageFrame: op.pageFrame, type: op.type }));
+		case 'setDeck': return new SetDeck(new Fields({ title: op.title, theme: op.theme, pageFrame: op.pageFrame, type: op.type, language: op.language }));
 		case 'setCanvas': return new SetCanvas(op.canvas, op.redraw);
 		case 'setFit': return new SetFit(op.keep, op.redraw);
 	}

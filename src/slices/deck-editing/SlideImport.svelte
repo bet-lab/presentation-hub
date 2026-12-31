@@ -16,6 +16,8 @@
 	import { currentDeck, placeOf, placesIn, type DeckChoice } from './segment-send.client.ts';
 	import SourceDecks from './SourceDecks.svelte';
 	import SourceSlides from './SourceSlides.svelte';
+	import { themedShot } from './take-view.client.ts';
+	import ThemedSlides from './ThemedSlides.svelte';
 
 	let { view, actions, save, toSlide }: EditorPart & {
 		save: DeckSaveState;
@@ -151,6 +153,12 @@
 					{/if}
 					{#if notes}<p class="min-w-0 text-muted-foreground">{notes}</p>{/if}
 				</div>
+				{#if terms.theme}
+					<ThemedSlides theme={now.theme} workspace={view.workspace} slides={deck.segments.filter(({ id }) => picked.includes(id)).map((segment) => ({
+						key: segment.id, theme: deck.theme, language: deck.language, canvas: deck.canvas,
+						shot: (theme) => themedShot({ deck, generation: view.generation, stored: { deck }, workspace: view.workspace }, segment, theme)
+					}))} />
+				{/if}
 			{/if}
 			{#if blocked}<p class="text-warning" data-import-blocked>{blocked}</p>{/if}
 			<div class="flex flex-wrap items-center gap-2">

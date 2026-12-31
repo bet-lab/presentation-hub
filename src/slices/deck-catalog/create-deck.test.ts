@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { deckAccess, draftIssue, sendDeck, sourceTag } from './create-deck.client.ts';
+import { deckAccess, draftIssue, sendDeck, sourceTag, themeOptions, themeRefusal } from './create-deck.client.ts';
 import type { FinalRow } from './final.wire.ts';
-import type { DeckCreation, DeckJson } from './ports.ts';
+import type { DeckCreation, DeckJson, ThemeLanguages } from './ports.ts';
 
 const etag = '"' + 'b'.repeat(64) + '"';
 const FINAL: FinalRow = {
@@ -33,10 +33,18 @@ const theme = 'default';
 const free = () => false;
 const absent = async () => false;
 
+/** 배선이 넣는 언어 규칙. 여기서는 한국어만 지원하는 테마와 영어 덱만 맞지 않는다 */
+const languages: ThemeLanguages = {
+	choices: [{ id: 'ko', name: '한국어' }, { id: 'en', name: '영어' }],
+	rank: (deck, own) => deck === 'en' && own?.join() === 'ko' ? 1 : 0,
+	note: (deck, own) => deck === 'en' && own?.join() === 'ko' ? '한국어만 지원' : '',
+	refusal: (deck, theme) => deck === 'en' && theme.languages?.join() === 'ko' ? `${theme.name} 테마는 쓸 수 없습니다.` : ''
+};
+
 function creation() {
 	const createDeckFile = vi.fn<DeckCreation['createDeckFile']>(async () => ({ ok: true, etag }));
 	return {
-		workspace: 'work', createDeckFile, openEditor: vi.fn(async () => {}), openList: vi.fn(async () => {}),
+		workspace: 'work', languages, createDeckFile, openEditor: vi.fn(async () => {}), openList: vi.fn(async () => {}),
 		deckIdIssue: (id: string) => id ? null : { rule: 'invalid-deck-id', path: '', message: 'id 필요' }
 	};
 }
@@ -106,4 +114,35 @@ it('거절되면 그 id의 덱이 정말 있을 때만 id 칸을 짚고, 답을 
 	expect(await sendDeck(ports, draft, async (id) => id === 'two')).toEqual({ message: '원본이 바뀌었습니다.', field: 'id' });
 	ports.createDeckFile.mockRejectedValue(new TypeError('network'));
 	expect(await sendDeck(ports, draft, absent)).toEqual({ message: '덱을 만들었는지 확인하지 못했습니다. 덱 목록을 다시 불러와 확인하세요.' });
+});
+
+const shelf = [
+	{ id: 'draft', name: '초안', status: 'candidate' }, { id: 'old', name: '지난 것', status: 'retired' },
+	{ id: 'default', name: '기본', status: 'adopted' }, { id: 'day', name: '낮', status: 'adopted' }
+];
+
+it('새 덱에서는 쓰는 테마와 후보만 고르고, 후보는 뒤에 표시를 달아 둔다', () => {
+	expect(themeOptions(shelf, 'day', languages)).toEqual([{ id: 'default', name: '기본' }, { id: 'day', name: '낮' }, { id: 'draft', name: '초안 · 후보' }]);
+	// 목록을 아직 읽지 못했어도 고른 것은 보인다
+	expect(themeOptions([], 'day', languages)).toEqual([{ id: 'day', name: 'day' }]);
+	expect(themeOptions(shelf, 'old', languages)[0]).toEqual({ id: 'old', name: '지난 것' });
+});
+
+it('언어를 고르면 맞지 않는 테마를 뒤에 두고 까닭을 적으며, 고른 그 테마로는 만들 수 없다고 답한다', () => {
+	const ports = creation();
+	const themes = [{ id: 'night', name: '밤', status: 'adopted', languages: ['ko' as const] }, ...shelf];
+	expect(themeOptions(themes, 'day', languages, 'en').map(({ name }) => name)).toEqual(['기본', '낮', '초안 · 후보', '밤 · 한국어만 지원']);
+	expect(themeRefusal(ports, { theme: 'night', language: 'en', copy: null }, themes)).toBe('밤 테마는 쓸 수 없습니다.');
+	expect(themeRefusal(ports, { theme: 'night', copy: null }, themes)).toBe('');
+	expect(themeRefusal(ports, { theme: 'day', language: 'en', copy: null }, themes)).toBe('');
+	// 복제한 덱은 원본의 언어와 테마를 그대로 갖는다
+	expect(themeRefusal(ports, { theme: 'night', language: 'en', copy: { from: 'one', name: '하나', etag } }, themes)).toBe('');
+});
+
+it('언어를 고른 새 덱에만 언어를 적는다', async () => {
+	const ports = creation();
+	await sendDeck(ports, { id: 'one', title: '하나', theme, copy: null }, absent);
+	expect(ports.createDeckFile.mock.lastCall?.[0].source).not.toHaveProperty('deck.language');
+	await sendDeck(ports, { id: 'two', title: '둘', theme, language: 'en', copy: null }, absent);
+	expect(ports.createDeckFile.mock.lastCall?.[0].source).toHaveProperty('deck.language', 'en');
 });
