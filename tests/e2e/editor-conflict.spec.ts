@@ -19,7 +19,9 @@ const test = testWith(() => [
 		slide('start', '원래 제목', { takes: [used('old', '처음'), kept('new', '요약', '짧은 제목')] }),
 		slide('end', '맺는 글')
 	]),
-	deckOf('pick', [versions('map', '지도'), versions('chart', '분포'), slide('here', '내가 고칠 글'), slide('there', '다른 곳에서 고칠 글')]),
+	...['pick', 'skip'].map((id) => deckOf(id, [
+		versions('map', '지도'), versions('chart', '분포'), slide('here', '내가 고칠 글'), slide('there', '다른 곳에서 고칠 글')
+	])),
 	...['late', 'noop'].map((id) => deckOf(id, [versions('map', '지도'), slide('end', '맺는 글')])),
 	...['same', 'switch', 'reverse', 'reload', 'overwrite'].map((id) => deckOf(id, [
 		versions('map', '지도'),
@@ -510,10 +512,10 @@ test('편집기에서 충돌한 두 장만 서로 반대로 고르고 양쪽이 
 });
 
 test('다른 장이 충돌해도 제외한 장의 바깥 제목까지 합쳐 저장한다', async ({ page, site }) => {
-	const base = site.original('pick');
+	const base = site.original('skip');
 	const outside = { ...base, segments: [...base.segments.slice(0, 2), slide('here', '바깥 제목'), slide('there', '바깥 맺음말')] };
 	const { open, dialog, collide, confirm } = saves(page, site, base.id);
-	await openEditor(page, site.url, 'pick?segment=here');
+	await openEditor(page, site.url, 'skip?segment=here');
 	await collide(base, outside, async () => {
 		await row(page, 'here').locator('.more').click();
 		await page.getByRole('menuitem', { name: '발표·내보내기에서 제외' }).click();
