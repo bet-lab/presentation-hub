@@ -89,7 +89,7 @@ describe('빈 간격 나누기', () => {
 		expect(distributeBoxes([box(0, 0, 100, 10), box(80, 0, 100, 10), box(170, 0, 100, 10)], 'x')).toEqual({ short: 30 });
 		expect(spread([box(0, 0, 100, 10), box(80, 0, 100, 10), box(200, 0, 100, 10)], 'x').map(({ x }) => x)).toEqual([0, 100, 200]);
 		// 하나가 나머지를 다 덮으면 사이에 놓을 자리가 없다
-		expect(distributeBoxes([box(0, 0, 300, 10), box(10, 0, 20, 10), box(100, 0, 20, 10)], 'x')).toHaveProperty('short');
+		expect(distributeBoxes([box(0, 0, 300, 10), box(10, 0, 20, 10), box(100, 0, 20, 10)], 'x')).toEqual({ short: 40 });
 	});
 });
 

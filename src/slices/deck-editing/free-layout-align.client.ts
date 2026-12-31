@@ -31,7 +31,8 @@ export function distributeBoxes(boxes: readonly Box[], axis: Axis): Point[] | { 
 	const [last] = rows.toSorted((a, b) => b.high - a.high || b.low - a.low);
 	const between = rows.filter((row) => row !== first && row !== last).sort((a, b) => a.low + a.high - b.low - b.high || a.index - b.index);
 	const filled = between.reduce((sum, { low, high }) => sum + high - low, 0);
-	const free = first === last ? first.low - first.high - filled : last.low - first.high - filled;
+	// 하나가 나머지를 모두 덮으면 사이가 없으므로 나머지의 길이만큼 모자란다
+	const free = first === last ? -filled : last.low - first.high - filled;
 	if (free < -EPSILON) return { short: -free };
 	const gap = Math.max(0, free) / (between.length + 1);
 	const by = new Map<number, number>();
