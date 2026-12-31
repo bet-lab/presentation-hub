@@ -65,8 +65,9 @@ export function markRequests(
 	const requests = '/api' + (workspace ? '/w/' + workspace : '') + '/requests';
 	const belongs = (item: RequestMemo) => here() && item.baked === false && item.deck === id && item.workspace === workspace &&
 		/^[a-f0-9]{32}$/.test(item.id);
+	const runId = page.searchParams.get('run');
 	const versionOf = async () => {
-		const head = await win.fetch(page.pathname, { ...options, method: 'HEAD' });
+		const head = await win.fetch(page.pathname + (runId ? '?run=' + encodeURIComponent(runId) : ''), { ...options, method: 'HEAD' });
 		return head.ok ? readPresenterInput(head.headers, workspace === null) : null;
 	};
 	// 노트만 바뀌어도 원문 태그나 비교값이 달라진다. 새 표시가 필요한지는 화면 서명으로 확인한다.
@@ -95,7 +96,7 @@ export function markRequests(
 		const writable = original.headers.get('x-deck-writable');
 		const files = workspace !== null && screen && writable === '0' && original.headers.get('x-deck-owner') === 'files';
 		if (writing && (original.headers.has('x-deck-held') || (writable !== '1' && !files))) return false;
-		const file = readNoteFile(await original.json(), id);
+		const file = readNoteFile(await original.json(), id, runId ? deck.stops : undefined);
 		if (!file || !matchesSegment(file.segments[originalIndex(file, spot.segment, spot.segmentId)], spot)) return false;
 		let liveInput = input;
 		let compared = comparison;
@@ -122,6 +123,7 @@ export function markRequests(
 		}
 		if (!compared || !generation) return false;
 		const query = new URLSearchParams({ comparison: compared, generation });
+		if (runId) query.set('run', runId);
 		const stops = await win.fetch(base + '/stops?' + query, options);
 		if (stops.status === 409) return checkConflict();
 		if (stops.status !== 200 || !matchesStops(await stops.json(), compared + '/' + generation, deck.stops.length)

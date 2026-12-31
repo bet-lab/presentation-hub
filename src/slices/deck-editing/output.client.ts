@@ -14,9 +14,10 @@ export function outputDeck(deck: DeckJson, run?: string): DeckJson {
 	const order = run && deck.runs?.find(({ id }) => id === run)?.segments;
 	if (run && !order) return { ...deck, segments: [] };
 	if (!order && !deck.segments.some(row => row.skip)) return deck;
-	const byId = new Map(deck.segments.map((row, index) => [row.id, { row, index }]));
-	const rows = order ? order.flatMap(id => byId.get(id)?.row ?? []) : deck.segments;
-	const included = new Set(rows.filter(row => !row.skip).map(row => row.id));
+	const indexed = deck.segments.map((row, index) => ({ row, index }));
+	const byId = new Map(indexed.map(item => [item.row.id, item]));
+	const rows = order ? order.flatMap(id => byId.get(id) ?? []) : indexed;
+	const included = new Set(rows.filter(({ row }) => !row.skip).map(({ row }) => row.id));
 	const segments: SegmentJson[] = [];
 	const parts = new Map<string, string>();
 	const names = new Set(deck.segments.map(row => row.part));
@@ -28,9 +29,8 @@ export function outputDeck(deck: DeckJson, run?: string): DeckJson {
 		previous.set(row.part, row.id);
 	}
 	previous.clear();
-	for (const row of rows) {
+	for (const { row, index } of rows) {
 		if (row.skip) continue;
-		const index = byId.get(row.id)!.index;
 		const next = { ...row };
 		const changed = deck.segments[index - 1]?.id !== segments.at(-1)?.id;
 		// part는 다른 장을 사이에 두고도 이어진다. 빠지거나 순서가 바뀐 조각 뒤에는 기준 시각을 다시 센다.
@@ -94,7 +94,11 @@ export function forOutput(opened: OpenDeckJson, run?: string): OpenDeckJson {
 		return at === undefined ? [] : [{ ...issue, path: '/segments/' + at + issue.path.slice(place[0].length) }];
 	});
 	const original = new Map(opened.deck.segments.map(({ id }, index) => [id, index]));
-	const sourceIndices = deck.segments.map(({ id }) => original.get(id)!);
+	const sourceIndices = deck.segments.map(({ id }) => {
+		const index = original.get(id);
+		if (index === undefined) throw new Error('발표할 슬라이드가 원본에 없습니다.');
+		return index;
+	});
 	const sourceStops = originalStops(opened.deck, deck);
 	return { ok: true, deck, warnings, sourceIndices, sourceStops };
 }
@@ -108,7 +112,8 @@ export function originalStops(deck: DeckJson, shown = outputDeck(deck)): number[
 		first += row.beats.length + 1;
 	}
 	return shown.segments.flatMap(({ id, beats }) => {
-		const start = starts.get(id)!;
+		const start = starts.get(id);
+		if (start === undefined) throw new Error('원본의 멈춤점을 찾을 수 없습니다.');
 		return Array.from({ length: beats.length + 1 }, (_, offset) => start + offset);
 	});
 }
@@ -121,3 +126,5 @@ export function runCount(deck: DeckJson, run: string) {
 	const shown = outputDeck(deck, run).segments.length;
 	return '발표 ' + shown + '장 · ' + (ids.length - deleted - shown) + '장 제외 · ' + deleted + '장 삭제';
 }
+
+export const runOutput = { forOutput, outputDeck, runCount, missing: MISSING_RUN, empty: EMPTY_RUN };

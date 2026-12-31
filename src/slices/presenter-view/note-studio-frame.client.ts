@@ -15,7 +15,8 @@ export async function openStudioSource(path: string, tag: string, signal: AbortS
 	const match = /^\/api((?:\/w\/[a-z0-9-]+)?\/decks\/([a-z0-9-]+))$/.exec(path);
 	if (!match) throw new Error('덱 주소를 확인하세요.');
 	const settings = { mode: 'same-origin', redirect: 'error', cache: 'no-store', signal } as const;
-	const [deck, card] = await Promise.all([fetch(path, settings), fetch(match[1] + '/card', settings)]);
+	const run = new URLSearchParams(location.search).get('run');
+	const [deck, card] = await Promise.all([fetch(path, settings), fetch(match[1] + '/card' + (run ? '?run=' + encodeURIComponent(run) : ''), settings)]);
 	if (!deck.ok || !card.ok) throw new Error('슬라이드를 불러오지 못했습니다. 연결을 확인하세요.');
 	if (deck.headers.get('etag') !== tag) throw new Error('덱이 바뀌었습니다. 다시 열어 원문을 확인하세요.');
 	const raw = await deck.json();
@@ -26,7 +27,7 @@ export async function openStudioSource(path: string, tag: string, signal: AbortS
 		data.deck?.id !== match[2] || !(raw.canvas?.w > 0 && raw.canvas?.h > 0)) throw new Error('이 덱의 화면을 열 수 없습니다.');
 	const { generation, scenes, themes, sceneMetas } = data;
 	// 제외가 있으면 카드에 실린 발표 순서와 전환으로 그린다. 원본의 같은 id에서만 최신 노트를 가져온다.
-	if (file.segments.some((row) => row.skip)) {
+	if (run || file.segments.some((row) => row.skip)) {
 		const shown = readNoteFile(data.deck, match[2]);
 		if (!shown) throw new Error('발표할 슬라이드를 확인할 수 없습니다.');
 		const byId = new Map(file.segments.map((row) => [row.id, row]));

@@ -300,6 +300,9 @@ describe('짝을 찾는 발표자 주소', () => {
 
 	it.each([
 		[PRESENTER + '?source=saved', PRESENTER, false],
+		[PRESENTER + '?run=short', PRESENTER + '?run=long', false],
+		[PRESENTER + '?run=short&order=first', PRESENTER + '?run=short&order=next', false],
+		[PRESENTER + '?run=short&source=saved', PRESENTER + '?saved=tag&run=short', true],
 		[PRESENTER, PRESENTER + '?layout=focus', true],
 		[PRESENTER + '?saved=tag', PRESENTER + '?source=saved', true],
 		[PRESENTER + copy, PRESENTER + copy + '&layout=pair#presenter&s=' + TOKEN, true],

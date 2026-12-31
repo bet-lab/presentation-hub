@@ -278,3 +278,16 @@ describe('발표 제외와 다른 곳의 편집', () => {
 		});
 	}
 });
+
+it('한 발표 구성의 순서가 충돌해도 나머지 두 구성에 한 편집은 양쪽에 남긴다', () => {
+	const runs = ['공통', '왼쪽', '오른쪽'].map(name => ({ id: name, name, segments: ['a'] }));
+	const base = deck([slide('a'), slide('b')], { runs });
+	const left = { ...runs[1], name: '요약' };
+	const right = { ...runs[2], name: '상세' };
+	const mine = { ...base, runs: [{ ...runs[0], segments: ['b', 'a'] }, left, runs[2]] };
+	const theirs = { ...base, runs: [{ ...runs[0], segments: ['a', 'b'] }, runs[1], right] };
+	const plan = planConflict(base, mine, theirs, code);
+	expect(plan.choices).toHaveLength(1);
+	expect(choose(plan, 'mine')?.runs).toEqual([mine.runs[0], left, right]);
+	expect(choose(plan, 'theirs')?.runs).toEqual([theirs.runs[0], left, right]);
+});

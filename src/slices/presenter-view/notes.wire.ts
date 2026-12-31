@@ -20,10 +20,14 @@ const record = (value: unknown): value is Record<string, unknown> =>
 export const readReason = (raw: unknown): string | null =>
 	record(raw) && typeof raw.reason === 'string' && raw.reason.trim() ? raw.reason : null;
 
-export type NoteFile = { segments: Record<string, unknown>[] };
+// 발표 문서가 확인한 순서다. JSON으로 저장하는 원문에 섞이지 않는다.
+const presented = Symbol('presented');
+export type NoteFile = { segments: Record<string, unknown>[]; [presented]?: (string | undefined)[] };
 
 /** 발표 순번은 원본 순번과 다를 수 있다. 옛 문서에만 번호를 쓰고, 제외가 있으면 추측하지 않는다. */
 export function originalIndex(file: NoteFile, segment: number, id?: string) {
+	const order = file[presented];
+	if (order) return id !== undefined && order[segment] === id ? file.segments.findIndex(row => !row.skip && row.id === id) : -1;
 	if (id === undefined) return file.segments.some((row) => row.skip) ? -1 : segment;
 	let shown = 0;
 	for (const [index, row] of file.segments.entries()) {
@@ -34,9 +38,15 @@ export function originalIndex(file: NoteFile, segment: number, id?: string) {
 }
 
 /** GET 으로 받은 원문에서 쓰는 버전의 두 칸만 찾는다. 저장할 덱의 검사는 PUT 쪽이 맡는다. */
-export function readNoteFile(raw: unknown, id: string): NoteFile | null {
+export function readNoteFile(raw: unknown, id: string, stops?: readonly StopNotes[]): NoteFile | null {
 	if (!record(raw) || raw.v !== 1 || raw.id !== id || !Array.isArray(raw.segments) || !raw.segments.every(record)) return null;
-	return { ...raw, segments: raw.segments };
+	const file: NoteFile = { ...raw, segments: raw.segments };
+	if (stops) {
+		const order = [];
+		for (const stop of stops) order[stop.segment.value] = stop.anchor?.id;
+		file[presented] = order;
+	}
+	return file;
 }
 
 function put(row: Record<string, unknown>, value: string): void {

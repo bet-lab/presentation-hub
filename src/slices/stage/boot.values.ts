@@ -132,11 +132,11 @@ export class SourceStops {
 
 	static parse(raw: unknown): SourceStops | InvalidValue {
 		if (!Array.isArray(raw) || !raw.length) return new InvalidValue();
-		const values: number[] = [];
+		const values = new Set<number>();
 		for (const at of raw) {
-			if (typeof at !== 'number' || !Number.isSafeInteger(at) || at <= (values.at(-1) ?? -1)) return new InvalidValue();
-			values.push(at);
+			if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || values.has(at)) return new InvalidValue();
+			values.add(at);
 		}
-		return new SourceStops(values);
+		return new SourceStops([...values]);
 	}
 }

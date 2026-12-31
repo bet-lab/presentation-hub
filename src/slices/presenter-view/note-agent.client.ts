@@ -122,6 +122,7 @@ function reloadPair(win: Window, at: number): boolean {
 			[...audience.document.querySelectorAll('textarea')].some((area) => area.getClientRects().length)) return false;
 		stage.searchParams.delete('copy');
 		state.set('at', String(at));
+		if (here.searchParams.has('run')) state.set('shown', '1');
 		stage.hash = state.toString();
 		audience.history.replaceState(audience.history.state, '', stage.href);
 		audience.location.reload();
@@ -138,7 +139,9 @@ export function connectNoteAgent(
 	win: Window, deck: PresenterDeck, store: PresenterStore, view: AgentView, mount: (api: NotePanelApi) => () => void
 ) {
 	const { notes } = view;
-	const path = store.path + '/note-requests';
+	const run = new URL(win.location.href).searchParams.get('run');
+	const query = run ? '?run=' + encodeURIComponent(run) : '';
+	const path = store.path + '/note-requests' + query;
 	const lifetime = new AbortController();
 	const { signal } = lifetime;
 	const listeners = new Set<() => void>();
@@ -336,7 +339,7 @@ export function connectNoteAgent(
 			return;
 		}
 		try {
-			const response = await win.fetch(win.location.pathname, {
+			const response = await win.fetch(win.location.pathname + query, {
 				...options, method: 'HEAD', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)])
 			});
 			const version = response.ok && readPresenterInput(response.headers, !store.workspace);
