@@ -86,6 +86,7 @@ import type {
 	RememberPlace,
 	SceneMetaListJson
 } from './ports.ts';
+import { themePreview } from './theme-preview.client.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
 import { cacheFile } from './warm-up.client.ts';
 
@@ -779,6 +780,7 @@ export function startPlayer(
 				stand: (deck) => standObjects(win, picker, deck),
 				check: (deck, fontFailed) => {
 					Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true });
+					Object.defineProperty(win, '__deckPreviewTheme', { value: themePreview(root.ownerDocument, deck, fontFailed), configurable: true });
 					Object.defineProperty(win, '__deckLayout', { value: (balance: boolean, measured?: (reading: object) => void) =>
 						fontFailed() ? '글꼴을 불러오지 못했습니다.' : checkLayout(deck.standing(), balance, ports.checks, measured), configurable: true });
 				}
