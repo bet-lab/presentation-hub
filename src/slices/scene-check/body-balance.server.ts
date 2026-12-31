@@ -1,12 +1,12 @@
 // 덱 검사가 이미 그린 화면에서 부제 아래의 빈자리를 잰다. 구간의 마지막 화면에서는 본문의 세로 균형도 함께 본다.
 import { loadPngCodec } from './png.server.ts';
 
-type ExcludedJson = { reason: 'no-subtitle' | 'intentional-overlap' };
-type ClearanceJson = { gap: number; minimum: number } | ExcludedJson | null;
+type SkippedJson = { reason: 'no-subtitle' | 'intentional-overlap' | 'no-figure' | 'disabled' | 'uncertain-subtitle' };
+type ClearanceJson = { gap: number; minimum: number } | SkippedJson | null;
 /** 간격을 잴 때는 바탕색을 읽을 한 줄을 앞에 더 찍는다. balance 는 쏠림을 잴 첫 줄이다 */
 type BodyClipJson = {
 	x: number; y: number; width: number; height: number; scale: number;
-	balance: number | null; clearance: { minimum: number } | ExcludedJson | null;
+	balance: number | null; clearance: { minimum: number; left: number; right: number; origin: number; first: number } | SkippedJson | null;
 };
 type BodyResultJson = { body?: { above: number; below: number }; clearance: ClearanceJson };
 
@@ -20,7 +20,7 @@ const TOUCHING = 6;
 const RULE = { thick: 4, near: 24 };
 
 /** 문서 안에서 돈다. 보이는 구간의 본문 자리를 찾는다. 만든 비율이 무대와 다른 구간은 줄여 놓은 상자(.ph-fit)에서 찾는다 */
-const bodyInPage = (settled: boolean): BodyClipJson | ExcludedJson | null => {
+const bodyInPage = (settled: boolean): BodyClipJson | SkippedJson | null => {
 	const shown = [...document.querySelectorAll('.ph-stage')].find((stage) => !stage.hasAttribute('inert'));
 	const theme = shown?.querySelector<HTMLElement>(':scope > .ph-theme');
 	if (!theme) return null;
@@ -28,8 +28,7 @@ const bodyInPage = (settled: boolean): BodyClipJson | ExcludedJson | null => {
 	// Svelte 는 끈 켜기/끄기 칸을 그대로 묶은 속성을 "false" 로 적는다
 	const balance = settled && !root.querySelector('[data-off-center]:not([data-off-center="false"])');
 	const overlap = root.querySelector('[data-subtitle-overlap]:not([data-subtitle-overlap="false"])');
-	const excluded: ExcludedJson = { reason: overlap ? 'intentional-overlap' : 'no-subtitle' };
-	if (overlap && !balance) return excluded;
+	if (overlap && !balance) return { reason: 'intentional-overlap' };
 	const box = root.getBoundingClientRect();
 	const scale = box.height / root.offsetHeight;
 	const visible = (el: Element): boolean => {
@@ -47,7 +46,7 @@ const bodyInPage = (settled: boolean): BodyClipJson | ExcludedJson | null => {
 		const { fontSize, fontWeight, color } = getComputedStyle(el);
 		const [left, right] = [(r.left - box.left) / scale, (r.right - box.left) / scale];
 		return {
-			el, left, middle: (left + right) / 2, top: (r.top - box.top) / scale, bottom: (r.bottom - box.top) / scale,
+			el, left, right, middle: (left + right) / 2, top: (r.top - box.top) / scale, bottom: (r.bottom - box.top) / scale,
 			size: Number.parseFloat(fontSize), look: `${fontSize} ${fontWeight} ${color}`
 		};
 	};
@@ -59,7 +58,8 @@ const bodyInPage = (settled: boolean): BodyClipJson | ExcludedJson | null => {
 	const largest = (lines: ReturnType<typeof linesOf>) => lines.filter(atTop).toSorted((a, b) => b.size - a.size)[0];
 	const framed = root.querySelector('[style*="--centered-body"]')?.firstElementChild;
 	const header = framed ? texts.filter(({ el }) => framed.contains(el)) : texts;
-	const title = largest(linesOf((framed ?? root).querySelectorAll('h1, h2, h3, [role="heading"]')))
+	const headings = linesOf((framed ?? root).querySelectorAll('h1, h2, h3, [role="heading"]'));
+	const title = largest(headings)
 		?? largest(header.filter(({ size }) => size >= 28));
 	// 제목과 바로 아래 부제 하나를 찾는다. 한 요소에서 줄바꿈한 글은 Range가 마지막 줄까지 담는다.
 	const lastLine = () => {
@@ -77,25 +77,68 @@ const bodyInPage = (settled: boolean): BodyClipJson | ExcludedJson | null => {
 		return last;
 	};
 	const last = lastLine();
-	const subtitle = !overlap && last && last.look !== title?.look ? last.bottom : null;
 	const head = framed && header.length ? (framed.getBoundingClientRect().bottom - box.top) / scale : last?.bottom;
-	if (subtitle === null && (!balance || head === undefined)) return excluded;
+	// 범례와 다른 제목을 부제로 세지 않는다. 기존 쏠림 검사의 제목 덩어리는 그대로 둔다.
+	const label = (el: Element) => el.closest('h1, h2, h3, [role="heading"], legend, figcaption, [role="list"], ul, ol, .legend')
+		|| (el.matches('.unit, .tick') && root.querySelector('.unit') && root.querySelector('.tick'));
+	const subtitle = !overlap && last && last.look !== title?.look && !label(last.el) ? last : null;
+	// 머리말의 자리나 글자 크기가 낯선 장은 확실히 부제가 없는 장과 가른다. 자동으로 고치라고 하지 않는다.
+	const possibleSubtitle = () => {
+		const candidate = title ?? headings[0] ?? header.find((line) => line.size >= 28 && line.top < root.offsetHeight / 2);
+		return header.some((line) => !label(line.el) && (
+			line.el.closest('.subtitle, [data-object-from="/subtitle"]') ||
+			(candidate && !candidate.el.contains(line.el) && line.size >= 14 && line.size < candidate.size
+				&& line.top >= candidate.bottom - 14 && line.top <= candidate.bottom + 48
+				&& Math.min(Math.abs(line.left - candidate.left), Math.abs(line.middle - candidate.middle), Math.abs(line.right - candidate.right)) <= 32)
+		));
+	};
+	const excluded: SkippedJson = { reason: overlap ? 'intentional-overlap' : !subtitle && possibleSubtitle() ? 'uncertain-subtitle' : 'no-subtitle' };
+	const balanced = balance && head !== undefined ? Math.ceil(box.top + head * scale) : null;
+	// 부제 후보도 테마가 검사를 끈 경우에는 재지 못한 자리로 남기지 않는다.
+	if (!subtitle && balanced === null && excluded.reason !== 'uncertain-subtitle') return excluded;
 	const probe = document.createElement('i');
 	probe.style.cssText = 'position: absolute; visibility: hidden; height: calc(var(--layout-source-bottom) + 1.4 * var(--layout-source-font-size))';
 	root.append(probe);
 	const foot = root.offsetHeight - probe.offsetHeight;
 	probe.style.height = 'var(--layout-title-clearance)';
-	const minimum = Number.parseFloat(getComputedStyle(probe).height);
+	const value = getComputedStyle(theme).getPropertyValue('--layout-title-clearance');
+	const minimum = CSS.supports('height', value) ? Number.parseFloat(getComputedStyle(probe).height) : NaN;
 	probe.remove();
-	const row = (value: number) => Math.ceil(box.top + value * scale);
-	// 그림이 첫 줄부터 폭을 채워도 바탕색을 읽도록 부제의 마지막 줄을 한 화소 더 찍는다
-	const from = subtitle === null ? row(head ?? 0) : row(subtitle) - 1;
-	const height = Math.floor(box.top + foot * scale) - from;
-	if (height <= 0) return subtitle === null ? excluded : null;
+	const x = Math.round(box.left);
+	const width = Math.round(box.width);
+	const bottom = Math.floor(box.top + foot * scale);
+	const skip = (reading: SkippedJson | null): BodyClipJson | SkippedJson | null => {
+		if (balanced === null || balanced >= bottom) return reading;
+		return { x, y: balanced, width, height: bottom - balanced, scale: 1 / scale, balance: 0, clearance: reading };
+	};
+	if (minimum === 0) return skip({ reason: 'disabled' });
+	if (!subtitle) return skip(excluded);
+	if (!Number.isFinite(minimum)) return skip(null);
+
+	// 양옆으로도 최솟값만큼만 본다. 쏠림은 본문 전체에서 재므로 사진은 한 장에 두 범위를 담는다.
+	const left = Math.max(x, Math.round(box.left + (subtitle.left - minimum) * scale));
+	const right = Math.min(x + width, Math.round(box.left + (subtitle.right + minimum) * scale));
+	const origin = Math.round(box.top + subtitle.bottom * scale);
+	let first = origin;
+	// 공용 틀의 제목 장식과, 제목에 붙여 폭을 채운 띠나 밑줄은 그림이 아니다.
+	const block = framed ?? subtitle.el.closest('header')?.querySelector('hr, div:empty');
+	if (block) first = Math.max(first, Math.round(block.getBoundingClientRect().bottom));
+	else {
+		for (const el of root.querySelectorAll('div:empty, hr')) {
+			const r = el.getBoundingClientRect();
+			if (r.width < box.width / 2 || r.bottom <= origin || r.bottom > origin + 24 * scale || !visible(el)) continue;
+			if (r.height <= 4 * scale || r.top <= box.top) first = Math.max(first, Math.round(r.bottom));
+		}
+	}
+	// 띠 바로 뒤의 첫 줄은 본문 바탕색이다.
+	if (first > origin) first += 1;
+	if (first >= bottom || left >= right) return skip(null);
+	const start = balanced === null ? left : x;
+	const y = Math.min(balanced ?? first, first - 1);
 	return {
-		x: Math.round(box.left), y: from, width: Math.round(box.width), height, scale: 1 / scale,
-		balance: balance && head !== undefined ? Math.max(0, row(head) - from) : null,
-		clearance: subtitle === null ? excluded : Number.isFinite(minimum) && minimum > 0 ? { minimum } : null
+		x: start, y, width: balanced === null ? right - left : width, height: bottom - y, scale: 1 / scale,
+		balance: balanced === null ? null : balanced - y,
+		clearance: { minimum, left: left - start, right: right - start, origin: origin - y, first: first - y }
 	};
 };
 
@@ -104,9 +147,12 @@ async function measure(png: Uint8Array, clip: BodyClipJson): Promise<BodyResultJ
 	const { width, height, rgba } = (await loadPngCodec()).decode(png);
 	const { clearance, balance } = clip;
 	const sample = Math.min((balance ?? 0) + TITLE_EDGE, height - 1) * width * 4;
-	const drawn = (row: number, start = sample): boolean => {
+	const drawn = (row: number, band?: { left: number; right: number; reference: number }): boolean => {
 		let count = 0;
-		for (let at = row * width * 4; at < (row + 1) * width * 4; at += 4) {
+		for (let x = band?.left ?? 0; x < (band?.right ?? width); x += 1) {
+			const at = (row * width + x) * 4;
+			// 가로 그러데이션에서도 같은 열의 바탕색과 견준다
+			const start = band ? (band.reference * width + x) * 4 : sample;
 			for (let channel = 0; channel < 3; channel += 1) {
 				if (Math.abs((rgba[at + channel] ?? 0) - (rgba[start + channel] ?? 0)) <= DIFFERENT) continue;
 				count += 1;
@@ -116,15 +162,27 @@ async function measure(png: Uint8Array, clip: BodyClipJson): Promise<BodyResultJ
 		}
 		return false;
 	};
-	const next = (from: number, wanted: boolean, start = sample): number => {
+	const next = (from: number, wanted: boolean): number => {
 		let row = from;
-		while (row < height && drawn(row, start) !== wanted) row += 1;
+		while (row < height && drawn(row) !== wanted) row += 1;
 		return row;
 	};
 	const result: BodyResultJson = { clearance: null };
 	if (clearance && 'minimum' in clearance) {
-		const top = next(1, true, 0);
-		if (top < height) result.clearance = { gap: Math.round((top - 1) * clip.scale), minimum: clearance.minimum };
+		const { first, left, right, origin, minimum } = clearance;
+		const band = { left, right, reference: first - 1 };
+		// 부제의 끝 획이 바탕 표본에 남기도 한다. 바로 아래가 같은 단색으로 비었다면 그 줄을 바탕으로 쓴다.
+		const edge = (band.reference * width + left) * 4;
+		const blank = (x: number) => {
+			const at = (first * width + x) * 4;
+			return rgba[at] === rgba[edge] && rgba[at + 1] === rgba[edge + 1] && rgba[at + 2] === rgba[edge + 2];
+		};
+		let x = left;
+		while (x < right && blank(x)) x += 1;
+		if (x === right) band.reference = first;
+		let top = first;
+		while (top < height && !drawn(top, band)) top += 1;
+		result.clearance = top === height ? { reason: 'no-figure' } : { gap: Math.round((top - origin) * clip.scale), minimum };
 	} else result.clearance = clearance;
 	if (balance === null) return result;
 	const first = next(balance + TITLE_EDGE, true);

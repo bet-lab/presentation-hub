@@ -57,16 +57,37 @@ describe('본문의 위아래 빈자리', () => {
 });
 
 describe('부제 아래 빈자리', () => {
+	it('부제 폭 밖의 옆 단을 빼고 각 열의 바탕색을 따로 읽는다', async () => {
+		const png = await body(
+			{ top: 0, height: H, left: 6, width: 4, color: [220, 220, 220] },
+			{ top: 10, height: 150, left: 20, width: 20 }, { top: 60, height: 80 }
+		);
+		const result = await measureBody.measure(png, {
+			x: 0, y: 0, width: W, height: H, scale: 1, balance: null,
+			clearance: { minimum: 16, left: 4, right: 15, origin: 1, first: 1 }
+		});
+		expect(result.clearance).toEqual({ gap: 59, minimum: 16 });
+	});
+
+	it('표본에 부제의 끝 획이 남아도 그 아래가 비었으면 그림으로 세지 않는다', async () => {
+		const png = await body({ top: 0, height: 1, width: 3 }, { top: 17, height: 40 });
+		const result = await measureBody.measure(png, {
+			x: 0, y: 0, width: W, height: H, scale: 1, balance: null,
+			clearance: { minimum: 16, left: 0, right: W, origin: 1, first: 1 }
+		});
+		expect(result.clearance).toEqual({ gap: 16, minimum: 16 });
+	});
+
 	it.each([0, 1, 3, 5, 15, 16, 17])('위아래가 모두 %ipx여도 간격을 잰다', async (gap) => {
 		const png = await body({ top: gap + 1, height: H - 1 - 2 * gap });
-		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: 1, clearance: { minimum: 16 } });
+		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: 1, clearance: { minimum: 16, left: 0, right: W, origin: 1, first: 1 } });
 		expect(result.clearance).toEqual({ gap, minimum: 16 });
 		if (gap < 6) expect(result.body).toBeUndefined();
 	});
 
 	it.each([0, 1, 2])('폭을 채운 그림의 위쪽 %ipx도 바탕과 구별한다', async (gap) => {
 		const png = await body({ top: gap + 1, height: 100, left: 0, width: W });
-		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: null, clearance: { minimum: 16 } });
+		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: null, clearance: { minimum: 16, left: 0, right: W, origin: 1, first: 1 } });
 		expect(result.clearance).toEqual({ gap, minimum: 16 });
 	});
 });

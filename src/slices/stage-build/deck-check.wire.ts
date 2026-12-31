@@ -2,8 +2,8 @@
 
 export type ClearanceStopJson = { segment: number; stop: number } & (
 	{ status: 'pass' | 'warning'; gap: number; minimum: number }
-	| { status: 'not-applicable'; reason: 'no-subtitle' | 'intentional-overlap' }
-	| { status: 'unmeasured' }
+	| { status: 'not-applicable'; reason: 'no-subtitle' | 'intentional-overlap' | 'no-figure' | 'disabled' }
+	| { status: 'unmeasured'; reason?: 'uncertain-subtitle' }
 );
 
 /** --json 이 내는 꼴이다. stops 는 도착을 넣은 정지 자리의 수이고 drawn 은 그 가운데 그려 본 수다 */

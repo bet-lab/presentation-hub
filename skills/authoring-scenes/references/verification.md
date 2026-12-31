@@ -58,9 +58,13 @@ The test approximates geometry. Tight line heights can flag intact glyphs and mi
 
 ## Read subtitle gap warnings
 
-At arrival and every stop, `hub deck check` measures from the bottom of the subtitle to the first visible row of the figure, including labels. A gap below the theme's optional `--layout-title-clearance` (default 16 px) triggers `subtitle-gap`. The warning names the tightest stop, its gap, the minimum and how many stops fell short. Check that stop even on full-height slides and scenes marked `data-off-center`. The checker never moves a figure or blocks saving or landing. Use `data-subtitle-overlap` only for intentional overlap.
+At arrival and every stop, `hub deck check` measures from the bottom of the subtitle to the first visible row of the figure, including labels. A gap below the theme's optional `--layout-title-clearance` (default 16 px) triggers `subtitle-gap`. The warning names the tightest stop, its gap, the minimum and how many stops fell short. Check that stop even on full-height slides and scenes marked `data-off-center`. The checker never moves a figure or blocks saving or landing. On your own scene, mark intentional overlap with `data-subtitle-overlap`. In a built-in scene such as `free-layout`, move the boxes in the editor or leave an intentional overlap as it is. A theme can disable this check with `0px`.
 
-In `--json`, read `clearance` by segment and stop. A `pass` or `warning` includes `gap` and `minimum` in logical pixels. A `not-applicable` stop has reason `no-subtitle` or `intentional-overlap`. Inspect `unmeasured` stops by eye. A blank body or failed measurement gives `subtitle-gap-unmeasured`. A drawing error is reported separately.
+The checker looks for a heading or large text (at least 28 px) in the top 22% of the canvas, starting in the left half. It looks for smaller text of at least 18 px below it, with a gap from −14 px to under 22 px and a difference of less than 6 px between left edges or centers. Keep a subtitle inside the title block of `centeredBody`. Mark HTML plot legends with `data-plot-text="legend"`. The checker ignores title decorations and scans the subtitle text width plus one minimum gap on each side. The extra width catches nearby corners without including a distant column.
+
+When the title or subtitle falls outside those limits, an explicit subtitle or smaller nearby text can still be a candidate. The latter must be at least 14 px, start between −14 and 48 px below the title and align within 32 px at the left, center or right. The fallback also considers headings elsewhere and large text in the upper half.
+
+In `--json`, read `clearance` by segment and stop. A `pass` or `warning` includes `gap` and `minimum` in logical pixels. A `not-applicable` stop has reason `no-subtitle`, `intentional-overlap`, `no-figure` (nothing visible in the scanned area yet) or `disabled`. Inspect `unmeasured` stops by eye. A possible subtitle gets reason `uncertain-subtitle` in JSON only. A failed measurement on a drawn slide gives `subtitle-gap-unmeasured`. A drawing error is reported separately.
 
 ## Read off-center warnings
 

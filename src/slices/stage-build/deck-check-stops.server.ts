@@ -14,7 +14,7 @@ export type DrawnStopJson = { at: number } & (
 	{
 		ok: true; findings: string[]; missing: MissingValueJson[]; unmigrated?: string;
 		body?: { above: number; below: number };
-		clearance?: { gap: number; minimum: number } | { reason: 'no-subtitle' | 'intentional-overlap' } | null;
+		clearance?: { gap: number; minimum: number } | { reason: 'no-subtitle' | 'intentional-overlap' | 'no-figure' | 'disabled' | 'uncertain-subtitle' } | null;
 		type?: TextSizesJson;
 	} | { ok: false; message: string }
 );
@@ -110,7 +110,9 @@ export function stopTally(
 }
 
 /** 그리지 못한 자리도 결과에서 빠지지 않게 한다. 보고의 구간 번호는 1부터, 도착은 0부터다 */
-export function subtitleClearance(stops: readonly { segment: number }[], drawn: readonly DrawnStopJson[]): {
+export function subtitleClearance(
+	stops: readonly { segment: number }[], drawn: readonly DrawnStopJson[], contentScenes: ReadonlySet<number>
+): {
 	clearance: ClearanceStopJson[]; findings: DeckFindingJson[];
 } {
 	const screens = new Map(drawn.map((screen) => [screen.at, screen]));
@@ -131,7 +133,10 @@ export function subtitleClearance(stops: readonly { segment: number }[], drawn: 
 			});
 			return { ...place, status: 'unmeasured' };
 		}
-		if ('reason' in reading) return { ...place, status: 'not-applicable', ...reading };
+		if ('reason' in reading) {
+			const { reason } = reading;
+			return reason === 'uncertain-subtitle' ? { ...place, status: 'unmeasured', reason } : { ...place, status: 'not-applicable', reason };
+		}
 		if (reading.gap >= reading.minimum) return { ...place, status: 'pass', ...reading };
 		const previous = narrow.get(segment);
 		if (previous && previous.gap <= reading.gap) previous.count += 1;
@@ -143,7 +148,8 @@ export function subtitleClearance(stops: readonly { segment: number }[], drawn: 
 			level: 'warning', rule: 'subtitle-gap', segment, stop, path: null,
 			message: `부제와 그림 사이가 ${gap}px로 최소 간격 ${minimum}px보다 좁습니다.`
 				+ (count > 1 ? ` 기준보다 좁은 ${count}곳 중 가장 좁은 자리입니다.` : '')
-				+ ' 일부러 겹쳤다면 장면의 요소에 data-subtitle-overlap을 다세요.'
+				+ (contentScenes.has(segment) ? ' 일부러 겹쳤다면 장면의 요소에 data-subtitle-overlap을 다세요.'
+					: ' 편집기에서 배치를 확인하세요. 일부러 겹쳤다면 그대로 두세요.')
 		});
 	}
 	return { clearance, findings };

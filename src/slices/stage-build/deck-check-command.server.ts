@@ -248,7 +248,7 @@ async function checkOpened(
 	const beatDur = (scene: string) => scenes.scenes.find(({ id }) => id === scene)?.beatDur;
 	const documents: Parameters<DrawDeckStops>[0]['documents'] = [];
 	const inHub = inHubScenes(roots.hubRoot);
-	const sized = new Set<number>();
+	const contentScenes = new Set<number>();
 	for (const [index, { scene }] of segments.entries()) {
 		if (skipped.has(index)) continue;
 		const indices = plan.stops.flatMap((stop, at) => stop.segment === index ? [at] : []);
@@ -256,7 +256,7 @@ async function checkOpened(
 		// 표시할 길도 없다. 그래프 글자의 강약은 테마가 정하므로 허브의 장면에서도 본다. 뒤 구간이 이어 그리는 장면은 이 구간의 끝에서 아직
 		// 다 들지 않아 균형을 재지 않는다
 		const own = !(await inHub(scene));
-		if (own) sized.add(index);
+		if (own) contentScenes.add(index);
 		const balanced = own && plan.segments.every(({ continueFrom }) => continueFrom !== index);
 		documents.push({
 			document: await playerDocument({
@@ -268,12 +268,12 @@ async function checkOpened(
 	const drawn = documents.length === 0 ? [] : await ports.drawStops({
 		generationDir: built.dir, generationId: built.manifest.id, canvas, stops: plan.stops.length, documents, ...roots
 	});
-	const gaps = subtitleClearance(plan.stops, drawn);
+	const gaps = subtitleClearance(plan.stops, drawn, contentScenes);
 	findings.push(...gaps.findings);
 	findings.push(...drawnFindings(deck, plan.stops, drawn, new Set(warnings.map(({ path }) => path))));
 	findings.push(...typeFindings(plan.stops, drawn.map((stop) => {
 		const type = stop.ok ? stop.type ?? null : null;
-		return { at: stop.at, type: type && !sized.has(plan.stops[stop.at]?.segment ?? -1) ? { ...type, texts: [] } : type };
+		return { at: stop.at, type: type && !contentScenes.has(plan.stops[stop.at]?.segment ?? -1) ? { ...type, texts: [] } : type };
 	})));
 	const tally = stopTally(plan.stops, documents.map(({ indices }) => indices), drawn);
 	findings.push(...tally.findings);

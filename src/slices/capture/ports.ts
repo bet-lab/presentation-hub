@@ -8,18 +8,18 @@ export type ServeMedia = (sha256: string, range: string | null) => Promise<{
 /** 브라우저 안에서 캔버스 넘침을 재는 함수. 측정할 수 없으면 까닭 한 줄이다. quote 를 주면 넘친 글의 앞부분도 적고 투명한 요소는 재지 않는다. */
 export type InspectScreen = (canvas: { w: number; h: number; quote?: boolean }) => string | string[];
 
-type ExcludedJson = { reason: 'no-subtitle' | 'intentional-overlap' };
-type ClearanceJson = { gap: number; minimum: number } | ExcludedJson | null;
+type SkippedJson = { reason: 'no-subtitle' | 'intentional-overlap' | 'no-figure' | 'disabled' | 'uncertain-subtitle' };
+type ClearanceJson = { gap: number; minimum: number } | SkippedJson | null;
 /** 간격을 잴 때는 바탕색을 읽을 한 줄을 앞에 더 찍는다. balance 는 쏠림을 잴 첫 줄이다 */
 type BodyClipJson = {
 	x: number; y: number; width: number; height: number; scale: number;
-	balance: number | null; clearance: { minimum: number } | ExcludedJson | null;
+	balance: number | null; clearance: { minimum: number; left: number; right: number; origin: number; first: number } | SkippedJson | null;
 };
 export type BodyResultJson = { body?: { above: number; below: number }; clearance: ClearanceJson };
 
 /** 이미 그린 자리에서 부제 간격을 재고, 다 든 자리라면 같은 그림으로 쏠림도 잰다 */
 export type MeasureBody = {
-	find: (settled: boolean) => BodyClipJson | ExcludedJson | null;
+	find: (settled: boolean) => BodyClipJson | SkippedJson | null;
 	measure(png: Uint8Array, clip: BodyClipJson): Promise<BodyResultJson>;
 };
 

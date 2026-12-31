@@ -306,11 +306,21 @@ describe('그래프 글자의 강약', () => {
 });
 
 describe('부제와 그림 사이', () => {
+	it('측정 실패만 경고하고 부제 후보와 빈 본문은 사유를 남긴다', () => {
+		const readings = [null, { reason: 'uncertain-subtitle' }, { reason: 'no-figure' }] as const;
+		const drawn = readings.map((clearance, at) => ({ at, ok: true as const, findings: [], missing: [], clearance }));
+		const result = subtitleClearance(readings.map(() => ({ segment: 0 })), drawn, new Set());
+		expect(result.clearance).toMatchObject([
+			{ status: 'unmeasured' }, { status: 'unmeasured', reason: 'uncertain-subtitle' }, { status: 'not-applicable', reason: 'no-figure' }
+		]);
+		expect(result.findings).toMatchObject([{ rule: 'subtitle-gap-unmeasured', stop: 0 }]);
+	});
+
 	it('최솟값보다 좁은 자리만 구간별로 묶어 가장 좁은 멈춤과 개수를 적는다', () => {
 		const gaps = [16, 15, 3, 17, 16, 17];
 		const stops = gaps.map((_, at) => ({ segment: at < 4 ? 0 : 1 }));
 		const drawn = gaps.map((gap, at) => ({ at, ok: true as const, findings: [], missing: [], clearance: { gap, minimum: 16 } }));
-		const { clearance, findings: found } = subtitleClearance(stops, drawn);
+		const { clearance, findings: found } = subtitleClearance(stops, drawn, new Set([0]));
 		expect(clearance.map(({ status }) => status)).toEqual(['pass', 'warning', 'warning', 'pass', 'pass', 'pass']);
 		expect(found).toEqual([{
 			level: 'warning', rule: 'subtitle-gap', segment: 0, stop: 2, path: null,
