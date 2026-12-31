@@ -5,6 +5,7 @@
 	import { navigating, page } from '$app/state';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
+	import { keepMove } from './detail-view.svelte.ts';
 	import LostScreen from './LostScreen.svelte';
 	import { failureOf, leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
 
@@ -49,7 +50,7 @@
 	const template = $derived(requested !== null && !taken && !leaving ? {
 		scene: specimenScenes?.includes(requested) && url.searchParams.getAll('template').length === 1 &&
 			!url.searchParams.has('scene') && !url.searchParams.has('asset') ? requested : null,
-		taken: take, cancel: () => { if (page.state.opened) history.back(); else take(); }
+		taken: take, back: page.state.opened ? () => history.back() : undefined
 	} : undefined);
 	const asset = $derived(url.searchParams.get('asset') ?? undefined);
 	const arrival = $derived(scene && !taken && !leaving ? { scene, asset, atEnd, taken: take } : undefined);
@@ -116,7 +117,7 @@
 		if (leaving) return;
 		const search = positionSearch(url, position, taken);
 		if (search === null) return;
-		const options = { reset: false, shallow: true, replace: true, state: page.state };
+		const options = keepMove();
 		void goto(workspace === undefined
 			? resolve(`/(hub)/(live)/decks/[id]/edit${search}`, { id })
 			: resolve(`/(hub)/w/[name]/decks/[id]/edit${search}`, { name: workspace, id }), options);

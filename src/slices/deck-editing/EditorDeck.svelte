@@ -93,6 +93,7 @@
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
+	const toSlide = () => focus(actions.current().segment?.id ?? null);
 	const tool = createElementTool(actions, (index) => canvas?.chooseBoxes([index]));
 	const turns = createPictureTurns(actions, {
 		closed: () => spread ? COVERED : canvas?.closedToPicture() ?? '',
@@ -210,9 +211,9 @@
 				{/snippet}
 				<LinkedMove {actions} bind:this={mover} />
 				{#if props.template}
-					<TemplateInsert {view} {actions} save={snapshot.save} files={session.unsaved} template={props.template} />
+					<TemplateInsert {view} {actions} save={snapshot.save} files={session.unsaved} template={props.template} {toSlide} />
 				{/if}
-				<SlideImport {view} {actions} save={snapshot.save} bind:this={importer} toSlide={() => focus(actions.current().segment?.id ?? null)} />
+				<SlideImport {view} {actions} save={snapshot.save} bind:this={importer} {toSlide} />
 				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}
 					closed={(moved) => moved ? focus(actions.current().segment?.id ?? null) : list?.returnToMenu()} />
 			</div>

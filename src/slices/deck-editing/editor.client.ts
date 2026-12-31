@@ -14,7 +14,7 @@ export type EditorProps = {
 	id: string;
 	workspace?: string;
 	asset?: string;
-	template?: { scene: string | null; taken(): void; cancel(): void };
+	template?: { scene: string | null; taken(): void; back?(): void };
 	/** 다른 화면이 이 덱에 넣으라고 보낸 장면. atEnd 면 덱의 끝에, 아니면 지금 구간 뒤에 넣는다. 넣거나 넣지 못한 까닭을 알리면 taken 을 불러 주소에서 거둔다 */
 	arrival?: { scene: string; asset?: string; atEnd: boolean; taken(): void };
 	generation: PreviewGenerationJson;

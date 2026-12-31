@@ -16,10 +16,11 @@
 	import { placesIn } from './segment-send.client.ts';
 	import { listedThemes, loadThemes, themeLanguages } from './theme-languages.svelte.ts';
 
-	let { view, actions, save, files, template }: EditorPart & {
+	let { view, actions, save, files, template, toSlide }: EditorPart & {
 		save: DeckSaveState;
 		files: EditorSession['unsaved'];
 		template: NonNullable<EditorProps['template']>;
+		toSlide(): void;
 	} = $props();
 	let place = $state('last');
 	let drawn = $state('');
@@ -44,6 +45,14 @@
 		return result.ok ? { op, deck: result.deck, segment: result.deck.segments[index] } : null;
 	});
 
+	function cancel() {
+		if (done) return;
+		done = true;
+		if (template.back) return template.back();
+		template.taken();
+		toSlide();
+	}
+
 	function confirm() {
 		if (done || !preview || drawn !== preview.op.id) return;
 		const now = actions.current();
@@ -56,8 +65,8 @@
 	}
 </script>
 
-<Dialog.Root open onOpenChange={(open) => { if (!open && !done) template.cancel(); }}>
-	<Dialog.Content closable={false} class="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl">
+<Dialog.Root open onOpenChange={(open) => { if (!open) cancel(); }}>
+	<Dialog.Content closable={false} onCloseAutoFocus={(event) => event.preventDefault()} class="max-h-[90dvh] grid-cols-1 overflow-y-auto sm:max-w-xl">
 		<Dialog.Header>
 			<Dialog.Title>슬라이드 추가</Dialog.Title>
 			<Dialog.Description class="wrap-anywhere">{deck.title || deck.id} · {theme?.name ?? deck.theme} · {language} · {ratioName(deck.canvas)}</Dialog.Description>
@@ -84,7 +93,7 @@
 			</label>
 		{/if}
 		<Dialog.Footer>
-			<Button variant="outline" onclick={template.cancel}>취소</Button>
+			<Button variant="outline" onclick={cancel}>취소</Button>
 			{#if preview}<Button disabled={drawn !== preview.op.id} onclick={confirm}>슬라이드 추가</Button>{/if}
 		</Dialog.Footer>
 	</Dialog.Content>

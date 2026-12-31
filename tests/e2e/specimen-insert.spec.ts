@@ -99,6 +99,75 @@ test('비교용 구성과 읽기 전용 공간은 까닭을 적고, 주소로 �
 	expect(sent).toEqual([]);
 });
 
+test('미리보기를 새로고침하고 취소해도 원래 견본으로 돌아간다', async ({ page, library }) => {
+	const hub = await library.start();
+	await page.goto(hub.url + specimen);
+	await readyStage(page, NIGHT, 13);
+	const from = page.url();
+	await choose(page, 'demo');
+	await expect(page).toHaveURL((url) => url.searchParams.has('segment'));
+	await page.reload();
+	await expect(preview(page)).toBeVisible({ timeout: WAIT });
+	await button(dialog(page), '취소').click();
+	await expect(page).toHaveURL(from);
+	await readyStage(page, NIGHT, 13);
+	await expect(button(summary(page), '슬라이드 추가')).toBeFocused();
+});
+
+test('취소 뒤 늦게 나타난 단추에 한 번만 돌아간다. 도형 배치를 지나 표지로 넘겨도 초점과 스크롤을 지킨다', async ({ page, library }) => {
+	await page.setViewportSize({ width: 1000, height: 600 });
+	const hub = await library.start();
+	await page.goto(hub.url + specimen);
+	await readyStage(page, NIGHT, 13);
+	const add = button(summary(page), '슬라이드 추가');
+	await add.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+	const y = await page.evaluate(() => scrollY);
+	expect(y).toBeGreaterThan(0);
+	await choose(page, 'demo');
+	const decks = Promise.withResolvers<void>();
+	await page.route('**/decks.json', async (route) => {
+		await decks.promise;
+		await route.continue();
+	});
+	await button(dialog(page), '취소').click();
+	await readyStage(page, NIGHT, 13);
+	await expect(add).toHaveCount(0);
+	decks.resolve();
+	await expect(add).toBeFocused();
+	await expect.poll(() => page.evaluate(() => scrollY)).toBeCloseTo(y, 0);
+	await stop(page).focus();
+	await page.evaluate(() => window.scrollTo(0, 0));
+	await stop(page).selectOption('6');
+	await expect(summary(page)).toContainText('비교용 구성');
+	await stop(page).selectOption('0');
+	await readyStage(page, NIGHT, 0);
+	await expect(add).toBeVisible();
+	await expect(stop(page)).toBeFocused();
+	expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('주소로 연 미리보기를 Escape로 닫으면 현재 슬라이드로 돌아간다', async ({ page, library }) => {
+	const hub = await library.start();
+	await page.goto(hub.url + '/decks/demo/edit?template=timeline');
+	await expect(preview(page)).toBeVisible({ timeout: WAIT });
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+	await expect(page.locator('[data-segment-id][aria-pressed="true"]')).toBeFocused();
+	await expect(page).toHaveURL((url) => !url.searchParams.has('template'));
+
+	// 같은 주소를 고쳐 쓰는 슬라이드 선택은 남고, 가져오기 창은 다시 열리지 않는다.
+	await page.locator('[data-segment-id="local-rule"]').click();
+	await drawn(page, 'local-rule');
+	await button(page, '슬라이드 추가').click();
+	const browser = page.locator('[data-editor-list] [data-scene-browser]');
+	await browser.getByRole('radio', { name: /^만든 슬라이드/ }).click();
+	await button(browser, '여러 장 고르기').click();
+	await expect(page.getByRole('dialog', { name: '다른 덱에서 슬라이드 가져오기' })).toBeVisible();
+	await page.reload();
+	await drawn(page, 'local-rule');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
 test.describe('휴대폰', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 	test('실험에서 취소하면 보던 견본으로 돌아온다. 추가는 한 번에 되돌린다', async ({ page, library }) => {

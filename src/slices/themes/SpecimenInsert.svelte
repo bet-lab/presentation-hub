@@ -20,6 +20,7 @@
 	let trigger = $state<HTMLElement | null>(null);
 	// 편집기에서 돌아올 때는 견본과 판정 줄이 차례로 나타나야 원래 높이까지 내릴 수 있다.
 	let restore = $state<number | null>(null);
+	let restored = false;
 	snapshot({
 		id: 'specimen-insert',
 		capture: () => open ? window.scrollY : null,
@@ -27,8 +28,10 @@
 	});
 	$effect(() => {
 		const y = restore;
-		if (y === null) return;
-		trigger?.focus({ preventScroll: true });
+		// 덱 목록이 늦게 와도 단추를 기다린다. 비교용 구성을 지나 단추가 다시 생겼을 때는 건드리지 않는다.
+		if (restored || y === null || !trigger) return;
+		restored = true;
+		trigger.focus({ preventScroll: true });
 		let last = window.scrollY;
 		const resize = new ResizeObserver(() => {
 			if (window.scrollY !== last) return resize.disconnect();
