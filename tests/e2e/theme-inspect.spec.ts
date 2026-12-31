@@ -218,7 +218,7 @@ test('적용한 결과로 본 글자·줄바꿈·여백은 실제로 적용한 �
 });
 
 test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 요소를 다시 재고, 덱 전체 본문 굵기의 출처와 요청 그림의 기준을 밝힌다', async ({ page, library }) => {
-	test.setTimeout(120_000);
+	test.setTimeout(180_000);
 	const path = join(library.repo.root, 'decks/pages/deck.json');
 	const css = join(library.repo.root, `themes/${PAPER}/theme.css`);
 	await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), type: { body: { weight: 600 } } }, null, 2) + '\n');
@@ -243,6 +243,13 @@ test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 �
 		theme.getBoundingClientRect();
 		for (const motion of theme.getAnimations({ subtree: true })) if (motion instanceof CSSTransition) motion.finish();
 	}, rule);
+	const expectWeight = async (rule: string, weight: string, from: string) => {
+		await written(rule);
+		await choose(page, TITLE);
+		await choose(page, POINT);
+		await expect.soft(value(page, 'weight'), rule).toHaveText(weight);
+		await expect.soft(source(page, 'weight'), rule).toHaveText(from);
+	};
 	for (const [rule, weight, from] of [
 		['font-weight: inherit', '600', '덱 전체 글자'], ['font-weight: unset', '600', '덱 전체 글자'], ['transition: all 1s', '600', '덱 전체 글자'],
 		['ul:has(&) { transition: all 1s }', '600', '덱 전체 글자'], ['ul:has(&) { font-weight: 800 } font-weight: inherit', '800', '컴포넌트에서 정한 값'],
@@ -250,17 +257,20 @@ test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 �
 		['font-weight: var(--font-weight-body)', '600', '덱 전체 글자 · --font-weight-body'],
 		// 재는 동안 조상에 없던 속성이 생기면 켜지는 규칙이다. 화면에는 걸리지 않으므로 출처도 아니다
 		['ul[style] & { font-weight: 300 } font-weight: inherit', '600', '덱 전체 글자'],
-		...['transition: all 1s', ':is(ul, div):has(&), & { transition: all 1s 1s }', ':is(ul, div):has(&), & { transition: all 1s 1s !important }'].flatMap((slow) => [
+		...[':is(ul, div):has(&), & { transition: all 1s 1s }', ':is(ul, div):has(&), & { transition: all 1s 1s !important }',
+			'@layer slow { :is(ul, div):has(&), & { transition: all 1s 1s !important } }'].flatMap((slow) => [
 			[slow + '; font-weight: bolder', '900', '덱 전체 글자 값에 따라 달라짐'], [slow + '; font-weight: inherit', '600', '덱 전체 글자'],
 			[slow + '; font-weight: var(--font-weight-body)', '600', '덱 전체 글자 · --font-weight-body'], [slow + '; font-weight: 300', '300', '컴포넌트에서 정한 값']
 		])
-	]) {
-		await written(rule);
-		await choose(page, TITLE);
-		await choose(page, POINT);
-		await expect.soft(value(page, 'weight'), rule).toHaveText(weight);
-		await expect.soft(source(page, 'weight'), rule).toHaveText(from);
-	}
+	]) await expectWeight(rule, weight, from);
+	// 요소의 style 에 적은 전환은 어느 규칙보다 앞선다. 재고 나면 적힌 글이 그대로다.
+	const slow = 'transition: all 1s 1s !important';
+	const list = root.locator('ul');
+	await list.evaluate((node, text) => node.setAttribute('style', text), slow);
+	await expectWeight('font-weight: bolder', '900', '덱 전체 글자 값에 따라 달라짐');
+	await expectWeight('font-weight: inherit', '600', '덱 전체 글자');
+	await expect(list).toHaveAttribute('style', slow);
+	await list.evaluate((node) => node.removeAttribute('style'));
 	await written('');
 	await choose(page, TITLE);
 	await expect(value(page, 'size')).toHaveText('36px');

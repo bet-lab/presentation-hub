@@ -120,18 +120,25 @@ function followsDeck(element: Element, root: HTMLElement, property: string, { tr
 
 /**
  * 장면이 !important 로 적은 전환까지 끄고 읽는다. 전환이 켜져 있으면 바꿔 본 값이 바로 움직이지 않는다. !important 끼리는 층 안의 규칙이 층 밖의
- * 규칙을 이긴다. 요소에는 아무것도 적지 않는다. style 속성이 생기면 그 속성을 보는 규칙이 켜져 화면과 다른 값을 읽는다
+ * 규칙을, 앞선 층이 뒤의 층을 이기므로 문서의 첫 스타일에 층으로 건다. 그보다도 앞서는 것은 요소의 style 에 적은 전환이라 그 글만 잠깐 바꾼다. style
+ * 속성이 없던 요소에는 적지 않는다. 속성이 생기면 그것을 보는 규칙이 켜져 화면과 다른 값을 읽는다
  */
 export function stilled<T>(doc: Document, read: () => T): T {
-	const still = new (doc.defaultView ?? window).CSSStyleSheet();
-	still.replaceSync('@layer { *, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important } }');
-	doc.adoptedStyleSheets = [...doc.adoptedStyleSheets, still];
+	const lengths = ['transition-duration', 'transition-delay'];
+	const written = [...doc.querySelectorAll<HTMLElement | SVGElement>('[style]')]
+		.filter(({ style }) => lengths.some((name) => style.getPropertyPriority(name) === 'important'))
+		.map((element) => [element, element.getAttribute('style') ?? ''] as const);
+	const still = doc.createElement('style');
+	still.textContent = `@layer { *, *::before, *::after { ${lengths.map((name) => name + ': 0s !important').join('; ')} } }`;
+	doc.head.prepend(still);
+	for (const [{ style }] of written) for (const name of lengths) style.setProperty(name, '0s', 'important');
 	try {
 		return read();
 	} finally {
 		// 되돌린 값으로 스타일을 계산해 둔 뒤에 걷는다. 함께 걷으면 그 차이만큼 전환이 시작된다
 		void doc.documentElement.getBoundingClientRect();
-		doc.adoptedStyleSheets = doc.adoptedStyleSheets.filter((other) => other !== still);
+		for (const [element, text] of written) element.setAttribute('style', text);
+		still.remove();
 	}
 }
 
