@@ -54,7 +54,7 @@ const BROWSER_SECONDS = {
 	'request-roundtrip': 50, 'scene-recovery': 50, 'synced-deck': 50, 'take-recovery': 50, 'theme-export': 50, 'unused-slides': 50,
 	'ux-experiment-scope': 50, 'bake-equivalence': 40, 'editor-conflict': 40, 'editor-present': 40, morph: 40, 'morph-pseudo': 40,
 	preload: 40, 'presenter-marks': 40, 'presenter-version': 40, 'sync-status': 40, 'theme-removal': 40, authoring: 30, 'editor-adjust': 30,
-	'editor-transitions': 30, 'frame-timing': 30, 'inspector-media-focus': 30, library: 30, 'pointing-scenes': 30, 'presenter-rehearsal': 30,
+	'editor-transitions': 30, 'editor-wait': 30, 'frame-timing': 30, 'inspector-media-focus': 30, library: 30, 'pointing-scenes': 30, 'presenter-rehearsal': 30,
 	'rapid-morph': 30, 'take-chooser': 30, 'take-removal': 30, 'theme-judgment-conflict': 30, thumbnails: 30, 'write-review': 30, capture: 20,
 	'deck-start': 20, 'editor-theme': 20, 'final-present': 20, 'hub-screens': 20, 'library-canvas': 20, 'library-initial': 20,
 	'library-judgment-conflict': 20, 'library-usage': 20, 'media-clock': 20, 'media-owner': 20, 'morph-hidden': 20, 'overlay-values': 20,
