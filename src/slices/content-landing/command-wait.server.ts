@@ -18,7 +18,7 @@ const MINUTES = 9;
 const WAIT = [
 	'사용법: hub request wait [--deck <덱>] [--take] [--timeout <분>] [--json]',
 	'  열린 요청이 올 때까지 기다렸다가, 가장 먼저 남긴 것 하나를 hub request show와 같은 글로 보이고 끝납니다.',
-	'  --take는 그 요청을 진행 중으로 바꿉니다. 요청자의 화면에 고치는 중으로 보이고, 다른 에이전트가 함께 받지 않습니다.',
+	'  --take는 그 요청을 진행 중으로 바꿉니다. 요청자의 화면에 고치는 중으로 보이고, 같은 허브에서 기다리는 한 명만 받습니다.',
 	`  --timeout은 기다릴 시간입니다(기본 ${MINUTES}분, 1~60). 그때까지 요청이 없으면 그렇게 알리고 0으로 끝납니다.`,
 	'종료 코드 · 0 요청을 보였거나 시간이 다 됐습니다 · 1 읽지 못했거나, 요청을 받지 못했거나 받았는지 몰라 넘기지 않았습니다 · 2 쓰는 법이 틀렸습니다'
 ].join('\n');
@@ -57,10 +57,10 @@ export async function requestWait(
 				.toSorted((a, b) => Date.parse(a.request?.at ?? '') - Date.parse(b.request?.at ?? ''));
 			for (const [index, row] of open.entries()) {
 				// 읽은 뒤에 답하고 다시 연 요청이면 글이 달라졌다. 받을 때 저장된 글을 보인다
-				const request = !taking || row.id === null ? row.request : await take(row.deck, row.id, server);
+				const received = !taking || row.id === null ? row : await take(row.deck, row.id, server);
 				// 다른 에이전트가 가져갔거나 요청자가 거두었다. 요청 파일이 바뀌면 처음부터 다시 고른다
-				if (request === null) continue;
-				const { lines, json: found } = await describeRequest({ ...row, request }, root, ports);
+				if (received === null) continue;
+				const { lines, json: found } = await describeRequest({ ...row, ...received }, root, ports);
 				const rest = open.length - index - 1;
 				if (json) console.log(JSON.stringify({ request: found, rest, taken: !!taking }));
 				else for (const text of [...lines, ...(rest ? [`남은 요청 · ${rest}개`] : [])]) console.log(text);

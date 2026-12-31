@@ -27,6 +27,7 @@ import { answerObjectCandidates, answerObjects, createObjectPicker, type ObjectS
 import { objectReply, readObjectQuery, type FoundObject, type ObjectQueryJson } from './object.wire.ts';
 import { createPictureSearch, objectsAt } from './picture-object.client.ts';
 import { PreviewClose, PreviewConnect, PreviewPlay, PreviewRequest } from './preview.model.ts';
+import { migratePreview, migrationRequest } from './preview-migrate.client.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
 import { documentEffects, firstFrames, type StageEffects } from './effects.client.ts';
 import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
@@ -203,6 +204,8 @@ export function createPlayer(o: PlayerOptions): Player {
 	} | null = null;
 	// 지금 일. 새 일을 시작하거나 닫으면 앞 일을 그만두게 한다(그 일은 올리지 않고 답하지 않는다. 기다리던 장면 스타일도 뗀다)
 	let work = new AbortController();
+	// 이전 판을 옮기는 일은 그리기와 따로 끊는다. 그리지 못한 장이 있어도 옮긴 값은 보낸다
+	let moving = new AbortController();
 	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
 	let moves = 0;
 	const readiness = createReadiness(o.effects);
@@ -511,6 +514,8 @@ export function createPlayer(o: PlayerOptions): Player {
 		if (message instanceof PreviewClose && message.document.text !== editor) return;
 		latest = message.seq;
 		begin();
+		moving.abort();
+		moving = new AbortController();
 		decks.forget();
 		decks.clear();
 		release();
@@ -535,6 +540,16 @@ export function createPlayer(o: PlayerOptions): Player {
 	const onMessage = (event: PlayerMessageEvent): void => {
 		if (event.source !== o.win.parent || event.origin !== o.win.location.origin) return;
 		if (editor) {
+			const request = migrationRequest(event.data, editor, load);
+			if (request && load) {
+				const source = decks.previewSource(load);
+				const answer = (rows: unknown) => o.win.parent.postMessage({ type: 'preview-migrated', ...request.stamp, rows }, event.origin);
+				if (!source) answer(null);
+				else void migratePreview(source, request.ids, place, moving.signal).then((rows) => {
+					answer(load && decks.previewSource(load) === source ? rows : null);
+				}).catch(() => answer(null));
+				return;
+			}
 			const command = readLayoutCommand(event.data);
 			if (command) {
 				if (command.document === editor) {
@@ -606,6 +621,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	return {
 		close: () => {
 			work.abort();
+			moving.abort();
 			pictures?.close();
 			readiness.close();
 			page.close();

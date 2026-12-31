@@ -4,7 +4,7 @@ import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { deckNotFound, deckUnreadable } from './deck.wire.ts';
 import { missingIndex, type DeckListJson } from './list.wire.ts';
-import type { CheckDeckId, DeckReader, OpenDeckJson } from './ports.ts';
+import type { CheckDeckId, DeckJson, DeckReader, OpenDeckJson } from './ports.ts';
 
 // 파일이 없다는 답. 폴더가 없거나(ENOENT), 길의 중간이 폴더가 아닌 것(ENOTDIR)이다
 const NOT_FOUND = new Set(['ENOENT', 'ENOTDIR']);
@@ -126,16 +126,20 @@ export function missingSlides(opened: OpenDeckJson) {
 }
 
 /** 덱 목록. 읽지 못한 덱은 제목이나 캔버스를 지어내지 않고 unreadable 에 싣는다 */
-export async function listDecks(reader: DeckReader, o: { contentRoot: string }): Promise<DeckListJson> {
+export async function listDecks(
+	reader: DeckReader, o: { contentRoot: string }, older?: (deck: DeckJson) => { segment: string; label: string }[]
+): Promise<DeckListJson> {
 	const list: DeckListJson = { decks: [], unreadable: [] };
 	for (const { id, tag, opened } of await openDecks(reader, o.contentRoot)) {
 		if (opened.ok) {
 			const { title, canvas, theme, segments } = opened.deck;
 			const scenes = [...new Set(segments.map(({ scene }) => scene))];
 			const missing = missingSlides(opened);
+			const places = older?.(opened.deck).map(({ segment, label }) => ({ reason: 'migration' as const, segment, label, beat: 0 }));
 			list.decks.push({
 				id, tag, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: segments.length, scenes,
-				warnings: opened.warnings, ...(missing.length && { missing })
+				warnings: opened.warnings, ...(missing.length && { missing }),
+				...(places?.length && tag && { bake: { input: tag.slice(1, -1), state: 'failed', different: [], places } })
 			});
 		} else {
 			list.unreadable.push({ id, errors: opened.errors });

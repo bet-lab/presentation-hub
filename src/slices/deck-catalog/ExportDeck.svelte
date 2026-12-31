@@ -5,11 +5,13 @@
 -->
 <script lang="ts">
 	import { onDestroy, tick } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { deckName, readPdfMissing, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
 
-	let { decks, urls, rename }: {
+	let { decks, urls, rename, workspace }: {
+		workspace?: string;
 		decks: DeckListJson['decks'];
 		urls: {
 			/** 구워 둔 파일을 내려주는 주소. ?format=zip 을 붙이면 ZIP 이고, ?notes=off 를 붙이면 발표자 노트를 뺀다. 굽지 않는 실험에는 없다 */
@@ -57,10 +59,13 @@
 		empty: '슬라이드가 없어 만든 파일이 없습니다. 슬라이드를 넣고 저장하면 파일을 만듭니다.'
 	} satisfies Partial<Record<DeckBakeJson['state'], string>>;
 	const bake = $derived(deck?.bake?.state);
+	const position = (segment: string, beat: number) => new URLSearchParams({ segment, beat: String(beat) });
+	const older = $derived(format === 'pdf' ? [] : deck?.bake?.places?.filter(({ reason }) => reason === 'migration') ?? []);
 	/** 저장할 때 구워 둔 파일을 받는다. 아니면 받을 때 만든다 */
 	const kept = $derived(urls.baked !== undefined && format !== 'pdf');
 	const wait = $derived.by(() => {
 		if (!deck) return '덱이 목록에 없습니다.';
+		if (older.length) return '다음 슬라이드를 열어 새 판으로 옮긴 뒤 다시 내보내세요.';
 		if (kept && format === 'html' && deck.bake?.html === 'too-large' && (bake === 'ready' || bake === 'placeholder')) {
 			return '파일이 커서 HTML 크기 한도를 넘었습니다. ZIP을 선택하면 받을 수 있습니다.';
 		}
@@ -224,7 +229,16 @@
 			{/if}
 		</fieldset>
 		<p role="status" class={[problem ? 'text-destructive' : 'text-muted-foreground', waited ? 'min-h-[2lh]' : 'empty:hidden']}
-			data-testid="export-state">{problem || status}</p>
+			data-testid="export-state">{problem || status}
+			{#if deck && older.length}
+				{#each older as place (place.segment)}
+					<a class="flex items-center font-medium text-foreground underline underline-offset-2 wrap-anywhere hover:text-selected [@media(hover:none)]:min-h-11"
+						href={workspace === undefined ? resolve(`/(hub)/(live)/decks/[id]/edit?${position(place.segment, place.beat)}`, { id: deck.id })
+							: resolve(`/(hub)/w/[name]/decks/[id]/edit?${position(place.segment, place.beat)}`, { name: workspace, id: deck.id })}
+						onclick={() => toggle(false)}>{place.label}</a>
+				{/each}
+			{/if}
+		</p>
 		<Dialog.Footer>
 			<Button variant="outline" onclick={() => toggle(false)}>취소</Button>
 			{#if id === null || wait !== null}

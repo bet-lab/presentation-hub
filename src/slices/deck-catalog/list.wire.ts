@@ -23,7 +23,7 @@ export function readPdfMissing(raw: unknown) {
 	return parsed.success ? parsed.output.missing : null;
 }
 
-/** 라이브에서만 오는 굽기 판정. 차이와 촬영 실패 번호는 1부터 센다. */
+/** 굽기 판정. 실험에서도 이전 판 때문에 내보낼 수 없는 장을 알린다. 차이와 촬영 실패 번호는 1부터 센다. */
 export type DeckBakeJson = {
 	input: string;
 	state: 'checking' | 'ready' | 'failed' | 'placeholder' | 'empty';
@@ -69,7 +69,7 @@ const StopNumbers = v.pipe(
 	v.check((numbers) => numbers.every((n, i) => n > (numbers[i - 1] ?? 0)))
 );
 const BakePlace = v.object({
-	reason: v.picklist(['different', 'unchecked']), segment: v.pipe(v.string(), v.nonEmpty()),
+	reason: v.picklist(['different', 'unchecked', 'migration']), segment: v.pipe(v.string(), v.nonEmpty()),
 	beat: v.pipe(v.number(), v.safeInteger(), v.minValue(0)), label: v.pipe(v.string(), v.nonEmpty())
 });
 const BakeShape = v.pipe(v.object({

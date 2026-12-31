@@ -16,9 +16,6 @@ export type StopPlace = {
 	readonly label?: string;
 };
 
-/** 내장 견본 덱(specimen.values.ts) 슬라이드의 짧은 자리 이름. 구성과 장면 수는 /stops 의 slideStops 를 따른다. */
-export const SPECIMEN_LABELS: readonly string[] = ['표지', '두 단', '큰 숫자', '막대 차트', '선 차트', '도형'];
-
 /**
  * /stops 가 내려 준 슬라이드별 실제 장면 수(기본 장면 포함)와 전체 장면 수가 일치할 때만 자리 표를 만든다.
  * 응답 누락·잘못된 총합·비정상 값(작은 total 에 거대 값 포함)은 전개 루프 전에 걸러 null 로 후퇴한다.
@@ -67,8 +64,9 @@ export function positionPrimary(place: StopPlace | null, index: number, total: n
 	return place.label ? `${core} · ${place.label}` : core;
 }
 
-/** 도구 줄 select 의 각 항목 글. */
+/** 도구 줄 select 의 각 항목 글. 이름이 있으면 좁은 칸에서도 잘리지 않게 앞에 둔다. */
 export function optionLabel(place: StopPlace | null, index: number, total: number): string {
+	if (place?.label) return `${place.label} · 슬라이드 ${place.slide} / ${place.totalSlides}${place.sceneCount > 1 ? ` · 장면 ${place.scene} / ${place.sceneCount}` : ''}`;
 	return positionPrimary(place, index, total);
 }
 
@@ -76,7 +74,7 @@ export function optionLabel(place: StopPlace | null, index: number, total: numbe
 export function columnLabel(place: StopPlace | null, index: number, total: number): string {
 	if (!place) return total > 0 ? `${index + 1}번` : '';
 	if (place.label && place.sceneCount === 1) return `슬라이드 ${place.slide} · ${place.label}`;
-	return `슬라이드 ${place.slide} · 장면 ${place.scene}/${place.sceneCount}`;
+	return `${place.label ?? `슬라이드 ${place.slide}`} · 장면 ${place.scene}/${place.sceneCount}`;
 }
 
 /** 접근성 이름과 툴팁에 쓰는 전체 위치 설명. 슬라이드·장면을 앞에 두고 전체 순번은 보조로 붙인다. */

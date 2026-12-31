@@ -281,3 +281,39 @@ describe('슬라이드 재생', () => {
 		expect(h.states.at(-1)?.error).toContain('응답하지 않았습니다');
 	});
 });
+
+it('같은 문서와 덱에 보낸 옮기기만 받고 덱을 바꾸면 늦은 답을 버린다', async () => {
+	const h = open();
+	h.ready();
+	const { document, load } = h.result();
+	const pending = h.bridge.migrate(deck, ['one']);
+	const seq = h.requests.at(-1)?.seq;
+	const answer = { type: 'preview-migrated', document, load, seq, rows: ['옮긴 값'] };
+	h.reply({ ...answer, document: '다른 문서', rows: [] });
+	h.reply({ ...answer, load: load + 1, rows: [] });
+	h.reply(answer);
+	expect(await pending).toEqual(answer.rows);
+	const late = h.bridge.migrate(deck, ['one']);
+	h.bridge.show({ ...deck }, target);
+	expect(await late).toBeNull();
+});
+
+it.each(['파일 저장', '그리기 실패'])('%s 뒤에는 확정한 덱을 다시 보내고 그리기와 별개로 옮긴다', async (cause) => {
+	const h = open();
+	h.ready();
+	const first = h.result();
+	if (cause === '파일 저장') {
+		h.reply(first);
+		h.bridge.stored();
+	} else h.reply({ ...first, type: 'preview-failed', message: '그릴 수 없는 장' });
+	const pending = h.bridge.migrate(deck, ['one']);
+	const sent = h.requests.at(-2);
+	expect(sent).toMatchObject({ type: 'preview', input: { deck }, target });
+	if (sent?.type !== 'preview') throw new Error();
+	const { document, load, seq } = sent;
+	expect(load).not.toBe(first.load);
+	expect(h.requests.at(-1)).toMatchObject({ type: 'preview-migrate', document, load, ids: ['one'] });
+	h.reply({ ...first, seq, load, type: 'preview-failed', message: '그릴 수 없는 장' });
+	h.reply({ type: 'preview-migrated', document, load, seq: h.requests.at(-1)?.seq, rows: ['응답'] });
+	expect(await pending).toEqual(['응답']);
+});

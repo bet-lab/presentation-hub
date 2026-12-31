@@ -116,7 +116,7 @@ describe('참고에서 애셋 뽑기', { timeout: 120_000 }, () => {
 		expect(response.status, hub.output()).toBe(201);
 		const pin = await response.json();
 		const reply = '색을 확인했습니다.';
-		await cli(hub, root, 0, 'request', 'reply', '--library', pin.id, '--reply', reply);
+		await cli(hub, root, 0, 'request', 'reply', '--library', pin.id, '--revision', response.headers.get('etag')!.slice(1, -1), '--reply', reply);
 		const answered = await head();
 		expect((await extract()).status).toBe(412);
 		expect(await head()).toBe(answered);

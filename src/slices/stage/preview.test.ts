@@ -50,4 +50,25 @@ describe('편집 중인 덱', () => {
 		expect(lastInput(h, 'a')).toMatchObject({ progress: 0.6, time: 0 });
 		expect(h.replies.at(-1)).toMatchObject({ type: 'preview-drawn', seq: 3, progress: 0.6 });
 	});
+
+	it('이전 판을 옮기는 사이 그리기가 실패해도 옮긴 값을 보내고, 새로 연결하면 보내지 않는다', async () => {
+		const h = start();
+		const document = connect(h, 1);
+		const base = { type: 'preview', document, generation, load: 2 };
+		h.send({ ...base, seq: 2, input: deckMessage(2), target: { segment: 's1', beat: 1 } });
+		await passFrames(h);
+		const migrate = { type: 'preview-migrate', document, load: 2, ids: ['s1', 's2'] };
+		h.send({ ...migrate, seq: 1 });
+		h.send({ ...base, seq: 3, target: { segment: 'gone', beat: 0 } });
+		expect(h.replies.at(-1)).toMatchObject({ type: 'preview-failed', seq: 3 });
+		await passFrames(h);
+		expect(h.replies.at(-1)).toEqual({
+			type: 'preview-migrated', document, load: 2, seq: 1,
+			rows: [{ id: 's1', props: { title: '하나' }, sceneVersion: 1 }, { id: 's2', props: { title: '둘' }, sceneVersion: 1 }]
+		});
+		h.send({ ...migrate, seq: 2 });
+		connect(h, 4);
+		await passFrames(h);
+		expect(h.replies.at(-1)).toMatchObject({ type: 'preview-migrated', seq: 2, rows: null });
+	});
 });

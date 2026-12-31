@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { deckDifference } from './deck-difference.wire.ts';
 import { joinedNotice, leavesView, mergeDecks, rebaseHistory, startingDeck } from './deck-merge.client.ts';
-import type { EditHistory } from './edit.client.ts';
+import type { EditHistory, InverseJson } from './edit.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson, type TakeJson } from './format.wire.ts';
 
 const segment = (id: string, title = id, more: Partial<SegmentJson> = {}): SegmentJson =>
@@ -215,37 +215,44 @@ describe('이력에 바깥 변경을 얹기', () => {
 	};
 	const texts = ({ past, future }: EditHistory) => [past, future].map((steps) => steps.map(titles));
 
+	function rebase(before: EditHistory, base: DeckJson, theirs: DeckJson) {
+		const source = new Map<InverseJson, InverseJson>();
+		const join = (state: DeckJson) => mergeDecks(base, state, theirs);
+		const joined = join(before.deck);
+		if (!joined) throw new Error('합칠 수 없습니다.');
+		const after = rebaseHistory(before, joined, join, (from, to) => source.set(to, from));
+		const kept = (side: 'past' | 'future') => after[side].map((step) => before[side].findIndex((item) => item === source.get(step)));
+		return { after, kept };
+	}
+
 	it('칸마다 바깥의 편집을 얹고, 다음에 되돌릴 덱과 견줄 글을 맞춘다', () => {
 		const [base, theirs] = [row('abc'), row('abCy')];
 		const before = history(row('abc'), row('Abc'), row('ABc'), row('Bc'), row('B'));
-		const joined = mergeDecks(base, before.deck, theirs);
-		const after = joined && rebaseHistory(before, joined, (state) => mergeDecks(base, state, theirs));
-		expect(after && texts(after.history)).toEqual([['abCy', 'AbCy'], ['BCy']]);
-		expect(after?.past).toEqual([0, 1]);
+		const { after, kept } = rebase(before, base, theirs);
+		expect(texts(after)).toEqual([['abCy', 'AbCy'], ['BCy']]);
+		expect(kept('past')).toEqual([0, 1]);
 		// 다시 실행하면 바깥이 고친 c가 지워질 칸부터 뒤는 버린다
-		expect(after?.future).toEqual([1]);
-		expect(after?.history.past.map(({ expected }) => expected)).toEqual([row('AbCy'), row('ABCy')].map(formatDeck));
-		expect(after?.history.future.map(({ expected }) => expected)).toEqual([formatDeck(row('ABCy'))]);
+		expect(kept('future')).toEqual([1]);
+		expect(after.past.map(({ expected }) => expected)).toEqual([row('AbCy'), row('ABCy')].map(formatDeck));
+		expect(after.future.map(({ expected }) => expected)).toEqual([formatDeck(row('ABCy'))]);
 	});
 
 	it('되돌리면 바깥의 편집이 사라질 칸과 그 앞은 버린다', () => {
 		// b는 저장하기 전에 내가 고쳤고, 그 판에서 바깥이 다시 고쳤다
 		const [base, theirs] = [row('aBc'), row("aB'c")];
 		const before = history(row('abc'), row('aBc'), row('aBC'), row('aBC'), row('aBC'));
-		const joined = mergeDecks(base, before.deck, theirs);
-		const after = joined && rebaseHistory(before, joined, (state) => mergeDecks(base, state, theirs));
-		expect(after && texts(after.history)[0]).toEqual(["aB'c"]);
-		expect(after?.past).toEqual([1]);
+		const { after, kept } = rebase(before, base, theirs);
+		expect(texts(after)[0]).toEqual(["aB'c"]);
+		expect(kept('past')).toEqual([1]);
 	});
 
 	it('바깥도 똑같이 고쳐 아무것도 되돌리지 않게 된 칸은 뺀다', () => {
 		const [base, theirs] = [row('abc'), row('Abc')];
 		const before = history(row('abc'), row('Abc'), row('ABc'), row('ABc'), row('ABc'));
-		const joined = mergeDecks(base, before.deck, theirs);
-		const after = joined && rebaseHistory(before, joined, (state) => mergeDecks(base, state, theirs));
-		expect(after && texts(after.history)).toEqual([['Abc'], []]);
-		expect(after?.past).toEqual([1]);
-		expect(after?.future).toEqual([]);
+		const { after, kept } = rebase(before, base, theirs);
+		expect(texts(after)).toEqual([['Abc'], []]);
+		expect(kept('past')).toEqual([1]);
+		expect(kept('future')).toEqual([]);
 	});
 });
 

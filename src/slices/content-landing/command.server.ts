@@ -48,7 +48,7 @@ const USAGE = [
 	'  resolve <작업 사본 기준 경로> [--ours|--theirs] [--force]',
 	'  status | check | scenes | themes | deck new <덱 id> | shot <덱 id> [정지 자리, 0부터]',
 	'  request reply <덱 id> <요청 id> | request reply --library <요청 id>',
-	'    [--status done] (--reply <답> | --stdin) 또는 --status doing|open',
+	'    --status doing 또는 --revision <요청 판> [--replace] ([--status done] (--reply <답> | --stdin) 또는 --status open)',
 	'  sync | share | shared | media add <파일...>',
 	'  drop [이름] [--preview | --confirm <토큰> [--delete-remote <원격 커밋>]]',
 	'  restore [<보관 ref> <보관 커밋>]',
@@ -332,6 +332,7 @@ function parse(args: string[]) {
 		args, allowPositionals: true, tokens: true,
 		options: {
 			server: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+			revision: { type: 'string' }, replace: { type: 'boolean' },
 			library: { type: 'boolean' }, status: { type: 'string' }, reply: { type: 'string' }, stdin: { type: 'boolean' },
 			preview: { type: 'boolean' }, 'confirm-missing': { type: 'string' }, confirm: { type: 'string' }, 'delete-remote': { type: 'string' },
 			abort: { type: 'boolean' }, ours: { type: 'boolean' }, theirs: { type: 'boolean' }, force: { type: 'boolean' }
@@ -340,7 +341,7 @@ function parse(args: string[]) {
 	const [action, first, second, ...extra] = positionals;
 	const options = tokens.filter((token) => token.kind === 'option');
 	if (options.length !== Object.keys(values).length || (extra.length && action !== 'media' && action !== 'request') ||
-		(action !== 'request' && (values.library || values.status !== undefined || values.reply !== undefined || values.stdin)) ||
+		(action !== 'request' && (values.library || values.status !== undefined || values.reply !== undefined || values.stdin || values.revision !== undefined || values.replace)) ||
 		(values['confirm-missing'] !== undefined && (action !== 'land' || !/^[a-f0-9]{64}$/.test(values['confirm-missing']))) ||
 		(action !== 'drop' && (values.preview || values.confirm !== undefined || values['delete-remote'] !== undefined)) ||
 		(values.preview && values.confirm !== undefined) || (values['delete-remote'] !== undefined && values.confirm === undefined) ||

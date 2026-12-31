@@ -678,6 +678,18 @@ it.each([null, 'draft'])('요청함 목록만 접속자를 청하고 같은 파�
 	client.dispose();
 });
 
+it('원문이 같아도 마지막 수정자가 바뀌면 갱신하고 잘못된 이름은 버린다', async () => {
+	const editor = { id: 'two', name: '서진' };
+	const response = (lastEditor: unknown) => Response.json({
+		workspace: null, writable: true, held: false, requests: [{ ...row(), lastEditor }]
+	});
+	const first = await readList(response(editor), null, []);
+	expect(first?.requests[0].lastEditor).toEqual(editor);
+	const next = await readList(response({ ...editor, name: 'two@example.invalid' }), null, first?.requests ?? []);
+	expect(next?.requests[0].lastEditor).toBeUndefined();
+	expect(next?.requests[0].request).toEqual(open);
+});
+
 it('옛 요청의 출처만 바뀌어도 갱신하며 옛 이름은 접속자 정보로 쓰지 않는다', async () => {
 	const name = '가온';
 	const id = 'legacy:' + 'a'.repeat(64);

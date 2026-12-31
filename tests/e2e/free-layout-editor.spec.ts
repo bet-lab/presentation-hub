@@ -600,9 +600,10 @@ test.describe('400×200 축소 그림', () => {
 	});
 });
 
-test('상자를 고른 채거나 시간축에 초점이 있으면 ⌘X와 ⌘D가 구간을 잘라 내거나 복제하지 않는다', async ({ page, editor }) => {
+test('⌘X와 ⌘D는 고른 상자의 일이고, 고른 상자가 없거나 시간축에 초점이 있으면 구간을 대신 잘라 내거나 복제하지 않는다', async ({ page, editor }) => {
 	const { stage, cover, picked, undo, unchanged } = editor;
 	const rows = page.locator('[data-segment-id]');
+	const boxes = stage.locator('[data-box]');
 	const keys = async () => {
 		for (const key of ['ControlOrMeta+x', 'ControlOrMeta+d']) {
 			await page.keyboard.press(key);
@@ -610,20 +611,39 @@ test('상자를 고른 채거나 시간축에 초점이 있으면 ⌘X와 ⌘D�
 			await unchanged();
 		}
 	};
+	/** 고른 맨 위의 상자를 복제하고 잘라낸다. 구간은 그대로다 */
+	const boxed = async () => {
+		await page.keyboard.press('ControlOrMeta+d');
+		await expect(boxes).toHaveCount(6);
+		await picked(4);
+		await undo.click();
+		await expect(boxes).toHaveCount(5);
+	};
 	await tabTo(page, cover);
 	await keys();
 	await page.keyboard.press('Enter');
 	await selection(stage);
-	await keys();
+	await expect(boxes).toHaveCount(5);
+	await boxed();
+	await cover.focus();
+	await expect(page.getByRole('button', { name: '격자 맞춤' })).toBeEnabled();
+	await page.keyboard.press('Escape');
+	await picked(null);
+	await page.keyboard.press('Enter');
 	await picked(3);
-	await expect(stage.locator('[data-box]')).toHaveCount(5);
-	// 도구 단추를 누른 뒤에도 상자를 고른 채다. WebKit 은 누른 단추에 초점을 두지 않는다
+	// 도구 단추를 누른 뒤에도 상자를 고른 채다
 	await page.getByRole('button', { name: '격자 맞춤' }).click();
-	await keys();
-	await picked(3);
+	await boxed();
+	await cover.focus();
+	await page.keyboard.press('Escape');
+	await picked(null);
 	for (const place of [page.locator('[data-beat="1"]'), page.getByRole('slider', { name: '진행도' })]) {
 		await place.focus();
-		await keys();
+		for (const key of ['ControlOrMeta+x', 'ControlOrMeta+d']) {
+			await page.keyboard.press(key);
+			await expect(rows).toHaveCount(1);
+			await expect(boxes).toHaveCount(5);
+		}
 	}
 	// 목록의 줄에서는 구간을 복제하고 잘라 낸다
 	await rows.click();

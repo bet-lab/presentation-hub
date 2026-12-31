@@ -52,6 +52,8 @@ export function logTransfer(media: SyncMedia, error: unknown): MediaProblem {
  */
 export type SyncPorts<C extends { commit: string }> = {
 	silent?: boolean;
+	/** 새 차례에서 확인한 두 커밋으로만 미리 검사한 답을 받는다. */
+	prepared?: (head: string, remote: string) => Promise<LandReport>;
 	media: SyncMedia;
 	landing: LandPorts<C>;
 	interrupted: (report: LandReport) => void;
@@ -150,6 +152,14 @@ async function upload(
 	}
 }
 
+/** 원격 목록까지 같으면 움직일 참조가 없다. 요청과 매체는 평소처럼 확인한다. */
+export async function unchangedSync(target: SyncTarget, media: SyncMedia, head: string): Promise<SyncReport> {
+	const site = await bindSync(target);
+	const at = { head, remote: head, experiment: null };
+	return await transfer(site, media, 'download', head, at, head) ??
+		await transfer(site, media, 'upload', head, at, head) ?? done(at);
+}
+
 /** 앞당기기와 병합 모두 일반 반영의 후보 검사와 게시를 통과한 뒤에만 전송한다. */
 async function synchronize<C extends { commit: string }>(
 	site: SyncSite, git: Connection, ports: SyncPorts<C>
@@ -167,7 +177,8 @@ async function synchronize<C extends { commit: string }>(
 	let report: LandReport;
 	try {
 		if ((await readHead(site)).text !== at.head) return stop(at, 'land', 'changed');
-		report = await landCommit({ root: site.root, source: at.remote }, ports.landing);
+		report = ports.prepared ? await ports.prepared(at.head, at.remote)
+			: await landCommit({ root: site.root, source: at.remote }, ports.landing);
 	} catch {
 		return stop(at, 'land', 'invalid');
 	}

@@ -1,4 +1,5 @@
 /** 실험의 비교·승인·돌려보내기를 응답과 Git, 작업 사본의 파일로 확인한다. */
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -898,7 +899,7 @@ it('실제 허브의 세대로 장면 코드를 쓰는 구간을 가리고, 빌�
 	expect((await git('rev-parse', 'HEAD')).trim()).toBe(before);
 	await writeFile(join(work, path), await readFile(join(root, path)));
 	await cli(work, 'save');
-	await cli(work, 'request', 'reply', 'book', requests[0], '--reply', '다시 그렸습니다');
+	await cli(work, 'request', 'reply', 'book', requests[0], '--revision', createHash('sha256').update(await readFile(request)).digest('hex'), '--reply', '다시 그렸습니다');
 	await vi.waitFor(async () => expect(codes(await changes())).toEqual([]), { timeout: 60_000, interval: 500 });
 	const seen = await changes();
 	const landed = await land(seen.tag);

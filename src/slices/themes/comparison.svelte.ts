@@ -173,7 +173,7 @@ export type WatchPicture = (image: HTMLImageElement, src: string) => () => void;
 export type Directory = { sets: { id: string; name: string }[] };
 export type PageProps<Book extends Directory> = {
 	eventsUrl: string; query: string; move: (search: `?${string}`) => Promise<void>;
-	generation: { id: string | null; scenes: string[]; themeErrors: { theme: string; message: string }[] } | null;
+	generation: { id: string | null; scenes: string[]; themeErrors: { theme: string; message: string }[]; themeStyles: Record<string, string> } | null;
 	pending: boolean; refresh: () => Promise<void>; openEditor: OpenEditor;
 	keepDrafts: (session: { readonly held: boolean; readonly drafting: boolean; refresh: () => Promise<unknown> }) => void;
 	/** 같은 주소를 듣는 다른 부품과 연결 하나를 나눠 쓴다. */

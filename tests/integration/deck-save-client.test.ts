@@ -188,7 +188,7 @@ it('덱을 저장하는 사이 명령으로 답해도 편집 이력과 발표 �
 	const sending = author.save.flush();
 	try {
 		await sent.promise;
-		await cli(hub, repo.root, 0, 'request', 'reply', book.id, pin.id, '--reply', reply);
+		await cli(hub, repo.root, 0, 'request', 'reply', book.id, pin.id, '--revision', created.headers.get('etag')!.slice(1, -1), '--reply', reply);
 		expect(await changed('requests')).toEqual(notice);
 		expect(await publication()).toEqual(before);
 		expect(author.history).toBe(draft);

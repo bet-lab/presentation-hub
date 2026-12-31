@@ -65,12 +65,12 @@ describe('스킬의 글과 예제', () => {
 		const text = await readFile(join(SKILLS, 'replying-to-requests', 'SKILL.md'), 'utf8');
 		const help = await run(process.execPath, [join(HUB, 'build/hub.js'), '--help'], HUB);
 		expect(help.code, help.output).toBe(0);
-		for (const phrase of ['request reply', 'request reply --library', '--reply', '--stdin', '--status', 'doing', 'done', 'open']) {
+		for (const phrase of ['request reply', 'request reply --library', '--reply', '--stdin', '--revision', '--replace', '--status', 'doing', 'done', 'open']) {
 			expect(text).toContain(phrase);
 			expect(help.output).toContain(phrase);
 		}
-		expect(text).toMatch(/^hub request reply demo [a-f0-9-]{36} --reply '.+'$/m);
-		expect(text).toMatch(/^hub request reply --library [a-f0-9-]{36} --stdin /m);
+		expect(text).toMatch(/^hub request reply demo [a-f0-9-]{36} --revision "\$revision" --reply '.+'$/m);
+		expect(text).toMatch(/^hub request reply --library [a-f0-9-]{36} --revision "\$library_revision" --stdin /m);
 	});
 
 	it('스킬이 적은 덱과 요청의 명령이 모두 실제 hub 도움말에 있다', async () => {

@@ -1,4 +1,5 @@
 import { mkdir, symlink, writeFile } from 'node:fs/promises';
+import { constants } from 'node:os';
 import { join } from 'node:path';
 import { addLap, lap, lapNote } from '../../platform/laps.server.ts';
 import {
@@ -19,6 +20,7 @@ import { pinsOf } from './pinned-scene.wire.ts';
 import {
 	inHubScenes, lackingPins, listedFiles, neededPins, readPinFiles, strayCommits, type NeededPin, type PinFile
 } from './pinned-scenes.server.ts';
+import { sceneMetasOf } from './generation.wire.ts';
 import { TrackedPath } from './generation.values.ts';
 import { readSource } from './scene-source.server.ts';
 import { plainNames, typesStayInScenes } from './type-inputs.server.ts';
@@ -42,6 +44,8 @@ export type CandidateInput = {
 	cacheDir?: string;
 	/** 오면 도는 빌더를 끝내고 검사를 그만둔다. */
 	signal?: AbortSignal;
+	/** 미리 만드는 답 때문에 첫 화면의 빌더가 밀리지 않게 한다. */
+	priority?: number;
 };
 type Step = 'checkout' | 'install' | 'build' | 'theme' | 'deck' | 'media' | 'type' | 'scene';
 type Enter = (step: Step) => void;
@@ -197,7 +201,7 @@ async function build(
 	const run = async (): Promise<PinnedGeneration | null> => {
 		const { reply, lingering } = await runBuilder(
 			{ ...roots, cacheDir: join(dir, 'cache'), isolatedInstall: true, pins },
-			{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000, signal: input.signal }
+			{ builderJs: join(hubRoot, 'build/builder.js'), timeoutMs: 120_000, signal: input.signal, priority: input.priority }
 		);
 		if (lingering) await lingering.gone(input.signal);
 		if (!reply.ok) {
@@ -225,7 +229,8 @@ async function build(
 		}
 		return generation;
 	};
-	const generation = await (memory && key ? sharedBuild(memory, key, run) : run());
+	// 반영은 게시할 사본이 필요하다. 저장이 그 빌드를 기다리거나 반영의 실패에 묶이지 않게 한다.
+	const generation = await (answerOnly && memory && key ? sharedBuild(memory, key, run) : run());
 	return generation && { ...candidate, generation };
 }
 
@@ -410,9 +415,41 @@ export async function checkCandidate(input: CandidateInput, ports: CandidatePort
  * 라이브의 지금 판에 대한 답을 미리 만들어 둔다. 허브를 새로 설치한 뒤의 첫 저장이 빌드를 기다리지 않게 한다. 저장과 같은 입력으로
  * 빌드하므로, 도는 동안 들어온 저장은 이 빌드의 답을 기다렸다 쓴다. 실패하면 첫 저장이 스스로 빌드한다.
  */
-export async function prepareAnswer(input: CandidateInput, readCheckout: CandidatePorts['readCheckout']): Promise<void> {
+export async function prepareAnswer(input: CandidateInput, readCheckout: CandidatePorts['readCheckout']) {
 	const { commit } = await committedFiles(input.contentRoot, input.commit);
-	await withBuiltCandidate({ ...input, commit, base: commit }, readCheckout, async () => undefined, undefined, true);
+	return withBuiltCandidate({ ...input, commit, base: commit }, readCheckout, async ({ generation, paths, unchanged }) => ({
+		commit, paths, unchanged, scenes: sceneMetasOf({ generation, lastBuild: null })
+	}), undefined, true);
+}
+
+/** 라이브의 첫 빌드 전까지 덱 해석에만 미리 만든 장면을 쓴다. 저장 후보의 묶은 장면과 내용은 매번 따로 검사한다. */
+export function createSavePreparation(
+	input: CandidateInput, readCheckout: CandidatePorts['readCheckout'], live: () => Promise<ReturnType<typeof sceneMetasOf>>
+) {
+	let early: ReturnType<typeof prepareAnswer> | undefined;
+	return {
+		async firstBuild() {
+			await live();
+			early = undefined;
+		},
+		async prepare(signal: AbortSignal) {
+			early = prepareAnswer({ ...input, signal, priority: constants.priority.PRIORITY_LOW }, readCheckout).catch(() => null);
+			if (!await early) throw new Error('저장에 쓸 장면 목록을 미리 만들지 못했습니다.');
+		},
+		async readyForDeck() {
+			if (!early) return true;
+			const answer = await early;
+			if (!answer) return false;
+			const { commit, files } = await committedFiles(input.contentRoot, input.commit);
+			return answer.commit === commit || answer.unchanged && sameInputs(answer.paths, files);
+		},
+		async scenes() {
+			// 저장하지 않은 덱의 발표는 저장 준비를 기다리는 차례를 거치지 않는다.
+			const current = live();
+			if (!early) return current;
+			return Promise.race([current, early.then((answer) => answer?.scenes ?? current)]);
+		}
+	};
 }
 
 /** 검사 실패와 게시 실패를 구분한다. use가 던지면 사본을 치운 뒤 호출자가 그 오류를 받는다. use에는 늘 새로 빌드한 세대를 준다. */

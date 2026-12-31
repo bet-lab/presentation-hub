@@ -18,6 +18,8 @@ export const placeSchema = v.object({
 	canvas: v.optional(v.object({ w: v.number(), h: v.number() })),
 	/** 표시를 남긴 그림과 대조한 결과다. 이력을 확인할 수 없으면 비운다. */
 	samePicture: v.optional(v.boolean()),
+	/** 테마의 견본을 적는 말. 한국어면 비운다 */
+	lang: v.optional(v.literal('en')),
 	/** 참고의 조각 이름 */
 	piece: v.optional(v.string()),
 	/** 참고를 모을 때 담은 그림 */

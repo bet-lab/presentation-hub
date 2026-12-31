@@ -57,6 +57,11 @@ export type RequestLocationJson = { deck: string | null; id: string };
 const ANSWERED = '\n\n[이전 답]\n';
 const AGAIN = '\n\n[더 필요한 점]\n';
 
+// 다시 열 때 이어 붙인 답과 더 필요한 점은 원래 본문에 포함하지 않는다.
+export function keepsText(text: string, original: string) {
+	return text === original || (text.startsWith(original + ANSWERED) && latestAsk(text) !== null);
+}
+
 /** 답이 모자란 요청을 다시 열 때의 글이다. 이전 답과 더 필요한 점을 이어 적어, 화면과 명령이 같은 파일에서 지나온 말을 모두 읽는다. */
 export function continued(text: string, reply: string, more: string) {
 	return text + ANSWERED + reply + AGAIN + more;

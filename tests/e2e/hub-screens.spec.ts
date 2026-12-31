@@ -86,6 +86,15 @@ test.describe('손가락 화면', () => {
 		}
 	});
 
+	test('상태 글은 조작부 옆에 자리가 모자라면 잘리지 않고 다음 줄로 내려간다', async ({ page }) => {
+		for (const path of ['/assets', '/requests']) {
+			await page.goto(path);
+			const status = toolbar(page).getByRole('status').filter({ hasText: '읽기 전용' });
+			await expect(status, path).toBeVisible();
+			expect(await status.evaluate((line) => line.scrollWidth - line.clientWidth), path).toBeLessThanOrEqual(0);
+		}
+	});
+
 	test('사이드바의 단추는 펼치나 접으나 44px 이상이고, 누를 자판이 없는 ⌘K 는 보이지 않는다', async ({ page }) => {
 		// 허브 이름, 다섯 페이지, 찾기, 밝기, 허브 정보. 접으면 툴팁이 단추의 data-slot 을 바꾸므로 틀이 붙인 이름으로 찾는다
 		const buttons = page.locator('[data-slot="sidebar"] [data-shell-item]');

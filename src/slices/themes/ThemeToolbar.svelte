@@ -2,6 +2,7 @@
 <script lang="ts">
 	import { onDestroy, type Snippet } from 'svelte';
 	import Columns from '@lucide/svelte/icons/columns-2';
+	import Layers from '@lucide/svelte/icons/layout-template';
 	import Grid from '@lucide/svelte/icons/grid-2x2';
 	import Left from '@lucide/svelte/icons/chevron-left';
 	import Right from '@lucide/svelte/icons/chevron-right';
@@ -17,7 +18,7 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 
 	let {
-		selection, themes, directory, decks, duplicateDecks = new Set<string>(), deck, set, pair, large, total, stop, places, usable, status,
+		selection, themes, directory, decks, duplicateDecks = new Set<string>(), deck, set, pair, detail, large, total, stop, places, usable, status,
 		canFind = false, finding = false, findButton = $bindable<HTMLElement | null>(null),
 		height = $bindable(0), toolbarElement = $bindable<HTMLElement | null>(null),
 		update, choose, jump, close, toggleFind, copyButton
@@ -27,7 +28,9 @@
 		directory: Directory | null;
 		decks: { id: string; title: string }[];
 		duplicateDecks?: ReadonlySet<string>;
-		deck: string; set: string; pair: boolean; large: boolean;
+		deck: string; set: string; pair: boolean;
+		/** 한 테마의 견본과 스펙을 본다 */
+		detail: boolean; large: boolean;
 		total: number; stop: number; places: readonly StopPlace[] | null;
 		/** 견본을 보고 있고, 덱을 고르면 그 덱의 테마를 바꿀 수 있다 */
 		usable: boolean;
@@ -46,6 +49,8 @@
 	} = $props();
 	const { selected, other, choices } = $derived(selection);
 	const hint = $props.id();
+	/** 나란히 볼 때 상대 테마까지 한 줄에 들도록 아주 넓지 않은 창에서는 글만 둔다 */
+	const iconic = 'sm:max-[94rem]:hidden';
 	const optionName = ({ name, status }: ThemeMeta) => status === 'retired' ? name + ' · ' + statuses.retired : name;
 	const sets = $derived([...new Set(themes.flatMap((theme) => theme.set ? [theme.set] : []))]);
 	const deckOptions = $derived(decks.map((choice) => ({
@@ -111,7 +116,7 @@
 			{/if}
 		</div>
 	{:else}
-		<label class="max-sm:flex-1">덱
+		<label class="max-sm:flex-[1_1_11rem]">덱
 			<NativeSelect aria-label="비교할 덱" aria-describedby={usable ? hint : undefined} title={selectedDeckTitle}
 				class={usable ? 'w-32 max-sm:w-auto max-sm:flex-1' : 'w-44 max-sm:w-auto max-sm:flex-1'} value={deck} onchange={(e) => update({ deck: e.currentTarget.value, stop: '0' })}>
 				<option value="">테마 견본 덱</option>
@@ -158,9 +163,10 @@
 		{#if large}
 			<Button variant="outline" id="close-stage" class="max-sm:ml-auto" onclick={close}><X />닫기</Button>
 		{:else}
-			<div role="group" aria-label="비교 방식" class="flex gap-1">
-				<ToggleButton pressed={!pair} onclick={() => update({ view: 'grid', theme: selected?.id ?? null })}><Grid />격자</ToggleButton>
-				<ToggleButton pressed={pair} onclick={() => update({ view: 'pair', theme: selected?.id ?? null, other: other?.id ?? null })}><Columns />나란히</ToggleButton>
+			<div role="group" aria-label="보기 방식" class="flex gap-1">
+				<ToggleButton pressed={!pair && !detail} onclick={() => update({ view: 'grid', theme: selected?.id ?? null })}><Grid class={iconic} />격자</ToggleButton>
+				<ToggleButton pressed={pair} onclick={() => update({ view: 'pair', theme: selected?.id ?? null, other: other?.id ?? null })}><Columns class={iconic} />나란히</ToggleButton>
+				<ToggleButton pressed={detail} onclick={() => update({ view: 'detail', theme: selected?.id ?? null })}><Layers class={iconic} />상세</ToggleButton>
 			</div>
 		{/if}
 	{/snippet}

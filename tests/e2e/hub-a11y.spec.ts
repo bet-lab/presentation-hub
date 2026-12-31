@@ -325,6 +325,11 @@ test('편집기와 애셋의 두 밝기에서 키보드로 연 대화창·메뉴
 				await expect(page.locator('[data-segment-id][aria-pressed="true"]')).toHaveCount(2);
 				await expect(page.locator('[data-chosen-count]')).toHaveText('2장 선택');
 				await expectNoSeriousViolations(page, 'editor-chosen-' + scheme);
+				await page.getByRole('button', { name: '전체 보기', exact: true }).click();
+				await expect(page.locator('[data-slide-grid] [aria-pressed="true"]')).toHaveCount(2);
+				await expectNoSeriousViolations(page, 'editor-grid-' + scheme);
+				await page.getByRole('button', { name: '전체 보기 닫기' }).click();
+				await expect(page.locator('[data-slide-grid]')).toHaveCount(0);
 				const now = page.locator('[data-segment-id][aria-current="true"]');
 				const more = page.locator('[data-group]').filter({ has: now }).getByRole('button', { name: / 메뉴$/ });
 				await tabTo(page, more);

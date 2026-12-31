@@ -200,18 +200,27 @@ const serveMedia = async (homes: Awaited<ReturnType<typeof shelfHomes>>, sha: st
 };
 
 /** 내장 그림도 파일과 같은 해시 주소, 범위 요청과 응답 머리를 쓴다. 내용의 매체 저장소와 파생본 표는 건드리지 않는다. */
-export function withBuiltinSvg(shelf: Pick<MediaShelf, 'serve' | 'verified'>, svg: string) {
-	const data = new TextEncoder().encode(svg);
-	const hash = createHash('sha256').update(data).digest('hex');
-	const size = ByteSize.parse(data.byteLength);
-	if (size instanceof InvalidByteSize) throw new Error('내장 그림의 크기를 읽지 못했다');
-	const image = { type: MediaType.SVG, size };
+export function withBuiltinSvg<Name extends string>(shelf: Pick<MediaShelf, 'serve' | 'verified'>, pictures: Readonly<Record<Name, string>>) {
+	const images = new Map<string, { data: Uint8Array<ArrayBuffer>; size: ByteSize }>();
+	const add = (svg: string): string => {
+		const data = new TextEncoder().encode(svg);
+		const hash = createHash('sha256').update(data).digest('hex');
+		const size = ByteSize.parse(data.byteLength);
+		if (size instanceof InvalidByteSize) throw new Error('내장 그림의 크기를 읽지 못했다');
+		images.set(hash, { data, size });
+		return 'media:' + hash;
+	};
+	const refs: Record<Name, string> = { ...pictures };
+	for (const name in pictures) refs[name] = add(pictures[name]);
 	return {
-		ref: 'media:' + hash,
-		serve: async (sha: string, range: string | null) => sha === hash
-			? mediaResponse(image, range, (start, length) => data.subarray(start, start + length), false)
-			: shelf.serve(sha, range),
-		verified: async (sha: string) => sha === hash || shelf.verified(sha)
+		refs,
+		serve: async (sha: string, range: string | null) => {
+			const image = images.get(sha);
+			return image
+				? mediaResponse({ type: MediaType.SVG, size: image.size }, range, (start, length) => image.data.subarray(start, start + length), false)
+				: shelf.serve(sha, range);
+		},
+		verified: async (sha: string) => images.has(sha) || shelf.verified(sha)
 	};
 }
 

@@ -124,6 +124,7 @@ function findPlace({ segments, stops }: TimelineJson, { segment, progress }: Dec
 
 export type DeckPlayer = {
 	preview(request: PreviewRequest): void;
+	previewSource(load: number): Showing | null;
 	/** 편집기가 그리던 덱에서 구간 하나를 발표처럼 이어서 보인다. 끝까지 가거나 다음 preview 가 오면 그친다 */
 	play(request: PreviewPlay): void;
 	layoutTool(command: LayoutCommandJson): Promise<boolean>;
@@ -630,6 +631,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			editing.draw(request);
 		},
 		play,
+		previewSource: editing.source,
 		layoutTool: editing.layoutTool,
 		elementTool: editing.elementTool,
 		objectSpot: editing.objectSpot,

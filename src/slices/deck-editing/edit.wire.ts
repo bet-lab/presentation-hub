@@ -15,6 +15,11 @@ import type { SceneMetas } from './scene-meta.model.ts';
 type Errors = { ok: false; errors: { rule: string; path: string; message: string }[] };
 const fail = (rule: string, path: string, message: string): Errors => ({ ok: false, errors: [{ rule, path, message }] });
 
+// 장면 판을 옮긴 뒤에도 나눈 구간을 검사할 때와 같은 열쇠를 대조한다.
+export function linkedFields(a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) {
+	return new Fields(a).linksWith(new Fields(b));
+}
+
 export function refusalJson(refused: Refusal): Errors {
 	if (refused instanceof SegmentGone) return fail('segment-not-found', '/id', `슬라이드를 찾을 수 없다. ${refused.id.text}`);
 	if (refused instanceof SegmentsGone) {

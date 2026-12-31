@@ -61,7 +61,7 @@
 | 덱 파일 형식과 장면 계약의 세부 타입 | 구현 전에는 설계 문서 6절, 구현 후에는 덱을 다루는 슬라이스의 스키마(`.wire.ts`)와 `scene-kit`이다 | 각 필드의 의미, 핵심 값과 근거 |
 | 덱, 콘텐츠 리포지토리의 장면, 브랜드 테마, 레퍼런스 항목·세트·취향 진술, 요청, [최종본](domain.md#최종본) | 비공개 콘텐츠 리포지토리의 파일과 git 이력이다. 허브는 환경 변수 `PRESENTATION_CONTENT`가 가리키는 경로를 읽고, 값이 없으면 `examples/content`를 사용한다 | 파일 위치, 쓰기 경로, 쓰기 규칙 |
 | 미디어(이미지, 영상, 레퍼런스 원본 파일) | 해시 이름의 미디어 파일과 콘텐츠 리포지토리의 git이 추적하는 미디어 메타 파일(`media/meta/`)이다. 이 기기의 파일은 콘텐츠 리포지토리 git 디렉터리 안의 미디어 폴더에 있고, 기기 사이에서는 미디어 저장소로 주고받는다. 미디어 저장소는 콘텐츠 리포지토리의 Git 원격이고, 기기의 허브 설정에서 폴더로 바꿀 수 있다 | 해시 명명 규칙, 파일의 자리, 동기화 절차 |
-| [테마 견본과 공개 예제](domain.md#테마-견본과-공개-예제) | 내장 견본은 `src/slices/themes/specimen.values.ts`에 둔다. 직접 만든 참고와 그 묶음으로 지은 두 예제 테마는 `examples/content/library/`와 `examples/content/themes/`에 둔다 | 내용 덱과 구별하는 방법, 견본으로 확인할 수 있는 범위 |
+| [테마 견본과 공개 예제](domain.md#테마-견본과-공개-예제) | 내장 견본은 `src/slices/themes/specimen.values.ts`에, 레이아웃의 이름과 언어는 `specimen-layouts.values.ts`에 둔다. 직접 만든 참고와 그 묶음으로 지은 두 예제 테마는 `examples/content/library/`와 `examples/content/themes/`에 둔다 | 내용 덱과 구별하는 방법, 견본으로 확인할 수 있는 범위 |
 | 기본 테마의 값과 테마 정적 검사의 규칙 | 기본 테마는 `src/themes/default/theme.css`이고, 그 값을 자바스크립트로 내는 `tokens.ts`는 `pnpm themes:tokens`가 만든 파생물이다. 테마 정적 검사의 규칙은 `stage-build`의 코드다 | 테마가 정의하는 항목, 규칙 이름과 그 이유([도메인 모델](domain.md#테마)) |
 | 빌드 산출물(세대), 썸네일, 조회 색인, 캡처 | 정본이 없다. 리포지토리 밖 허브 캐시에 두는 파생물이며 콘텐츠 리포지토리의 git에서 다시 만든다 | 데이터의 자리 규칙 |
 | 테마의 판정과 출처 | 콘텐츠의 `themes/<id>/theme.json`과 `library/hub-tokens.json`을 `src/slices/themes/theme.wire.ts`와 `catalog.server.ts`로 검사한다 | [상태와 계보, 출처·재해석](domain.md#테마의-출처와-상태) |

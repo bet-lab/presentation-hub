@@ -3,7 +3,7 @@ import { isJsonObject } from './props.values.ts';
 import type { Rect } from './free-layout.wire.ts';
 
 export type Box = Rect & JsonObject & { rotation: number; appear: number; kind: string };
-type Point = { x: number; y: number };
+export type Point = { x: number; y: number };
 const directions = { nw: [-1, -1], ne: [1, -1], se: [1, 1], sw: [-1, 1] } as const;
 export type Corner = keyof typeof directions;
 type Drawing = { box: Box; index: number };
@@ -11,7 +11,7 @@ export type Hit = { index: number; corner: Corner | null };
 const order = Object.keys(directions).filter((key): key is Corner => key in directions);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
-function isBox(value: unknown): value is Box {
+export function isBox(value: unknown): value is Box {
 	return isJsonObject(value) && typeof value.kind === 'string' && ['text', 'shape', 'image', 'video'].includes(value.kind) &&
 		['x', 'y', 'width', 'height', 'rotation', 'appear'].every((k) => Number.isFinite(value[k]));
 }
@@ -82,7 +82,7 @@ export type NewBox = { kind: 'text' } | { kind: 'shape' } | { kind: 'image' | 'v
 const FRESH: Record<NewBox['kind'], [number, number]> = { text: [480, 80], image: [480, 270], shape: [320, 180], video: [480, 270] };
 export const boxKinds: readonly NewBox['kind'][] = ['text', 'image', 'shape', 'video'];
 /** 고른 상자에서 비켜 놓는 거리 */
-const step = 24;
+export const step = 24;
 
 function contents(what: NewBox): JsonObject {
 	if (what.kind === 'text') return { text: '글', color: '--color-text-primary', font: '--font-sans' };
@@ -92,13 +92,15 @@ function contents(what: NewBox): JsonObject {
 
 /**
  * 목록에 더할 상자. 고른 상자에서 조금 비켜, 고른 것이 없으면 가운데에 놓는다. 그 자리에 상자가 있으면 빈 자리가 나올 때까지 같은 쪽으로 더
- * 비키고, 화면 끝에 닿으면 벽에 부딪힌 공처럼 방향을 돌린다.
+ * 비키고, 화면 끝에 닿으면 벽에 부딪힌 공처럼 방향을 돌린다. at을 주면 비키지 않고 그 자리를 가운데로 삼되 화면 안에 둔다.
  */
-export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w: number; h: number }, what: NewBox): JsonObject {
+export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w: number; h: number }, what: NewBox, at?: Point): JsonObject {
 	const [w, h] = FRESH[what.kind];
 	const scale = Math.min(1, canvas.w * 0.75 / w, canvas.h * 0.75 / h);
 	const width = Math.round(w * scale), height = Math.round(h * scale);
 	const right = canvas.w - width, bottom = canvas.h - height;
+	const made = (x: number, y: number) => ({ kind: what.kind, x, y, width, height, rotation: 0, appear: 0, ...contents(what) });
+	if (at) return made(clamp(Math.round(at.x - width / 2), 0, right), clamp(Math.round(at.y - height / 2), 0, bottom));
 	const from = boxes[chosen];
 	const taken = new Set(boxes.filter(isBox).map(({ x, y }) => x + ',' + y));
 	let x = Math.round(right / 2), y = Math.round(bottom / 2), dx = step, dy = step;
@@ -115,7 +117,7 @@ export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w:
 	}
 	// 한 자리는 두 대각선을 오가며 많아야 네 번 지나므로, 상자 수의 네 배면 빈 자리가 나온다.
 	for (let tries = 4 * taken.size; tries > 0 && taken.has(x + ',' + y); tries--) next();
-	return { kind: what.kind, x, y, width, height, rotation: 0, appear: 0, ...contents(what) };
+	return made(x, y);
 }
 
 /** 매번 누른 시점에서 다시 계산한다. 크기는 상자 축에서 바꾸고 이동한 대각선의 절반만큼 중심을 옮긴다. */
