@@ -284,7 +284,7 @@
 			</Dialog.Description>
 		</Dialog.Header>
 		<div class="body -mx-4 min-h-0 overflow-y-auto px-4">
-			<div class="grid min-w-0 content-start justify-items-center">
+			<div class="grid min-w-0 content-start justify-items-start">
 				{#if picture}
 					<div bind:this={whole} class="whole" class:ready style:--ratio={picture} role="presentation" data-crop-picture
 						onpointerdown={(event) => press(event, null)} onpointermove={drag} onpointerup={drop} onpointercancel={drop}>
