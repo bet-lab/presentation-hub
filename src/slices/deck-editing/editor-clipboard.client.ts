@@ -4,6 +4,7 @@ import { copySegments, type ClipJson, type EditJson } from './edit.client.ts';
 import type { EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { mediaRefs } from './media.client.ts';
+import type { DeckLanguage } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
 import { keptCount, lookOf, withoutTakes } from './takes.client.ts';
 
@@ -30,10 +31,11 @@ export function copyText(view: EditorView, unstored: Unstored = () => false) {
 	const result = copySegments(deck, chosen);
 	// 지난 판의 매체는 지금 작업 공간에 없을 수 있어 붙일 때 묻게 한다.
 	if (!result.ok) return null;
-	if (peek) return prefix + JSON.stringify(result.clip);
+	const clip = { ...result.clip, ...(deck.language && { language: deck.language }) };
+	if (peek) return prefix + JSON.stringify(clip);
 	const { unsaved, ...from } = clipSource(view, unsavedMedia(view, result.clip.segments, unstored));
 	// source를 모르는 앞 판의 탭은 바깥의 origin과 workspace가 같으면 묻지 않고 붙인다. 저장되지 않은 매체가 있으면 적지 않아 묻게 한다.
-	return prefix + JSON.stringify({ ...result.clip, ...(!unsaved.length && from), source: { ...from, unsaved } });
+	return prefix + JSON.stringify({ ...clip, ...(!unsaved.length && from), source: { ...from, unsaved } });
 }
 
 /** 담은 결과의 알림. all은 이어진 구간을 일부만 담았을 때 모두 고르면 고를 구간이다. */
@@ -78,6 +80,13 @@ export function placeClip(deck: DeckJson, clip: ClipJson, index: number, freshId
 export function otherRatio({ canvas }: DeckJson, { clip, ids }: EditJson & { kind: 'duplicate' }) {
 	if (!clip.canvas || clip.canvas.h === canvas.h) return [];
 	return ids.filter((_, index) => !clip.segments[index]?.canvas);
+}
+
+/** 다른 덱에서 담은 글에 적힌 그 덱의 언어. 이 덱에서 담았거나 적혀 있지 않으면 undefined다 */
+export function broughtLanguage(text: string, deck: DeckJson): DeckLanguage | undefined {
+	const clip: unknown = JSON.parse(text.slice(prefix.length));
+	if (!isJsonObject(clip) || clip.deckId === deck.id) return undefined;
+	return (['ko', 'en', 'mixed'] as const).find((language) => language === clip.language);
 }
 
 /** 붙이기 전에 여기에 있는지 물을 매체. here면 같은 작업 공간의 덱이 아직 저장하지 않은 것이다 */

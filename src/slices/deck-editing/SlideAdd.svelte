@@ -153,7 +153,7 @@
 				</div>
 			</div>
 			<!-- 덱을 고르기 전에도 자리를 두어, 고르는 동안 아래의 단추가 밀리지 않는다. -->
-			<div class="[@media(hover:none)]:[&_[data-slot=select-trigger]]:h-11!" data-slide-place>
+			<div data-slide-place>
 				<InspectorChoice label="넣을 위치" disabled={busy || !receiver} options={places} value={place} fallback="위치를 고르세요"
 					choose={(next) => { place = next; issue = ''; return ''; }} />
 			</div>
@@ -167,9 +167,9 @@
 					</ToggleGroup.Root>
 				</div>
 			{/if}
-			{#if target && restyled}
-				<p class="text-muted-foreground">글꼴과 색은 이 덱의 테마로 바뀝니다.</p>
-				<ThemedSlides theme={target.theme} workspace={space.workspace} slides={themedSlides(slides, space.workspace)} />
+			{#if target}
+				{#if restyled}<p class="text-muted-foreground">글꼴과 색은 이 덱의 테마로 바뀝니다.</p>{/if}
+				<ThemedSlides theme={target.theme} workspace={space.workspace} slides={themedSlides(slides.filter(({ deck }) => deck.id !== target.id), space.workspace)} />
 			{/if}
 			{#if issue}<p role="alert" class="break-words text-destructive">{issue}</p>{/if}
 			{#if to && !receiver && !opening}

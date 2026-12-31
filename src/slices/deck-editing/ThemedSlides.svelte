@@ -1,4 +1,4 @@
-<!-- 다른 덱으로 옮길 슬라이드를 받는 덱의 테마로 미리 보이고, 슬라이드의 언어를 그 테마가 지원하는지 알린다. 옮기는 것은 막지 않는다. -->
+<!-- 다른 덱으로 옮길 슬라이드 가운데 테마가 달라지거나 받는 테마가 언어를 지원하지 않는 것을 그 테마로 미리 보이고 알린다. 옮기는 것은 막지 않는다. -->
 <script lang="ts">
 	import SlidePicture from './SlidePicture.svelte';
 	import type { Shot } from './take-view.client.ts';
@@ -19,10 +19,12 @@
 	} = $props();
 	const rules = themeLanguages();
 	$effect(() => loadThemes(workspace));
-	const changed = $derived(slides.filter((slide) => slide.theme !== theme));
 	const themes = $derived(listedThemes(workspace));
 	const target = $derived(themes.find(({ id }) => id === theme));
-	const warning = $derived(target && rules ? changed.map(({ language }) => rules.warning(language, target)).find(Boolean) ?? '' : '');
+	const warningOf = (language: DeckLanguage | undefined) => target && rules ? rules.warning(language, target) : '';
+	/** 테마가 같아도 언어가 맞지 않으면 보인다 */
+	const changed = $derived(slides.filter((slide) => slide.theme !== theme || warningOf(slide.language)));
+	const warning = $derived(changed.map(({ language }) => warningOf(language)).find(Boolean) ?? '');
 	const unknown = $derived(!!target && !warning && (!target.languages?.length || changed.some(({ language }) => !language)));
 </script>
 

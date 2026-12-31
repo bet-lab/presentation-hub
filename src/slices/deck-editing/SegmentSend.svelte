@@ -276,7 +276,7 @@
 				</div>
 			</div>
 			{#if to}
-				<div class="[@media(hover:none)]:[&_[data-slot=select-trigger]]:h-11!" data-send-place>
+				<div data-send-place>
 					<InspectorChoice label="넣을 위치" disabled={busy || !receiver} options={receiver ? places : [{ value: 'last', label: '맨 뒤' }]}
 						value={place} fallback="위치를 고르세요" choose={(next) => { place = next; issue = ''; return ''; }} />
 				</div>
@@ -291,8 +291,8 @@
 					</ToggleGroup.Root>
 				</div>
 			{/if}
-			{#if target && target.theme !== now.theme}
-				<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>
+			{#if target}
+				{#if target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
 				<ThemedSlides theme={target.theme} workspace={view.workspace} slides={now.segments.filter(({ id }) => ids.includes(id)).map((segment) => ({
 					key: segment.id, theme: now.theme, language: now.language, canvas: now.canvas,
 					shot: (theme) => themedShot({ deck: now, generation: view.generation, stored: view.stored, workspace: view.workspace }, segment, theme)
