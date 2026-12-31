@@ -8,7 +8,7 @@
 	import LostScreen from './LostScreen.svelte';
 	import { failureOf, leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
 
-	let { id, workspace, eventsUrl, openEvents, Editor, screen, unbuilt = null, missing = false }: EntryProps<G, P> = $props();
+	let { id, workspace, eventsUrl, openEvents, Editor, specimenScenes, screen, unbuilt = null, missing = false }: EntryProps<G, P> = $props();
 	const editor = currentEditor();
 	const url = $derived(page.shallow?.url ?? page.url);
 	let current = $state.raw(untrack(() => screen));
@@ -43,7 +43,14 @@
 	/** 보낸 주소에 구간이 없으면 덱의 끝에 넣는다. 편집기는 열리면서 첫 구간을 주소에 적으므로 처음 온 주소로 정한다 */
 	const atEnd = untrack(() => !readPosition(url.search));
 	const leaving = $derived(!!navigating.to && navigating.to.url.pathname !== url.pathname);
-	const scene = $derived(url.searchParams.get('scene'));
+	const requested = $derived(url.searchParams.get('template'));
+	// 견본의 주소에 장면이나 애셋이 함께 붙어도 자동으로 넣는 길로 보내지 않는다.
+	const scene = $derived(requested === null ? url.searchParams.get('scene') : null);
+	const template = $derived(requested !== null && !taken && !leaving ? {
+		scene: specimenScenes?.includes(requested) && url.searchParams.getAll('template').length === 1 &&
+			!url.searchParams.has('scene') && !url.searchParams.has('asset') ? requested : null,
+		taken: take, cancel: () => { if (page.state.opened) history.back(); else take(); }
+	} : undefined);
 	const asset = $derived(url.searchParams.get('asset') ?? undefined);
 	const arrival = $derived(scene && !taken && !leaving ? { scene, asset, atEnd, taken: take } : undefined);
 	function take() {
@@ -147,7 +154,7 @@
 {#if absent}
 	<LostScreen deck />
 {:else if current}
-	<Editor {id} {workspace} asset={scene ? undefined : asset} {arrival} {...current}
+	<Editor {id} {workspace} asset={scene || template ? undefined : asset} {arrival} {template} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
 		{reread} {command} {saved} {...changes} />
 {/if}

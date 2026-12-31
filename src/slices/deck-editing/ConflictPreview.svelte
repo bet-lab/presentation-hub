@@ -5,11 +5,12 @@
 	import type { DeckJson, SegmentJson } from './format.wire.ts';
 	import { createDeckPreview, type PreviewGenerationJson, type PreviewState } from './preview.client.ts';
 
-	let { generation, deck, segment, title, files }: {
+	let { generation, deck, segment, title, files, ondraw }: {
 		generation: PreviewGenerationJson;
 		deck: DeckJson;
 		segment: SegmentJson;
 		title: string;
+		ondraw?(segment: string): void;
 		files: EditorSession['unsaved'];
 	} = $props();
 
@@ -26,7 +27,13 @@
 	$effect(() => {
 		const element = frame;
 		if (!element) return;
-		const link = createDeckPreview({ frame: element, generation, files, publish: (next) => { previewState = next; } });
+		const link = createDeckPreview({
+			frame: element, generation, files,
+			publish(next) {
+				previewState = next;
+				if (next.result) ondraw?.(next.result.segment);
+			}
+		});
 		const target = { segment: segment.id, beat: segment.beats.length };
 		untrack(() => link.show(deck, target));
 		return () => {

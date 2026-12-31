@@ -24,8 +24,9 @@ it.each([[720, 'ko'], [800, 'ko'], [720, 'en'], [800, 'en']] as const)('견본 1
 	// 화면이 적는 템플릿 이름은 덱에 슬라이드를 추가할 때 고르는 이름과 같다.
 	expect(deck.segments.map(({ id }) => id)).toEqual(SPECIMEN_LAYOUTS.map(({ id }) => id));
 	const names = new Map(Object.values(definitions).map((definition) => [definition.id, definition.name]));
-	for (const [index, { template }] of SPECIMEN_LAYOUTS.entries()) {
+	for (const [index, { template, scene: insertable }] of SPECIMEN_LAYOUTS.entries()) {
 		const scene = deck.segments[index]?.scene ?? '';
+		expect(insertable).toBe(template === null ? null : scene);
 		if (template === null) expect(scene).toBe('free-layout');
 		else expect(names.get(scene)).toBe(template);
 	}

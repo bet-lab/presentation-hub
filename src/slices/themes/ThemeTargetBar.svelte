@@ -7,7 +7,7 @@
 
 	let {
 		mode, deck, title, showDeckId = false, duplicateDecks = new Set<string>(), slideCount, usingId, usingName, selected, place, stop, total, editHref, decks, canChooseDeck,
-		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction
+		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction, insertTemplate
 	}: {
 		mode: 'compare' | 'enlarged';
 		/** 비어 있으면 내장 견본 덱을 보는 중이다 */
@@ -35,6 +35,7 @@
 		language?: string;
 		chooseDeck: (id: string) => void;
 		useAction?: Snippet<[ThemeMeta]>;
+		insertTemplate?: Snippet;
 	} = $props();
 
 	let pickingDeck = $state(false);
@@ -132,12 +133,15 @@
 						</p>
 					{/if}
 				</div>
-				{#if canChooseDeck}
-					<Button variant="outline" bind:ref={pickTrigger} aria-expanded={pickingDeck}
-						class="max-sm:w-full [@media(hover:none)]:min-h-11"
-						onkeydown={onPickerKey}
-						onclick={() => { pickingDeck = !pickingDeck; }}>적용할 덱 선택</Button>
-				{/if}
+				<div class="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
+					{@render insertTemplate?.()}
+					{#if canChooseDeck}
+						<Button variant="outline" bind:ref={pickTrigger} aria-expanded={pickingDeck}
+							class="max-sm:grow [@media(hover:none)]:min-h-11"
+							onkeydown={onPickerKey}
+							onclick={() => { pickingDeck = !pickingDeck; }}>적용할 덱 선택</Button>
+					{/if}
+				</div>
 			</div>
 			{#if pickingDeck && canChooseDeck}
 				<div class="min-w-0 space-y-2 border-t border-border pt-2" role="group" aria-label="적용할 덱 목록">

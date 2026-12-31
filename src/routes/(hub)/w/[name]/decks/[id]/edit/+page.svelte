@@ -7,7 +7,7 @@
 	import { Editor, provideEditorMedia, provideEditorPins, provideThemeLanguages } from '../../../../../../../slices/deck-editing/index.ts';
 	import { acceptedTypes, mediaTypeOf } from '../../../../../../../slices/media/index.ts';
 	import { EditorEntry, createViewState } from '../../../../../../../slices/hub-shell/index.ts';
-	import { themeLanguages } from '../../../../../../../slices/themes/index.ts';
+	import { specimenScenes, themeLanguages } from '../../../../../../../slices/themes/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data, params }: PageProps = $props();
@@ -23,5 +23,5 @@
 	<title>덱 편집 · {params.id} · {data.workspace.name} · 발표 허브</title>
 </svelte:head>
 
-<EditorEntry {Editor} id={params.id} workspace={data.workspace.name} screen={data.screen} unbuilt={data.unbuilt} missing={data.missing}
+<EditorEntry {Editor} {specimenScenes} id={params.id} workspace={data.workspace.name} screen={data.screen} unbuilt={data.unbuilt} missing={data.missing}
 	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })} {openEvents} />
