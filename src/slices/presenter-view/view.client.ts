@@ -10,7 +10,7 @@ import type { AgentView, connectNoteAgent } from './note-agent.client.ts';
 import type { NoteWriter } from './notes-store.client.ts';
 import { createNotes } from './notes.client.ts';
 import { createOverview } from './overview.client.ts';
-import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
+import { beatText, button, element, placesBySegment, setTool, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
 import { centerItem } from './reel.client.ts';
 import { createRehearsal } from './rehearsal-panel.client.ts';
@@ -207,11 +207,15 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const nav = element(doc, 'nav', 'ph-presenter-nav');
 	nav.setAttribute('aria-label', '장면');
 	const steps = element(doc, 'div', 'ph-presenter-steps');
-	const prev = button(doc, 'ph-presenter-step', '이전');
-	const next = button(doc, 'ph-presenter-step', '다음');
-	const all = button(doc, 'ph-presenter-step', '전체 보기');
-	const cover = button(doc, 'ph-presenter-step ph-presenter-cover', COVER_LABEL.open);
+	const prev = button(doc, 'ph-presenter-step ph-tool-prev', '');
+	const next = button(doc, 'ph-presenter-step ph-tool-next', '');
+	const all = button(doc, 'ph-presenter-step ph-tool-all', '');
+	const cover = button(doc, 'ph-presenter-step ph-presenter-cover', '');
 	cover.setAttribute('aria-keyshortcuts', 'B');
+	setTool(prev, '이전', '←');
+	setTool(next, '다음', '→');
+	setTool(all, '전체 보기', 'O');
+	setTool(cover, COVER_LABEL.open, 'B');
 	steps.append(prev, next, all, cover);
 	const strip = element(doc, 'ol', 'ph-presenter-strip');
 	const stops: HTMLButtonElement[] = [];
@@ -423,7 +427,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		else parts.main.dataset.cover = color ?? '';
 		parts.cover.setAttribute('aria-pressed', String(text !== ''));
 		if (parts.coveredNotice.textContent !== text) parts.coveredNotice.textContent = text;
-		parts.cover.textContent = text === '' ? COVER_LABEL.open : COVER_LABEL.covered;
+		setTool(parts.cover, text === '' ? COVER_LABEL.open : COVER_LABEL.covered, 'B');
 	};
 
 	/** 마지막으로 받은 상태를 그린다. 복구 단추를 거둘 때 그 단추에 있던 초점만 옮긴다. */

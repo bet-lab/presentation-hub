@@ -49,6 +49,49 @@ test('배치를 고르던 중에도 클리커와 가리기, 전체 보기, 분�
 	expect((await box(grip)).x).toBeCloseTo(start.x, 0);
 });
 
+test('도구 단추는 같은 크기의 아이콘이고, 마우스를 올리거나 초점이 가면 이름과 키가 창 안에 뜬다', async ({ page }) => {
+	const presenter = await open(page);
+	/** 단추의 크기와 이름표의 글, 다 떴는지, 창 밖으로 나간 길이 */
+	const read = (tool: Locator) => tool.evaluate((button) => {
+		const rect = button.getBoundingClientRect();
+		const tip = getComputedStyle(button, '::after');
+		const edge = getComputedStyle(button);
+		const width = parseFloat(tip.width);
+		const shift = tip.translate === 'none' ? 0 : -width / 2;
+		const left = rect.left + parseFloat(edge.borderLeftWidth) + parseFloat(tip.left) + shift;
+		return { size: [rect.width, rect.height], tip: button.dataset.tip, shown: tip.content !== 'none' && tip.opacity === '1', over: Math.max(0, -left, left + width - innerWidth) };
+	});
+	for (const [width, height, size] of [[1440, 900, 38], [900, 700, 44], [320, 640, 0]] as const) {
+		await presenter.setViewportSize({ width, height });
+		await expect(presenter.locator('main[data-wide]')).toHaveCount(width === 1440 ? 1 : 0);
+		const tools = presenter.locator('.ph-presenter-steps, .ph-mark-tools').getByRole('button');
+		const names: (string | undefined)[] = [];
+		for (const tool of await tools.all()) {
+			await tool.hover();
+			await expect.poll(async () => (await read(tool)).shown, { message: String(width) }).toBe(true);
+			const { size: measured, tip, over } = await read(tool);
+			// 가장 좁은 창에서는 한 줄을 나눠 쓰므로 폭이 줄에 맞춰 늘어난다
+			if (size) expect(measured, `${width} ${tip}`).toEqual([size, size]);
+			expect(over, `${width} ${tip}`).toBe(0);
+			names.push(tip);
+		}
+		// 머리줄의 밝기 단추도 같은 줄에 있는 배치 고르기와 가운데가 맞는다
+		const [light, layout] = await Promise.all(['.desk-pref', '.ph-presenter-layout-label'].map((one) => box(presenter.locator(one))));
+		expect(light.y + light.height / 2, String(width)).toBeCloseTo(layout.y + layout.height / 2, 0);
+		expect(names).toEqual(expect.arrayContaining(['전체 보기 (O)', '화면 가리기 (B)', '표시 (M)', '개인 메모 (R)', '표시 기록과 개인 메모']));
+	}
+	await presenter.setViewportSize({ width: 1440, height: 900 });
+	await expect(presenter.locator('main[data-wide]')).toHaveCount(1);
+	const next = presenter.getByRole('button', { name: '다음', exact: true });
+	await next.focus();
+	await presenter.keyboard.press('Shift+Tab');
+	await presenter.keyboard.press('Tab');
+	await expect(next).toBeFocused();
+	await expect.poll(async () => (await read(next)).shown).toBe(true);
+	// 이름표의 글이 화면 낭독기가 읽는 이름에 덧붙지 않는다
+	await expect(presenter.getByRole('button', { name: '화면 가리기', exact: true })).toHaveAccessibleName('화면 가리기');
+});
+
 test('낮은 창에서도 분할선의 범위가 실제 높이와 맞고, 두 화면과 노트를 가리지 않고 움직인다', async ({ page }) => {
 	const presenter = await open(page);
 	const main = presenter.locator('.ph-presenter');
@@ -226,6 +269,7 @@ test.describe('손가락으로 조절', () => {
 		const strip = presenter.locator('.ph-presenter-strip');
 		for (const [width, height] of [[320, 568], [360, 740], [390, 844], [480, 260], [544, 440], [545, 440], [1100, 760]]) {
 			await presenter.setViewportSize({ width, height });
+			await expect(presenter.locator('main[data-wide]')).toHaveCount(width === 1100 ? 1 : 0);
 			const size = `${width}×${height}`;
 			const bar = await box(nav);
 			const tools = await box(presenter.locator('.ph-mark-tools'));

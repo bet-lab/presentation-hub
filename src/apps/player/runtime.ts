@@ -5,6 +5,7 @@ import './presenter.css';
 import './presenter-rehearsal.css';
 import './presenter-review.css';
 import './presenter-desk.css';
+import './presenter-tools.css';
 import { initialPlayback, keyCommand, stepPlayback } from '../../slices/playback/index.ts';
 import { startPresenterLink, startStageLink } from '../../slices/presenter-link/index.ts';
 import type { LinkState, Trace } from '../../slices/presenter-view/index.ts';

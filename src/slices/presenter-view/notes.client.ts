@@ -66,9 +66,11 @@ export function createNotes(doc: Document, memory: Memory, writer?: NoteWriter, 
 	const smaller = button(doc, '', '가−');
 	smaller.setAttribute('aria-label', '가− 노트 글자 작게');
 	smaller.setAttribute('aria-keyshortcuts', '-');
+	smaller.dataset.tip = '노트 글자 작게 (−)';
 	const larger = button(doc, '', '가+');
 	larger.setAttribute('aria-label', '가+ 노트 글자 크게');
 	larger.setAttribute('aria-keyshortcuts', '+');
+	larger.dataset.tip = '노트 글자 크게 (+)';
 	sizes.append(smaller, larger);
 	head.append(label, sizes);
 	const body = element(doc, 'div', 'ph-presenter-notes-body');
