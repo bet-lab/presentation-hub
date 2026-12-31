@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { bake, offline, ready } from '../helpers/baked-deck.ts';
+import { tempDir } from '../helpers/build.ts';
 import type { ContentRepo } from '../helpers/content-repo.ts';
 import { button, test } from '../helpers/library-e2e.ts';
 import { PAPER, readyStage, stop, WAIT } from '../helpers/theme-e2e.ts';
@@ -20,6 +21,7 @@ const value = (page: Page, id: string) => page.locator(`[data-inspect-value="${i
 const source = (page: Page, id: string) => page.locator(`[data-inspect-value="${id}"] [data-source]`);
 const guides = (page: Page) => page.locator('[data-inspect-guide]').evaluateAll((rows) =>
 	rows.map((row) => [...row.children].map((cell) => cell.textContent?.trim())));
+const layerBottom = (page: Page) => page.locator('.enlarged').evaluate((stage) => stage.getBoundingClientRect().bottom);
 const values = (page: Page) => page.locator('[data-inspect-value]').allInnerTexts();
 
 async function choose(page: Page, text: string) {
@@ -168,7 +170,7 @@ test('확대율이 달라도 같은 값을 재고, 두 기준의 출처를 가�
 	expect(worktreeChanges(before, await worktreeSnapshot(library.repo.root))).toEqual([]);
 });
 
-test('적용한 결과로 본 글자·줄바꿈·여백은 실제로 적용한 발표와 오프라인 HTML 과 같고, 두 곳에는 검사 표시가 없다', async ({ page, library }, info) => {
+test('적용한 결과로 본 글자·줄바꿈·여백은 실제로 적용한 발표와 오프라인 HTML 과 같고, 두 곳에는 검사 표시가 없다', async ({ page, library }) => {
 	test.setTimeout(240_000);
 	await lettered(library.repo);
 	const hub = await library.start();
@@ -199,14 +201,86 @@ test('적용한 결과로 본 글자·줄바꿈·여백은 실제로 적용한 �
 	expectSame(await drawn(root), shown);
 	await expect(marks).toHaveCount(0);
 
-	const exported = await bake(info.outputPath('export'), 'pages', 'inline', library.repo.root);
-	const html = await readFile(new URL(exported.url), 'utf8');
-	for (const mark of ['picture-inspect', 'data-inspect', '여백·글꼴 검사']) expect(html.includes(mark), mark).toBe(false);
-	const checkOffline = await offline(page, exported);
-	await seek();
-	expectSame(await drawn(root), shown);
-	await expect(marks).toHaveCount(0);
-	checkOffline();
+	// 굽기는 저장소 안의 폴더를 거절한다.
+	const out = await tempDir('ph-theme-inspect-');
+	try {
+		const exported = await bake(out.dir, 'pages', 'inline', library.repo.root);
+		const html = await readFile(new URL(exported.url), 'utf8');
+		for (const mark of ['picture-inspect', 'data-inspect', '여백·글꼴 검사']) expect(html.includes(mark), mark).toBe(false);
+		const checkOffline = await offline(page, exported);
+		await seek();
+		expectSame(await drawn(root), shown);
+		await expect(marks).toHaveCount(0);
+		checkOffline();
+	} finally {
+		await out.cleanup();
+	}
+});
+
+test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 요소를 다시 재고, 덱 전체 본문 굵기의 출처와 요청 그림의 기준을 밝힌다', async ({ page, library }) => {
+	test.setTimeout(120_000);
+	const path = join(library.repo.root, 'decks/pages/deck.json');
+	const css = join(library.repo.root, `themes/${PAPER}/theme.css`);
+	await writeFile(path, JSON.stringify({ ...JSON.parse(await readFile(path, 'utf8')), type: { body: { weight: 600 } } }, null, 2) + '\n');
+	await writeFile(css, await readFile(css, 'utf8')
+		+ `\n@media (max-width: 700px) { .ph-theme[data-theme='${PAPER}'] { --font-size-xl: 25px; --layout-margin-left: 96px; } }\n`);
+	await library.repo.git('commit', '--quiet', '-am', 'narrow');
+	const hub = await library.start();
+	await page.goto(hub.url + query + '&inspect=1');
+	await expect(panel(page)).toBeVisible({ timeout: WAIT });
+	const margin = page.locator('[data-inspect-guide="left"] td').first();
+	await choose(page, POINT);
+	await expect(value(page, 'weight')).toHaveText('600');
+	await expect(source(page, 'weight')).toHaveText('덱 전체 글자');
+	await choose(page, TITLE);
+	await expect(value(page, 'size')).toHaveText('36px');
+	await expect(margin).toHaveText('64px');
+	await page.setViewportSize({ width: 640, height: 900 });
+	await expect(value(page, 'size')).toHaveText('25px');
+	await expect(margin).toHaveText('96px');
+	await expect(element(page).locator('option:checked')).toContainText(TITLE);
+	await expect(page.locator('[data-guide="left"]')).toHaveAttribute('x1', '96');
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await expect(value(page, 'size')).toHaveText('36px');
+	await expect(margin).toHaveText('64px');
+
+	// 요청의 그림은 어느 기준에서 열어도 하나다. 보던 그림과 다르면 알린다.
+	const note = page.locator('[data-request-picture] [data-without-type]');
+	await page.keyboard.press('r');
+	await expect(note).toHaveText('요청의 그림에는 덱 전체 글자 설정을 반영하지 않습니다.');
+	await page.keyboard.press('Escape');
+	await expect(page.locator('[data-request-picture]')).toHaveCount(0);
+	await button(page, '테마 자체').click();
+	await expect(panel(page)).toBeVisible({ timeout: WAIT });
+	await page.keyboard.press('r');
+	await expect(page.locator('[data-request-picture] [data-stage="ready"]')).toBeVisible({ timeout: WAIT });
+	await expect(note).toHaveCount(0);
+});
+
+test('여백은 상자가 아니라 글이 시작하는 자리까지 재고, 화면 밖으로 밀려난 카드는 고르개와 여백에 넣지 않는다', async ({ page }) => {
+	const heading = '생명 게임의 규칙은 두 줄이다';
+	await page.goto(`/themes?theme=${PAPER}&deck=pages&large=1&stop=2&inspect=1`);
+	const root = await readyStage(page, PAPER, 2);
+	await expect(panel(page)).toBeVisible({ timeout: WAIT });
+	const edges = await root.evaluate((theme) => {
+		const outer = theme.getBoundingClientRect();
+		const at = (node: Element | null) => {
+			if (!node) throw new Error('잴 요소가 없다');
+			const range = document.createRange();
+			range.selectNodeContents(node);
+			return (range.getBoundingClientRect().x - outer.x) / (outer.width / 1280);
+		};
+		return { text: at(theme.querySelector('h2')), video: at(theme.querySelector('video')?.parentElement ?? null) };
+	});
+	expect(edges.text).toBeCloseTo(64, 0);
+	expect(edges.video).toBeGreaterThan(1280);
+	const rows = Object.fromEntries((await guides(page)).map(([name, ...rest]) => [name, rest]));
+	expect(rows['왼쪽 여백']).toEqual(['64px', '같음']);
+	expect(rows['위 여백']).toEqual(['56px', '같음']);
+	const names = await element(page).locator('option').allInnerTexts();
+	expect(names.filter((name) => /^(?:영상|설명 글)/.test(name))).toEqual([]);
+	await choose(page, heading);
+	await expect(value(page, 'size')).toHaveText('36px');
 });
 
 test('휴대폰에서도 단추와 고르개를 손가락으로 누르고, 견본에는 덱 기준 전환이 없다', async ({ browser, baseURL }) => {
@@ -223,6 +297,16 @@ test('휴대폰에서도 단추와 고르개를 손가락으로 누르고, 견�
 		await expect(value(page, 'size')).toHaveText('36px');
 		for (const target of [inspect(page), element(page)]) expect((await target.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+
+		// 표까지 내려가 그림이 화면 밖으로 나가도 다른 요소를 골라 잰다.
+		const first = await page.locator('[data-inspect-element]').getAttribute('data-inspect-element');
+		await element(page).evaluate((select) => scrollBy(0, select.getBoundingClientRect().top - 80));
+		await expect.poll(() => layerBottom(page)).toBeLessThan(0);
+		// 화면 밖의 무대를 떼는 관찰이 돌 시간을 준다
+		await page.waitForTimeout(500);
+		await element(page).selectOption({ index: 2 });
+		await expect(page.locator('[data-inspect-element]')).not.toHaveAttribute('data-inspect-element', first ?? '');
+		await expect(value(page, 'size')).not.toHaveText('36px');
 	} finally {
 		await context.close();
 	}
