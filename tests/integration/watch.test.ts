@@ -953,9 +953,12 @@ describe('감시 빌드의 시작과 뿌리', () => {
 		const w = await watch({ contentRoot: content.root, retryMs: [0] });
 		try {
 			expect((await w.gens.current()).lastBuild?.ok).toBe(false);
+			// 감시를 걸기 전에 복사한 파일의 알림이 늦게 와 한 번 더 빌드할 수 있다. 그것까지 끝난 뒤부터 센다.
+			await w.settled();
+			const mark = w.mark();
 			await sleep(400);
 			await w.settled();
-			expect(w.events).toHaveLength(1);
+			expect(w.events.slice(mark)).toEqual([]);
 		} finally {
 			await w.close();
 			await content.cleanup();
