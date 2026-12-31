@@ -1,11 +1,18 @@
 // 덱 검사(hub deck check)가 내는 보고의 꼴과 글. hub check 와 hub land 가 읽지 못한 덱을 알리는 줄도 여기서 짓는다.
 
+export type ClearanceStopJson = { segment: number; stop: number } & (
+	{ status: 'pass' | 'warning'; gap: number; minimum: number }
+	| { status: 'not-applicable'; reason: 'no-subtitle' | 'intentional-overlap' }
+	| { status: 'unmeasured' }
+);
+
 /** --json 이 내는 꼴이다. stops 는 도착을 넣은 정지 자리의 수이고 drawn 은 그 가운데 그려 본 수다 */
 export type DeckCheckJson = {
 	deck: string;
 	segments: number;
 	stops: number;
 	drawn: number;
+	clearance: ClearanceStopJson[];
 	issues: {
 		level: 'error' | 'warning';
 		rule: string;
@@ -68,13 +75,14 @@ const byPlace = (a: DeckFindingJson, b: DeckFindingJson): number =>
 	(a.segment ?? -1) - (b.segment ?? -1) || Number(a.level === 'warning') - Number(b.level === 'warning') || stopOrder(a) - stopOrder(b);
 
 export function deckCheckJson(o: {
-	deck: string; segments: readonly SegmentNameJson[]; stops: number; drawn: number; findings: readonly DeckFindingJson[];
+	deck: string; segments: readonly SegmentNameJson[]; stops: number; drawn: number; clearance: ClearanceStopJson[]; findings: readonly DeckFindingJson[];
 }): DeckCheckJson {
 	return {
 		deck: o.deck,
 		segments: o.segments.length,
 		stops: o.stops,
 		drawn: o.drawn,
+		clearance: o.clearance,
 		issues: merged(o.findings.toSorted(byPlace)).map(({ level, rule, message, segment, stop, path }) => {
 			const named = segment === null ? undefined : o.segments[segment];
 			return {

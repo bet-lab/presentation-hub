@@ -61,7 +61,7 @@ const check = (id: string, over: Partial<DeckCheckPorts> = {}) => printed(() =>
 	deckCheckMain([id, '--json', '--content', repo.root], {}, HUB, MODULE, {
 		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck, checkMedia, expandDeck, segmentTitle,
 		drawStops: async ({ documents }) =>
-			documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, findings: [], missing: [] }))),
+			documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] }))),
 		...over
 	}));
 
@@ -103,7 +103,7 @@ describe('묶은 장면을 쓰는 덱', { timeout: 120_000 }, () => {
 		const ran = await check('talk', {
 			drawStops: async ({ documents }) => documents.flatMap(({ document, indices }) => {
 				scenes.push(Object.keys(boot(document).scenes));
-				return indices.map((at) => ({ at, ok: true, findings: [], missing: [] }));
+				return indices.map((at) => ({ at, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] }));
 			})
 		});
 		expect(ran.code, ran.out + ran.err).toBe(0);

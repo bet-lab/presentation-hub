@@ -53,11 +53,13 @@ describe('THEME_CONTRACT', () => {
 	});
 
 	it('선택 이름의 기본값은 계약 이름이나 앞서 정한 선택 이름만 부르고, 그래프 글자의 여섯 역할마다 크기, 굵기, 색이 있다', () => {
+		expect(THEME_CONTRACT_DEFAULTS['--layout-title-clearance']).toBe('16px');
 		const known = new Set(THEME_CONTRACT);
 		for (const [name, value] of Object.entries(THEME_CONTRACT_DEFAULTS)) {
 			expect(known.has(name), `${name} 은 계약에 없다`).toBe(false);
 			const called = [...value.matchAll(/var\((--[a-z0-9-]+)\)/g)].map(([, used = '']) => used);
-			expect(called.length > 0 && called.every((used) => known.has(used)), `${name}: ${value}`).toBe(true);
+			if (name !== '--layout-title-clearance') expect(called.length).toBeGreaterThan(0);
+			expect(called.every((used) => known.has(used)), `${name}: ${value}`).toBe(true);
 			known.add(name);
 		}
 		for (const role of ['label', 'tick', 'legend', 'name', 'value', 'value-strong']) {

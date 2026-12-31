@@ -7,10 +7,10 @@ import { buildGeneration } from './builder.server.ts';
 import { isInstalled } from './content-package.server.ts';
 import { findContent } from './content-target.server.ts';
 import {
-	drawnFindings, mediaPath, onlySegment, segmentsOf, stopTally, type DrawnStopJson, type ExpandDeckForCheck
+	drawnFindings, mediaPath, onlySegment, segmentsOf, stopTally, subtitleClearance, type DrawnStopJson, type ExpandDeckForCheck
 } from './deck-check-stops.server.ts';
 import { typeFindings } from './deck-check-type.server.ts';
-import { deckCheckJson, deckCheckText, placeOf, type DeckFindingJson } from './deck-check.wire.ts';
+import { deckCheckJson, deckCheckText, placeOf, type ClearanceStopJson, type DeckFindingJson } from './deck-check.wire.ts';
 import {
 	deckCanvas, isJsonValue, sceneMetasOf,
 	type BuiltGenerationJson, type DeckIssueJson, type DerivedMediaJson, type FieldJson, type OpenedDeckJson, type SceneMetaListJson
@@ -37,7 +37,7 @@ const UNPLAYABLE = new Set(['unknown-scene', 'scene-version-newer']);
 const CHANGED = '검사하는 동안 덱이 바뀌었습니다. 다시 돌리세요.';
 
 /**
- * 정한 자리(indices)를 그려 보고, 내용이 다 든 자리(settled)에서는 본문의 세로 균형도 잰다. 글의 크기와 그래프 글자의 강약은 자리마다 읽는다.
+ * 정한 자리(indices)를 그려 보고, 내용이 다 든 자리(settled)에서는 본문의 세로 균형도 잰다. 부제 아래 간격과 글의 크기, 그래프 글자의 강약은 자리마다 읽는다.
  * 잇달아 실패해 멈추면 돌려준 자리가 더 적다
  */
 export type DrawDeckStops = (o: {
@@ -199,7 +199,10 @@ async function mediaErrors(roots: Roots, id: string, segments: ReturnType<typeof
 	return { errors, undrawable };
 }
 
-type Checked = { segments: ReturnType<typeof segmentsOf>; scenes: SceneMetaListJson; stops: number; drawn: number; findings: DeckFindingJson[] };
+type Checked = {
+	segments: ReturnType<typeof segmentsOf>; scenes: SceneMetaListJson; stops: number; drawn: number;
+	clearance?: ClearanceStopJson[]; findings: DeckFindingJson[];
+};
 
 /** 연 덱의 값, 테마, 매체와 전환을 보고 멈춤점마다 그려 본다 */
 async function checkOpened(
@@ -265,6 +268,8 @@ async function checkOpened(
 	const drawn = documents.length === 0 ? [] : await ports.drawStops({
 		generationDir: built.dir, generationId: built.manifest.id, canvas, stops: plan.stops.length, documents, ...roots
 	});
+	const gaps = subtitleClearance(plan.stops, drawn);
+	findings.push(...gaps.findings);
 	findings.push(...drawnFindings(deck, plan.stops, drawn, new Set(warnings.map(({ path }) => path))));
 	findings.push(...typeFindings(plan.stops, drawn.map((stop) => {
 		const type = stop.ok ? stop.type ?? null : null;
@@ -272,7 +277,7 @@ async function checkOpened(
 	})));
 	const tally = stopTally(plan.stops, documents.map(({ indices }) => indices), drawn);
 	findings.push(...tally.findings);
-	return { ...checked, drawn: tally.drawn };
+	return { ...checked, drawn: tally.drawn, clearance: gaps.clearance };
 }
 
 const writtenStops = (segments: ReturnType<typeof segmentsOf>): number =>
@@ -312,11 +317,11 @@ async function check(roots: Roots, read: Args, dir: string, ports: DeckCheckPort
 	if (typeof examined === 'string') return refuse(examined);
 	const after = await bytes();
 	if (before === null ? after !== null : after === null || !before.equals(after)) return refuse(CHANGED);
-	const { segments, scenes, stops, drawn, findings } = examined;
+	const { segments, scenes, stops, drawn, clearance = [], findings } = examined;
 
 	const metas = new Map(scenes.scenes.map((meta) => [meta.id, meta]));
 	const report = deckCheckJson({
-		deck: read.deck, stops, drawn, findings,
+		deck: read.deck, stops, drawn, clearance, findings,
 		segments: segments.map((segment) => ({
 			id: segment.id, scene: segment.scene, title: ports.segmentTitle(segment, metas.get(segment.scene))
 		}))

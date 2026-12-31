@@ -78,6 +78,8 @@ Do not force this on slides that break the frame on purpose: a picture or 3D vie
 
 `hub deck check` warns when a figure sits off center (`body-off-center`). To keep an intended position and stop the warning, put `data-off-center` on any element of the scene. The check looks for it on the last stop of each slide, so it may come and go with `props` or `progress`. When several slides share the scene, bind it to a prop and mark only the slides that need it, as in `data-off-center={props.offCenter}`. The value `false` counts as not marked.
 
+Keep the top of the figure, including its labels, at least `--layout-title-clearance` (16 px by default) below the subtitle at every stop. This is a check on visible pixels. Keep using `--layout-title-gap` for layout. Mark an intentional overlap with `data-subtitle-overlap` on any scene element only while it is intended. A value of `false` keeps the check on. `data-off-center` only affects centering.
+
 ### Let a deck override your type
 
 A deck can change the type of the whole deck and lay a size, weight, alignment, position or width over a single element. The hub does this from outside, so a scene needs no code for it. Two habits make it reliable.

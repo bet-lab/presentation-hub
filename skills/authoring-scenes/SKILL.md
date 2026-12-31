@@ -48,7 +48,7 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 
 ## Verify the result
 
-Run `hub check` in a managed experiment or `./.hub/check` at the root of a manually linked worktree. Confirm a zero exit and review the build, render, media and type results. Verify the scene was actually rendered. Inspect the default-theme preview at `/scenes/` or `/w/<worktree>/scenes`. Run `hub deck check <id>` on a deck that uses the scene to find text that is cut or leaves the canvas with the real props at every stop, slides whose figure sits off center, and text sizes that are too small, off the theme's scale or too many. Open a deck using the intended theme to check the real props, both canvas layouts, navigation, backward seeks and any media. For distribution, check the baked file too. Report errors, skipped checks and anything you could not inspect.
+Run `hub check` in a managed experiment or `./.hub/check` at the root of a manually linked worktree. Confirm a zero exit and review the build, render, media and type results. Verify the scene was actually rendered. Inspect the default-theme preview at `/scenes/` or `/w/<worktree>/scenes`. Run `hub deck check <id>` on a deck that uses the scene to find text that is cut or leaves the canvas with the real props at every stop, figures or labels too close to the subtitle, slides whose figure sits off center, and text sizes that are too small, off the theme's scale or too many. Open a deck using the intended theme to check the real props, both canvas layouts, navigation, backward seeks and any media. For distribution, check the baked file too. Report errors, skipped checks and anything you could not inspect.
 
 ## Check media fields in the deck editor
 

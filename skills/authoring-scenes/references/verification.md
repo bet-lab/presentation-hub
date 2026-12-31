@@ -56,6 +56,12 @@ The stage canvas bounds every visible element, including multiple roots and SVG.
 
 The test approximates geometry. Tight line heights can flag intact glyphs and miss clipped descenders. Mixed sizes, perspective, 3D rotation, vertical text and motion paths can distort estimates. Inspect clipped cards and canvas edges on both layouts even after a pass.
 
+## Read subtitle gap warnings
+
+At arrival and every stop, `hub deck check` measures from the bottom of the subtitle to the first visible row of the figure, including labels. A gap below the theme's optional `--layout-title-clearance` (default 16 px) triggers `subtitle-gap`. The warning names the tightest stop, its gap, the minimum and how many stops fell short. Check that stop even on full-height slides and scenes marked `data-off-center`. The checker never moves a figure or blocks saving or landing. Use `data-subtitle-overlap` only for intentional overlap.
+
+In `--json`, read `clearance` by segment and stop. A `pass` or `warning` includes `gap` and `minimum` in logical pixels. A `not-applicable` stop has reason `no-subtitle` or `intentional-overlap`. Inspect `unmeasured` stops by eye. A blank body or failed measurement gives `subtitle-gap-unmeasured`. A drawing error is reported separately.
+
 ## Read off-center warnings
 
 `hub deck check` measures the picture of each slide at its last stop, when everything has appeared. It compares the empty space above and below the figure inside the body, which runs from the title block to the source line. A difference of more than 32 px gives a warning such as `본문 위 40px, 아래 120px로 위로 40px 쏠렸습니다` (40 px above, 120 px below, 40 px too high). It never changes the exit code and never blocks a save or a landing.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bodyGaps } from './body-balance.server.ts';
+import { measureBody } from './body-balance.server.ts';
 import { InvalidValue, Screen } from './check.values.ts';
 import { loadPngCodec } from './png.server.ts';
 
@@ -15,6 +15,11 @@ async function body(...blocks: Block[]): Promise<Uint8Array> {
 	const screen = Screen.parse(W, H, rgba);
 	if (screen instanceof InvalidValue) throw new Error(screen.what);
 	return (await loadPngCodec()).encode(screen);
+}
+
+async function bodyGaps(png: Uint8Array, { scale }: { scale: number }) {
+	const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale, balance: 0, clearance: { reason: 'no-subtitle' } });
+	return result.body ?? null;
 }
 
 describe('본문의 위아래 빈자리', () => {
@@ -48,5 +53,20 @@ describe('본문의 위아래 빈자리', () => {
 		['바탕이 두 색이다', [{ top: 0, height: H, left: 20, width: 20, color: [230, 230, 240] }, { top: 40, height: 20 }]]
 	])('재지 않는다: %s', async (_, blocks) => {
 		expect(await bodyGaps(await body(...blocks), { scale: 1 })).toBeNull();
+	});
+});
+
+describe('부제 아래 빈자리', () => {
+	it.each([0, 1, 3, 5, 15, 16, 17])('위아래가 모두 %ipx여도 간격을 잰다', async (gap) => {
+		const png = await body({ top: gap + 1, height: H - 1 - 2 * gap });
+		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: 1, clearance: { minimum: 16 } });
+		expect(result.clearance).toEqual({ gap, minimum: 16 });
+		if (gap < 6) expect(result.body).toBeUndefined();
+	});
+
+	it.each([0, 1, 2])('폭을 채운 그림의 위쪽 %ipx도 바탕과 구별한다', async (gap) => {
+		const png = await body({ top: gap + 1, height: 100, left: 0, width: W });
+		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: null, clearance: { minimum: 16 } });
+		expect(result.clearance).toEqual({ gap, minimum: 16 });
 	});
 });
