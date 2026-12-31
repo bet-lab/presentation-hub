@@ -12,6 +12,7 @@
 	} from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonValue } from './format.wire.ts';
+	import { withoutSingles } from './box-groups.client.ts';
 	import { duplicateBoxes } from './free-layout-boxes.client.ts';
 	import { boxKinds, newBox, sceneSpace, type NewBox } from './free-layout.client.ts';
 	import type { FieldJson } from './ports.ts';
@@ -117,7 +118,7 @@
 		adding = null;
 	}
 	function write(next: JsonValue[], at: number, shift: ItemShift) {
-		issue = change(next, false, shift);
+		issue = change(boxes && 'remove' in shift ? withoutSingles(next) : next, false, shift);
 		if (issue) return issue;
 		if (!('move' in shift)) following = false;
 		show(Math.min(at, next.length - 1));

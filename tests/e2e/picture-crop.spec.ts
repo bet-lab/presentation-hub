@@ -40,9 +40,9 @@ const plain = { zoom: 1, centerX: 0.5, centerY: 0.5 };
 const large = (id: string, more: object = {}): SegmentJson => ({
 	id, scene: 'full-image', sceneVersion: 3, seed: 1, props: { image: ref(TALL), caption: '세로 사진', fit: 'fill', ...plain, ...more }, beats: []
 });
-const box = { kind: 'image', x: 100, y: 100, width: 480, height: 270, rotation: 0, appear: 0, src: ref(TALL), alt: '처음 사진', fit: 'fill', ...plain };
+const box = { kind: 'image', x: 100, y: 100, width: 480, height: 270, rotation: 0, group: 0, appear: 0, src: ref(TALL), alt: '처음 사진', fit: 'fill', ...plain };
 const boxes = (id: string, more: object = {}): SegmentJson => ({
-	id, scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: [{ ...box, ...more }] }, beats: []
+	id, scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes: [{ ...box, ...more }] }, beats: []
 });
 
 type Spot = { left: number; top: number; right: number; bottom: number };
@@ -196,7 +196,7 @@ test('이전 판의 그림은 화소까지 그대로이고, 16:9 와 16:10 이 �
 			{ ...large('v1'), sceneVersion: 1, props: { image, caption } }, { ...large('v2'), sceneVersion: 2, props: { image, caption, fit: 'fill' } }, large('v3'),
 			large('low', { centerY: 0.9 }), large('near', { zoom: 3, centerX: 0.3, centerY: 0.4 }), boxes('box', { zoom: 2, centerX: 0.1, centerY: 0.6 }),
 			{ ...boxes('contain', { fit: 'whole' }) },
-			{ ...boxes('old-box'), sceneVersion: 1, props: { boxes: [Object.fromEntries(Object.entries(box).filter(([key]) => !(key in plain) && key !== 'fit'))] } },
+			{ ...boxes('old-box'), sceneVersion: 1, props: { boxes: [Object.fromEntries(Object.entries(box).filter(([key]) => !(key in plain) && key !== 'fit' && key !== 'group'))] } },
 			// 폭을 따로 바꾼 그림은 그 폭의 틀로 셈한다
 			{ ...large('narrow', { zoom: 2, centerX: 0.2, centerY: 0.5 }), adjust: [{ at: '/image', width: 500 }] }
 		]

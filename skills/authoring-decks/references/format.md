@@ -66,7 +66,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | `chart` (version 4) | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers), `showValues` (boolean), `focus` (number counted from 1, 0 for none), `xName`, `yName`, `unit`, `yNamePlace` (`auto`, `beside` or `above`), `legendPlace` (`top` or `right`) | Bars or lines. See the chart paragraph below |
 | `full-image` (version 3) | `image` (image media), `caption`, `fit` (`fill` or `whole`), then `zoom`, `centerX` and `centerY` ([framing](#frame-a-picture)) | `fill` fills to the top and sides and crops the rest. `whole` shows the whole picture inside the margins with its caption, so use it for charts and paper figures |
 | `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
-| `free-layout` (version 2) | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
+| `free-layout` (version 3) | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
 | `placeholder` | `name`, `note` | Reserve a scene still in development |
 | `key-question` | `label`, `question` | One question to put to the audience |
 | `comparison` | `title`, then `leftName`, `leftText`, `leftPicture` (tagged object), `leftConclusion`, `leftColor` (color) and the same five for `right` | Two options in matching rows |
@@ -98,7 +98,7 @@ A declared beat drives the scene list preview. A deck has to write its own, for 
 
 ### Position free-layout boxes
 
-Give every box a `kind`, upper-left `x` and `y`, positive `width` and `height` in logical pixels, a `rotation` in degrees around its center and an `appear` beat number. Later boxes paint on top. Use theme color names.
+Give every box a `kind`, upper-left `x` and `y`, positive `width` and `height` in logical pixels, a `rotation` in degrees around its center and an `appear` beat number. Also set `group` on every box. Use 0 for an independent box and the same positive number for two or more boxes that move together. Numbers are local to the box list. Give each copied group a fresh number and reset a single remaining member to 0. Grouping preserves each box’s own position, rotation and reveal beat. Later boxes paint on top. Use theme color names.
 
 | Kind | Additional fields |
 | --- | --- |
@@ -111,7 +111,7 @@ A video, or a picture with `fit` set to `whole`, keeps its proportions inside it
 
 The gallery starts at arrival and uses default beats at 0.17, 0.83 and 1. Write those beats into the segment to use them in a deck. A video appears at the frame for its scene time and plays muted. Captures and PDF pages use the frame at the stop.
 
-A segment still at version 1 draws as before with the same locks as an old `full-image`. Add `"fit": "whole", "zoom": 1, "centerX": 0.5, "centerY": 0.5` to every image box and set `sceneVersion` to 2 together, even when the segment has no image box.
+Versions 1 and 2 still display. Update every hub sharing the deck before upgrading. For version 1 only, add `"fit": "whole", "zoom": 1, "centerX": 0.5, "centerY": 0.5` to every image box. Keep version 2 framing. For both versions, add `"group": 0` to every box and set `sceneVersion` to 3 in the same edit before baking HTML or ZIP.
 
 ### Frame a picture
 

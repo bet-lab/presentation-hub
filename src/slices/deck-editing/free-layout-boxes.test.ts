@@ -13,7 +13,7 @@ import { lookOwner, switchTake } from './take-view.client.ts';
 const words = (label: string) => ({ kind: 'text' as const, label, description: null });
 const amount = (label: string) => ({ kind: 'number' as const, label, description: null, unit: null, min: null, max: null, step: null });
 const frame = {
-	...Object.fromEntries(['x', 'y', 'width', 'height', 'rotation'].map((name) => [name, amount(name)])),
+	...Object.fromEntries(['x', 'y', 'width', 'height', 'rotation', 'group'].map((name) => [name, amount(name)])),
 	appear: { kind: 'beat' as const, label: '등장', description: null }
 };
 const boxes: FieldJson = {
@@ -31,8 +31,8 @@ const generation = {
 	sceneMetas: { scenes: [scene('free-layout', { boxes }), scene(past, { boxes }), scene('words', { title: words('제목') })] }
 };
 const old = 'media:' + 'a'.repeat(64);
-const text = (more: JsonObject = {}) => ({ kind: 'text', x: 100, y: 200, width: 400, height: 80, rotation: 0, appear: 0, text: '글', ...more });
-const image: JsonObject = { kind: 'image', x: 100, y: 200, width: 400, height: 80, rotation: 0, appear: 0, src: old, alt: '' };
+const text = (more: JsonObject = {}) => ({ kind: 'text', x: 100, y: 200, width: 400, height: 80, rotation: 0, group: 0, appear: 0, text: '글', ...more });
+const image: JsonObject = { kind: 'image', x: 100, y: 200, width: 400, height: 80, rotation: 0, group: 0, appear: 0, src: old, alt: '' };
 const free = (id: string, list: JsonObject[], more: Partial<SegmentJson> = {}): SegmentJson =>
 	({ id, scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: JSON.parse(JSON.stringify(list)) }, beats: [], ...more });
 const deckOf = (segments: SegmentJson[], more: Partial<DeckJson> = {}): DeckJson =>
@@ -387,4 +387,37 @@ describe('버전이 여럿인 구간의 상자', () => {
 		expect(h.session.step('undo')).toBe(true);
 		expect(h.segment('a').props.boxes).toEqual(two);
 	});
+});
+
+it('복제와 붙여넣기는 원본과 다른 번호로 묶고 하나만 복제하거나 지워 남은 하나는 따로 둔다', async () => {
+	const first = text({ group: 7 });
+	const other = text({ group: 7, x: 550 });
+	const h = await open(deckOf([free('a', [first, image, other])]));
+	h.go('a', 0, 2);
+	const clip = readBoxes(h.fire('copy'), h.actions.current());
+	if (!clip || typeof clip === 'string') throw new Error('복사한 상자가 없다');
+	expect(duplicateBoxes(h.part(), [0, 2])).toEqual([3, 4]);
+	expect(pasteBoxes(h.part(), clip, 'a')).toEqual([5, 6]);
+	const ids = () => h.list('a').map(({ group }) => group);
+	const [, , , copy, , pasted] = ids();
+	expect(ids()).toEqual([7, 0, 7, copy, copy, pasted, pasted]);
+	expect(new Set(ids()).size).toBe(4);
+	expect(duplicateBoxes(h.part(), [0])).toEqual([1]);
+	expect(ids()).toEqual([7, 0, 0, 7, copy, copy, pasted, pasted]);
+	expect(removeBoxes(h.part(), [3])).toBe('');
+	expect(ids()).toEqual([0, 0, 0, copy, copy, pasted, pasted]);
+	expect(h.session.step('undo')).toBe(true);
+	expect(ids()).toEqual([7, 0, 0, 7, copy, copy, pasted, pasted]);
+});
+
+it('판 2에서 복사한 글 상자는 판 3에서 묶지 않고 붙인다', async () => {
+	const h = await open(deckOf([free('a', [text()])]));
+	h.go('a', 0);
+	const view = h.actions.current();
+	const meta = { ...scene('free-layout', { boxes }), version: 3 };
+	const clip = readBoxes(h.fire('copy').replace('"group":0,', ''), {
+		...view, segment: free('a', [], { sceneVersion: 3 }),
+		generation: { ...generation, sceneMetas: { scenes: [meta] } }
+	});
+	expect(clip).toMatchObject({ boxes: [text()] });
 });

@@ -2,6 +2,7 @@
  * 자유 배치의 상자를 복제하고 클립보드로 옮긴다. 상자에는 id가 없어 목록의 번호로 고르고, 여러 개를 함께 다룰 수 있게 번호의 목록을 받는다.
  * 상자마다 덧씌운 값(글꼴, 크기 등)은 상자가 아니라 구간에 상자의 자리와 함께 적혀 있으므로 같이 옮긴다.
  */
+import { copyGroups, withoutSingles } from './box-groups.client.ts';
 import { validateDeck } from './deck.wire.ts';
 import { transferredLinks, type EditJson, type Overlays } from './edit.client.ts';
 import { clipSource, LIMIT, shortcut, unsavedMedia, type Taken } from './editor-clipboard.client.ts';
@@ -107,7 +108,7 @@ function placed(deck: DeckJson, segment: SegmentJson, clip: BoxClip, index: numb
 	const boxes = boxesOf(segment);
 	if (!boxes) return null;
 	const by = offset(clip.boxes, boxes, sceneSpace(deck.canvas, segment), clip.canvas);
-	const fresh = clip.boxes.map((box): Box => ({ ...box, x: box.x + by.x, y: box.y + by.y, appear: Math.min(box.appear, segment.beats.length) }));
+	const fresh = copyGroups(clip.boxes, boxes).map((box): Box => ({ ...box, x: box.x + by.x, y: box.y + by.y, appear: Math.min(box.appear, segment.beats.length) }));
 	const to = (at: number) => at + index;
 	const own = {
 		adjust: renumbered(clip.adjust, to), marks: renumbered(clip.marks, to),
@@ -160,7 +161,7 @@ export function boxRemoval(segment: SegmentJson | null, indexes: readonly number
 	const gone = [...new Set(indexes)].sort((a, b) => a - b);
 	if (!segment || !boxes || !gone.length || gone.some((index) => !boxes[index])) return null;
 	return {
-		kind: 'setProps', id: segment.id, props: { ...segment.props, boxes: boxes.filter((_, index) => !gone.includes(index)) },
+		kind: 'setProps', id: segment.id, props: { ...segment.props, boxes: withoutSingles(boxes.filter((_, index) => !gone.includes(index))) },
 		list: { at: LIST, remove: gone.length > 1 ? gone : gone[0] }
 	};
 }
@@ -196,7 +197,11 @@ export function readBoxes(text: string, { deck, segment, generation }: EditorVie
 	}
 	if (!isJsonObject(value) || typeof value.deckId !== 'string' || !isSize(value.canvas) || !Array.isArray(value.boxes)) return '복사한 상자를 읽지 못했습니다.';
 	if (!segment || !boxesOf(segment)) return '상자는 자유 배치 슬라이드에만 붙여넣을 수 있습니다.';
-	const { deckId, canvas, boxes, adjust, links, marks } = value;
+	const { deckId, canvas, adjust, links, marks } = value;
+	// 판 2의 탭에서 복사한 상자에는 묶음 번호가 없다.
+	const boxes = segment.sceneVersion === 3
+		? value.boxes.map((box) => isJsonObject(box) && !('group' in box) ? { ...box, group: 0 } : box)
+		: value.boxes;
 	// 나타나는 멈춤점은 놓을 구간에 맞춰 고치므로, 읽을 때는 모두 처음부터 있는 것으로 본다.
 	const still = boxes.map((box) => (isJsonObject(box) ? { ...box, appear: 0 } : box));
 	const read = validateDeck({

@@ -1,4 +1,5 @@
 // 대화창, 글 입력, 사이드바와 키보드 끌기가 먼저 소비한 키는 편집기로 되돌리지 않는다.
+import type { GroupAction } from './box-groups.client.ts';
 import { clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type Clipped } from './editor-clipboard.client.ts';
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
@@ -56,6 +57,7 @@ export type StageKeys = {
 	parked?(): boolean;
 	/** 새로 놓은 상자를 고른다. 빈 목록이면 고른 것을 푼다 */
 	chooseBoxes?(indexes: number[]): void;
+	groupBoxes?(how: GroupAction): void;
 };
 
 /**
@@ -177,6 +179,9 @@ export function bindEditorKeys(
 					const view = focused();
 					if (clears(view, '복제하지')) duplicateSelection({ view, actions });
 				}
+			} else if (event.code === 'KeyG' && boxes().length > 1) {
+				event.preventDefault();
+				if (!event.repeat && actions.current().writable && !lifted() && !busy()) stage.groupBoxes?.(event.shiftKey ? 'ungroup' : 'group');
 			} else if (event.code === 'KeyG' && !event.shiftKey && actions.current().chosen.length > 1) {
 				// 한 장만 골랐으면 브라우저의 다음 찾기로 둔다
 				event.preventDefault();

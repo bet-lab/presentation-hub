@@ -1,4 +1,5 @@
-import { createBoxChoice, toggled } from './box-choice.client.ts';
+import { boxGroups, type GroupAction } from './box-groups.client.ts';
+import { createBoxChoice } from './box-choice.client.ts';
 import { isDouble, isNear, type PressSpot } from './double-press.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { JsonValue } from './format.wire.ts';
@@ -29,9 +30,11 @@ type Pending = { command: LayoutCommandJson; drag: Drag; rects: Rect[] };
 /** 구간이 바뀌는 중에도 picks가 어느 구간의 번호인지 함께 알린다. */
 type State = {
 	segment: string | undefined;
-	/** 무대에 표시한 상자. 마지막에 고른 것이 끝에 온다 */
+	/** 무대에서 고른 상자. 나중에 나타나는 구성원도 들어 있고 마지막에 누른 것이 끝에 온다 */
 	picks: readonly number[];
 	grid: boolean;
+	groupAction: GroupAction | null;
+	later: number;
 	/** 누를 때마다 더하거나 뺀다 */
 	several: boolean;
 	/** 하나를 끄는 동안의 자리와 크기 */
@@ -114,25 +117,40 @@ export function bindLayoutTools(
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
 	const itemsOf = ({ segment }: EditorView) => Array.isArray(segment?.props.boxes) ? segment.props.boxes : [];
 	const items = () => itemsOf(view);
-	function shownNow() {
-		const rows = new Set(visible().map(({ index }) => index));
-		return (index: number) => rows.has(index);
+	/** 고른 묶음은 하나라도 보이면 나중에 나타나는 상자까지 함께 옮긴다. */
+	function keepShown(rows: Drawing[], indexes: readonly number[], boxes = items()) {
+		const shown = new Set(rows.map(({ index }) => index));
+		const kept = new Set(boxGroups(boxes).expand(indexes.filter((index) => shown.has(index))));
+		return (index: number) => kept.has(index);
 	}
-	/** 무대에 표시한 상자들. 고른 차례다 */
+	const shownNow = () => keepShown(visible(), choice.numbers());
 	function selected(): Drawing[] {
-		const rows = visible();
-		return choice.picks.flatMap((pick) => rows.find(({ index }) => index === pick) ?? []);
+		return choice.picks.flatMap((index) => {
+			const box = items()[index];
+			return isBox(box) ? [{ box, index }] : [];
+		});
 	}
 	/** 크기를 바꾸는 손잡이는 하나만 골랐을 때 있다. 누를 때마다 더하는 동안에는 손잡이가 이웃한 상자를 누르는 손을 가로챈다 */
 	const handled = () => choice.picks.length === 1 && !several ? choice.picks[0] : null;
 	const engaged = () => drag ?? pending?.drag ?? lasso;
 	function show(rect: Rect | null = null) {
 		busy?.(!!engaged());
-		publish({ segment: view.segment?.id, picks: choice.picks, grid, several, rect, chosen: choice.chosen(), items: choice.items, outside, aim: aim().map(({ index }) => index), lost: choice.takeLost() });
+		// 전역 알림을 띄우면 누른 채로 무대가 밀려, 가만히 있다 손을 떼도 상자가 옮겨진다.
+		const shown = new Set(visible().map(({ index }) => index));
+		const later = choice.picks.filter((pick) => !shown.has(pick)).length;
+		const chosen = choice.chosen();
+		publish({
+			segment: view.segment?.id, picks: choice.picks, grid, several, rect, chosen, items: choice.items, outside,
+			later: later < choice.picks.length ? later : 0, groupAction: boxGroups(choice.items).action(chosen), aim: aim().map(({ index }) => index), lost: choice.takeLost()
+		});
 	}
 	function send(marks: Partial<LayoutMarks> = {}) {
 		if (!picture || !page || page !== frame.contentDocument) return null;
-		const command = layoutMessage(picture, ++serial, { ...noMarks, picks: [...choice.picks], grid, handles: handled() !== null, ...marks });
+		// 플레이어는 아직 나타나지 않은 상자의 표시를 거절한다. 저장할 자리는 모두 셈하되 그림에는 보이는 짝만 보낸다.
+		const shown = new Set(visible().map(({ index }) => index));
+		const picks = choice.picks.filter((index) => shown.has(index));
+		const rects = marks.rects?.filter((_, at) => shown.has(choice.picks[at])) ?? null;
+		const command = layoutMessage(picture, ++serial, { ...noMarks, picks, grid, handles: handled() !== null, ...marks, rects });
 		frame.contentWindow?.postMessage(command, origin);
 		return command;
 	}
@@ -199,7 +217,7 @@ export function bindLayoutTools(
 			({ outside } = next);
 		}
 		const soon = next.writable && next.segment && boxesAt(next.segment, next.target);
-		if (soon) choice.leave((index) => soon.some((row) => row.index === index));
+		if (soon) choice.leave(keepShown(soon, choice.numbers(), itemsOf(next)));
 		view = next;
 		picture = next.writable ? result : null;
 		page = frame.contentDocument;
@@ -210,7 +228,8 @@ export function bindLayoutTools(
 				missed = null;
 				const now = items();
 				choice.follow(now, true);
-				choice.mark(caught.picks.filter((index) => sameItem(caught.items, now, index)), shownNow());
+				const picks = caught.picks.filter((index) => sameItem(caught.items, now, index));
+				choice.mark(picks, keepShown(visible(), picks));
 			} else choice.mark(choice.numbers(), shownNow());
 		} else if (picture) choice.stay(shownNow());
 		if (cover) cover.style.touchAction = picture ? 'none' : touch;
@@ -247,6 +266,19 @@ export function bindLayoutTools(
 		show();
 	}
 
+	function group(how: GroupAction) {
+		const { segment } = view;
+		if (!segment || !fresh() || engaged()) return;
+		const indexes = choice.chosen();
+		const boxes = boxGroups(items()).change(indexes, how);
+		if (!boxes || !actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } })) return;
+		// 보이는 일부만 남기면 풀기를 되돌린 직후 그 일부만 끌게 된다.
+		const shown = new Set(visible().map(({ index }) => index));
+		choice.committed(boxes, indexes.every((index) => shown.has(index)) ? indexes : []);
+		several = false;
+		sync(actions.current());
+	}
+
 	function layer(by: number) {
 		cancel();
 		const segment = view.segment;
@@ -276,7 +308,10 @@ export function bindLayoutTools(
 	 */
 	function aim(): Drawing[] {
 		const shown = settled() && view.segment && boxesAt(view.segment, view.target) || [];
-		const rows = choice.chosen().map((pick) => shown.find(({ index }) => index === pick));
+		const chosen = choice.chosen();
+		const groups = boxGroups(items());
+		if (chosen.length > 1 && chosen.some((index) => groups.members(index).length > 1)) return [];
+		const rows = chosen.map((pick) => shown.find(({ index }) => index === pick));
 		return rows.every((row) => row !== undefined) ? rows : [];
 	}
 
@@ -335,8 +370,11 @@ export function bindLayoutTools(
 		}
 		// 이미 고른 여럿 가운데 하나를 누르면 함께 끌 수 있게 두고, 움직이지 않고 떼면 그 하나만 고르거나 뺀다.
 		const member = previous.includes(hit.index);
-		const next = member && (adds || previous.length > 1) ? previous : adds ? [...previous, hit.index] : [hit.index];
-		const tap = !member ? null : adds ? toggled(previous, hit.index) : previous.length > 1 ? [hit.index] : null;
+		const groups = boxGroups(items());
+		const unit = groups.expand([hit.index]);
+		const next = member ? previous : adds ? [...previous.filter((index) => !unit.includes(index)), ...unit] : unit;
+		const tap = !member ? null : adds ? previous.filter((index) => !unit.includes(index))
+			: previous.length > unit.length ? unit : previous.length > 1 ? [hit.index] : null;
 		if (!fresh()) {
 			// 초점을 잃은 칸이 그 자리에서 글이나 수를 확정했다. 한글을 조합하던 중이면 늘 그렇다.
 			missed = { index: hit.index, picks: tap ?? next, items: items(), text: box.kind === 'text', again: false };
@@ -351,8 +389,8 @@ export function bindLayoutTools(
 		if (!segment) return;
 		const rest = visible().filter(({ index }) => !held.some((row) => row.index === index)).map(({ box }) => box);
 		drag = {
-			...press, hit, held, near: neighborsOf(rest, sceneSpace(view.deck.canvas, segment)), last: event, slid: false, tap, still: adds || tap !== null,
-			again: again && previous.length === 1 && member && !hit.corner && box.kind === 'text', moved: false
+			...press, hit, held, near: neighborsOf(rest, sceneSpace(view.deck.canvas, segment)), last: event, slid: false, tap, still: adds || tap !== null || unit.length > 1,
+			again: again && member && !hit.corner && box.kind === 'text', moved: false
 		};
 		doubled = drag.again;
 		busy?.(true);
@@ -368,7 +406,8 @@ export function bindLayoutTools(
 		hand.still &&= isStill(event);
 		if (!hand.still) {
 			hand.area = { x: Math.min(p.x, hand.x), y: Math.min(p.y, hand.y), width: Math.abs(p.x - hand.x), height: Math.abs(p.y - hand.y) };
-			choice.set([...hand.kept, ...boxesIn(visible(), hand.area).filter((index) => !hand.kept.includes(index))]);
+			const inside = boxGroups(items()).expand(boxesIn(visible(), hand.area));
+			choice.set([...hand.kept, ...inside.filter((index) => !hand.kept.includes(index))]);
 		}
 		const done = event.type === 'pointerup';
 		if (done) lasso = null;
@@ -455,7 +494,8 @@ export function bindLayoutTools(
 		const at = choice.visited === null ? -1 : rows.indexOf(choice.visited);
 		const next = [...rows.slice(at + 1), ...rows.slice(0, at + 1)].find((index) => !adds || !choice.picks.includes(index));
 		if (next === undefined) return;
-		choose(adds ? [...choice.picks, next] : [next]);
+		const unit = boxGroups(items()).expand([next]);
+		choose(adds ? [...choice.picks.filter((index) => !unit.includes(index)), ...unit] : unit);
 		choice.visit(next);
 	}
 
@@ -505,7 +545,9 @@ export function bindLayoutTools(
 			// 방금 들른 상자를 빼거나 다시 더한다. 거기서 이어 다음 상자로 갈 수 있다.
 			const at = choice.visited;
 			if (at !== null) {
-				choose(toggled(choice.picks, at));
+				const unit = boxGroups(items()).expand([at]);
+				const rest = choice.picks.filter((index) => !unit.includes(index));
+				choose(choice.picks.includes(at) ? rest : [...rest, ...unit]);
 				choice.visit(at);
 			}
 		} else if (!held && (event.key === 'Enter' || event.key === ' ')) {
@@ -534,7 +576,7 @@ export function bindLayoutTools(
 	frame.addEventListener('load', cancel, options);
 	frame.ownerDocument.addEventListener('visibilitychange', cancel, options);
 	return {
-		sync, choose, layer,
+		sync, choose, layer, group,
 		snap() { cancel(); grid = !grid; send(); show(); },
 		gather() { cancel(); several = !several; send(); show(); },
 		align(edge: Edge, base: AlignBase) { arrange((boxes, canvas) => alignBoxes(boxes, edge, base, canvas)); },

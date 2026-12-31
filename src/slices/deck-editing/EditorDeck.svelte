@@ -76,6 +76,7 @@
 			boxes: () => spread ? [] : canvas?.pickedBoxes() ?? [],
 			busy: () => spread ? '전체 보기를 닫은 뒤' : canvas?.boxesLocked() ?? '',
 			parked: () => !spread && !!canvas?.boxesParked(),
+			groupBoxes: (how) => canvas?.groupBoxes(how),
 			chooseBoxes: (indexes) => canvas?.chooseBoxes(indexes)
 		},
 		overview: () => spread && grid ? grid : null,

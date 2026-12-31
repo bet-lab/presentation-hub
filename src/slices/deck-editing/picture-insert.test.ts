@@ -16,7 +16,7 @@ const pictures: FieldJson = {
 	item: { kind: 'variant', label: '그림', description: null, tag: 'kind', cases: { image: { src: media('원본') }, video: { src: media('원본') } } }
 };
 const amount = (label: string) => ({ kind: 'number' as const, label, description: null, unit: null, min: null, max: null, step: null });
-const frame = Object.fromEntries(['x', 'y', 'width', 'height', 'rotation', 'appear'].map((name) => [name, amount(name)]));
+const frame = Object.fromEntries(['x', 'y', 'width', 'height', 'rotation', 'appear', 'group'].map((name) => [name, amount(name)]));
 const number = (min: number, max: number): FieldJson => ({ kind: 'number', label: '수', description: null, min, max, step: null, unit: null });
 const view: Record<string, FieldJson> = {
 	fit: { kind: 'select', label: '맞춤', description: null, options: ['whole', 'fill'] }, zoom: number(1, 8), centerX: number(0, 1), centerY: number(0, 1)

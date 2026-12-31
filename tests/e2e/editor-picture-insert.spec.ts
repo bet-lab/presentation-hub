@@ -24,7 +24,7 @@ test.beforeEach(async ({ page, controls }) => {
 		deck.segments = [
 			{ id: 'words', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '규칙과 무늬' }, beats: [] }, row,
 			{ id: 'grid', scene: 'image-grid', sceneVersion: 1, seed: 2, props: { title: '두 그림', pictures: [image('앞'), image('뒤')] }, beats: [] },
-			{ id: 'free', scene: 'free-layout', sceneVersion: 2, seed: 3, props: { boxes: [] }, beats: [] },
+			{ id: 'free', scene: 'free-layout', sceneVersion: 3, seed: 3, props: { boxes: [] }, beats: [] },
 			{ id: 'large', scene: 'full-image', sceneVersion: 3, seed: 4, props: { image: old, caption: '무늬', fit: 'fill', zoom: 2, centerX: 0.3, centerY: 0.4 }, beats: [] }
 		];
 	});

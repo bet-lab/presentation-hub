@@ -84,8 +84,9 @@
 
 {#snippet group(declarations: Record<string, FieldJson>, object: JsonObject, path: FieldPath, samples: JsonObject[], branch?: string)}
 	{@const crop = cropItem(declarations, object, path)}
+	{@const box = context.view.segment?.scene === 'free-layout' && path.length === 2 && path[0] === 'boxes'}
 	{#each groupNames as section (section.id)}
-		{@const entries = Object.entries(declarations).filter(([key, field]) => section.kinds.includes(field.kind) && !(crop && CROP_NUMBERS.includes(key)))}
+		{@const entries = Object.entries(declarations).filter(([key, field]) => section.kinds.includes(field.kind) && !(box && key === 'group') && !(crop && CROP_NUMBERS.includes(key)))}
 		{#if entries.length}
 			<div class={['grid min-w-0 gap-2', !path.length && 'group-block']} data-field-group={section.id}>
 				{#if section.title}<h3 class="font-semibold">{section.title}</h3>{/if}

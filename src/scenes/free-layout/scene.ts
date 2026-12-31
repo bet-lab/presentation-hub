@@ -8,7 +8,8 @@ const common = {
 	width: number({ label: '폭', unit: 'px', min: Number.MIN_VALUE }),
 	height: number({ label: '높이', unit: 'px', min: Number.MIN_VALUE }),
 	rotation: number({ label: '회전각', unit: '°' }),
-	appear: beat({ label: '등장' })
+	appear: beat({ label: '등장' }),
+	group: number({ label: '묶음 번호', min: 0, step: 1 })
 };
 
 const box = variant({
@@ -54,16 +55,19 @@ export type Props = PropsOf<typeof props>;
 
 export default defineScene({
 	id: 'free-layout',
-	version: 2,
+	version: 3,
 	name: '자유 배치',
 	kind: 'slide',
 	props,
 	beats: [0.17, 0.83, 1],
 	// 버전 1의 그림 상자에는 맞춤이 없었고 늘 전체를 보였다
-	migrate: (props) => ({
+	migrate: (props, from) => ({
 		...props,
 		boxes: Array.isArray(props.boxes)
-			? props.boxes.map((item) => (item?.kind === 'image' ? { ...item, fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } : item))
+			? props.boxes.map((item) => ({
+				...item, group: 0,
+				...(from < 2 && item?.kind === 'image' ? { fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } : {})
+			}))
 			: props.boxes
 	})
 });
