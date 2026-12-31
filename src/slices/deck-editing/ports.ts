@@ -30,3 +30,11 @@ export type SceneMetaJson = {
 
 /** 한 세대의 장면 메타 전부. id 순이다 */
 export type SceneMetaListJson = { scenes: SceneMetaJson[] };
+
+/** 허브가 받는 매체의 형식. 서버가 저장할 때 쓰는 것과 같은 목록과 판별을 배선이 넣는다 */
+export type MediaFormats = {
+	/** 형식 이름(image/png 등) */
+	types: readonly string[];
+	/** 파일의 바이트에서 읽은 형식. 받지 않는 형식이면 null이다 */
+	typeOf(bytes: Uint8Array): string | null;
+};

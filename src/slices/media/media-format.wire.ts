@@ -3,6 +3,11 @@ import { MediaType, UnsupportedFormat } from './media-hash.values.ts';
 // 매체의 형식을 바이트의 머리에서 읽는 판별 표. 파일 이름이나 확장자는 보지 않는다. 같은 바이트는 언제나 같은 형식이라
 // 메타 파일의 type 이 바이트만으로 정해진다. 받는 형식은 그림 png·jpeg·webp·avif·gif·svg 와 영상 mp4·webm·mov 다.
 
+/** 매체로 받는 형식 전부. 허브 화면이 파일을 올리기 전에 가르고 안내할 때도 이 목록을 쓴다 */
+export const acceptedTypes: readonly string[] = [
+	MediaType.PNG, MediaType.JPEG, MediaType.WEBP, MediaType.AVIF, MediaType.GIF, MediaType.SVG, MediaType.MP4, MediaType.WEBM, MediaType.MOV
+].map(({ text }) => text);
+
 /** 형식을 읽는 데 쓰는 머리의 길이. 파일이 이보다 짧으면 있는 만큼만 넘긴다 */
 export const FORMAT_HEAD_BYTES = 4096;
 

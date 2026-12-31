@@ -125,7 +125,8 @@ export function placePicture(row: RequestRow, { base, generation, revision }: So
 	const root = base + (workspace === null ? '' : '/w/' + encodeURIComponent(workspace));
 	const version = new URLSearchParams({ generation, revision: String(revision) });
 	if ('theme' in target) {
-		return { src: `${root}/themes/specimen/thumbnails/0?theme=${encodeURIComponent(target.theme)}&${version}`, ratio: '16/9' };
+		const specimen = encodeURIComponent(target.theme) + (place.lang === 'en' ? '&lang=en' : '');
+		return { src: `${root}/themes/specimen/thumbnails/0?theme=${specimen}&${version}`, ratio: '16/9' };
 	}
 	if ('scene' in target) return { src: `${root}/scenes/${encodeURIComponent(target.scene)}/thumbnail?${version}`, ratio: '16/9' };
 	const { stop, canvas } = place;

@@ -32,7 +32,7 @@ function screen(answers: (() => Response)[]) {
 	const nothing = async () => {};
 	const { target, close } = showThemes({
 		eventsUrl: '/events', query: '', move: nothing, refresh: nothing, pending: false,
-		generation: { id: 'one', scenes: [], themeErrors: [] },
+		generation: { id: 'one', scenes: [], themeErrors: [], themeStyles: {} },
 		openEditor: () => ({ ...idle, change: vi.fn(), discard: vi.fn(), refresh: nothing, reload: nothing, submit: nothing }),
 		keepDrafts: vi.fn(), openEvents: () => source, watchPicture: () => () => {}, format: () => null, readDirectory: () => null
 	});

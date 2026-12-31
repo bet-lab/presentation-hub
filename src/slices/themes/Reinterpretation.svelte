@@ -8,7 +8,7 @@
 <details data-table class="min-w-0">
 	<summary class="w-fit cursor-pointer rounded-sm font-medium focus-visible:outline-2 focus-visible:outline-ring [@media(hover:none)]:py-3">이 테마를 만든 근거</summary>
 	<table class="mt-2 w-full table-fixed text-left text-xs">
-		<thead class="border-y bg-muted text-2xs">
+		<thead class="border-y bg-muted">
 			<tr><th class="w-14">판단</th><th>출처</th><th>테마에 반영한 내용</th><th>이유</th></tr>
 		</thead>
 		<tbody>

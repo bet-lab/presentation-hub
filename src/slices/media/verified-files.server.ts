@@ -12,7 +12,7 @@ const SETTLED_MS = 2000;
 const LIMIT = 4096;
 
 /** 프로세스 안에만 둔다. 서버를 켠 뒤 첫 확인은 모두 읽는다. 열쇠는 링크를 푼 실제 경로다. */
-const verified = new Map<string, { sha: string; type: MediaType; info: BigIntStats; at: number }>();
+const verified = new Map<string, { sha: string; type: MediaType | Promise<MediaType | null>; info: BigIntStats; at: number }>();
 
 const unchanged = (a: BigIntStats, b: BigIntStats): boolean =>
 	a.dev === b.dev && a.ino === b.ino && a.mode === b.mode && a.nlink === b.nlink && a.size === b.size &&
@@ -29,17 +29,30 @@ export async function verifiedType(file: string, sha: string, read: () => Promis
 	const at = Date.now();
 	const known = verified.get(file);
 	if (before?.isFile() && known?.sha === sha && at >= known.at && at - known.at < RECHECK_MS && unchanged(known.info, before)) {
-		return known.type;
+		if (!(known.type instanceof Promise)) return known.type;
+		// 준비와 저장이 겹치면 같은 파일의 읽기만 나눈다. 실패나 바꿔치기는 저장이 직접 다시 확인한다.
+		const type = await known.type.catch(() => null);
+		const after = await inspect(file);
+		if (type && after && unchanged(before, after)) return type;
+		return verifiedType(file, sha, read);
 	}
-	verified.delete(file);
-	const type = await read();
-	if (!type || !before?.isFile() || at - Number(before.ctimeMs) <= SETTLED_MS) return type;
-	const after = await inspect(file);
-	if (!after || !unchanged(before, after)) return type;
-	verified.set(file, { sha, type, info: before, at });
+	if (!before?.isFile() || at - Number(before.ctimeMs) <= SETTLED_MS) {
+		verified.delete(file);
+		return read();
+	}
+	const pending = { sha, type: read(), info: before, at };
+	verified.set(file, pending);
 	for (const old of verified.keys()) {
 		if (verified.size <= LIMIT) break;
 		verified.delete(old);
 	}
-	return type;
+	try {
+		const type = await pending.type;
+		if (!type) return null;
+		const after = await inspect(file);
+		if (after && unchanged(before, after) && verified.get(file) === pending) verified.set(file, { ...pending, type });
+		return type;
+	} finally {
+		if (verified.get(file) === pending) verified.delete(file);
+	}
 }

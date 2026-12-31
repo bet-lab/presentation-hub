@@ -4,20 +4,22 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { VolumeUnavailable } from '../../platform/volume.server.ts';
-import { lap, withLaps } from '../../platform/laps.server.ts';
+import { addLap, lap, withLaps } from '../../platform/laps.server.ts';
 import { readWhileActive } from '../../platform/read-while-active.server.ts';
-import { inWriteQueue } from '../../platform/write-queue.server.ts';
+import { inWriteQueue, preparingWrite, queueTurn } from '../../platform/write-queue.server.ts';
 import { THEME_CATALOG_HEADER } from './command-experiment.wire.ts';
 import { createCleanupService, separateStorage, type CleanupOptions } from './cleanup-service.server.ts';
+import { readTransferFiles } from './committed-files.server.ts';
 import { recoverDrops } from './drop.server.ts';
 import { dropBlocked, dropDisabled, dropInTurn, dropRequest, dropUnknown, storageBlocked } from './drop-service.server.ts';
 import { experimentDisabled, experimentRequest, experimentUnknown } from './experiment-request.server.ts';
 import { createAuthoringTurns, type AuthoringJob } from './experiment-authoring.server.ts';
 import { createExperimentService, type ExperimentPorts } from './experiment-service.server.ts';
 import { commandVersion, createLanding, landDisabled, landRequest, landUnknown, type LandingPorts } from './land-service.server.ts';
+import { withPreparedLand, type PreparedLand } from './land.server.ts';
 import { goAhead } from './sync-ahead.server.ts';
 import { askRemote, changedTips } from './sync-remote.server.ts';
-import { syncMain, type SyncPorts, type SyncReport, type SyncTarget } from './sync-flow.server.ts';
+import { syncMain, unchangedSync, type SyncPorts, type SyncReport, type SyncTarget } from './sync-flow.server.ts';
 import { openSyncHistory, unsafeHistory, type SyncHistory } from './sync-history.server.ts';
 import { createSyncSchedule, type SyncSchedule } from './sync-schedule.server.ts';
 import { createSyncStatus } from './sync-status.server.ts';
@@ -49,7 +51,7 @@ import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock
 import { createFirstBuildReads } from './first-build-read.server.ts';
 import { createLiveState } from './live-state.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
-import { logSlowTurn, withFailureLog } from './failure-log.server.ts';
+import { logFailure, logSlowTurn, withFailureLog } from './failure-log.server.ts';
 import { CHECK_UNFINISHED, conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain, unfinished } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
@@ -59,8 +61,12 @@ type Roots = { hubRoot: string; contentRoot: string };
 export type WritePorts<C extends { commit: string } = { commit: string }> = BaseWritePorts & {
 	/** 시작 복구 뒤 실행된 라이브의 첫 빌드가 의존성 설치를 마칠 때까지 기다린다. */
 	firstBuild?: () => Promise<void>;
-	/** 첫 저장이 기다리지 않게 라이브의 지금 판을 미리 빌드해 둔다. 쓰기를 받는 허브만 첫 빌드 뒤에 쓰기 차례 밖에서 한 번 부른다. */
+	/** 라이브의 패키지 선언과 잠금 파일에 맞는 설치 표식이 있는지 확인한다. */
+	installed?: () => Promise<boolean>;
+	/** 쓰기를 받는 허브만 시작 복구 뒤 라이브와 별도로 커밋한 판을 미리 빌드한다. */
 	prepare?: (signal: AbortSignal) => Promise<void>;
+	readyForDeck?: () => Promise<boolean>;
+	prepareMedia?: (files: Awaited<ReturnType<typeof readTransferFiles>>, signal: AbortSignal) => Promise<void>;
 	landing?: LandingPorts<C>;
 	experiments?: ExperimentPorts;
 	sync?: SyncOptions;
@@ -142,7 +148,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}
 	}
 
-	let firstBuild = ports.firstBuild;
+	let installing = !!ports.firstBuild;
 	let schedule: SyncSchedule;
 	let status: ReturnType<typeof createSyncStatus>;
 	let cleanup: ReturnType<typeof createCleanupService> | undefined;
@@ -242,33 +248,78 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	 */
 	let closing = false;
 
-	/**
-	 * 큐의 차례를 둘로 나눈다. 첫 차례는 회차를 시작해도 되는지 보고 비운다. 끊긴 반영이나 쓰기가 남았으면 여느 쓰기처럼 거기서 먼저 마친다.
-	 * 원격이 답하는지 묻고 매체를 나르는 일은 두 차례 사이에 해, 그동안에도 저장과 조회를 받는다. 둘째 차례가 회차 하나를 소유한다. 나르는
-	 * 사이의 저장이나 다른 허브의 커밋에 새 매체가 있으면 차례를 비우고 다시 나른다. 세 번째에는 남은 매체를 차례 안에서 나른다.
-	 * 원격 반영이 게시를 마치지 못하면 일반 쓰기와 같은 복구 슬롯에 남긴다.
-	 */
-	const run = async () => {
-		const checked = await inTurn(async (target) => target);
+	/** 검사 도중 쓰기가 끼면 그 결과로 시작하지 않는다. 중단 기록을 잇는 일은 반드시 큐에서 한다. */
+	async function cleanSync() {
+		const opened = await openingWriter;
+		const remote = ports.sync?.remote;
+		if (!opened || !remote || !publication || installing || waitingForVolume || landing.interrupted() || liveState.busy()) return;
+		const turn = queueTurn();
+		const { tx, writer: live, site } = opened;
+		await recheckWriter(site);
+		const current = await tx.inspect();
+		if (current.problem || turn !== queueTurn() || liveState.busy() || !history?.current()) return;
+		return { target: { live, remote }, head: current.head, history };
+	}
+
+	function record(history: SyncHistory, result: SyncReport) {
+		if (closing && (result.retry === 'manual' || result.problem === 'offline' ||
+			(result.problem === 'prepare' && result.retry === 'next'))) return result;
+		try {
+			history.record(result);
+		} catch {
+			return unsafeHistory;
+		}
+		return result;
+	}
+
+	/** 원격과 매체를 먼저 읽고 두 커밋을 격리해 검사한다. 세 번째에는 새 저장이 회차를 계속 밀지 못하게 한다. */
+	const run = () => preparingWrite(async () => {
+		const opened = await openingWriter;
+		if (!opened || !ports.sync || !publication) return null;
+		if (installing) await waitForInstall();
+		const clean = await cleanSync().catch(() => undefined);
+		const checked = clean?.target ?? await inTurn(async (target) => target);
 		if (!checked || !('live' in checked)) return checked;
-		if (!ports.sync) return null;
 		for (let round = 1; ; round++) {
-			const { missed, ...ahead } = await goAhead(checked, ports.sync.media, round === CARRY_ROUNDS);
-			const result = await inTurn(async (target, ports, history) => {
-				const result = await syncMain(target, { ...ports, ...ahead });
-				if (missed()) return 'again' as const;
-				if (closing && (result.retry === 'manual' || result.problem === 'offline' ||
-					(result.problem === 'prepare' && result.retry === 'next'))) return result;
-				try {
-					history.record(result);
-				} catch {
-					return unsafeHistory;
-				}
-				return result;
+			const last = round === CARRY_ROUNDS;
+			const { missed, tip, unchanged, ...ahead } = await goAhead(checked, ports.sync.media, last);
+			if (unchanged && clean) {
+				const result = await unchangedSync(checked, ahead.media, unchanged);
+				const current = await cleanSync().catch(() => undefined);
+				if (current?.head === unchanged && !missed()) return record(current.history, result);
+			}
+			const commit = (plan?: PreparedLand) => inTurn(async (target, ports, history) => {
+				let stale = false;
+				const result = await syncMain(target, {
+					...ports, ...ahead,
+					prepared: last ? undefined : async (head, remote) => {
+						if (plan && plan.expected === head && plan.source === remote) return plan.apply(ports.landing.tx);
+						stale = true;
+						return { expected: head, head, source: remote, commit: null, paths: [], problem: 'conflict' };
+					}
+				});
+				if (stale || missed()) return 'again' as const;
+				return record(history, result);
 			});
+			if (last || !tip) {
+				const result = await commit();
+				if (result === 'again') continue;
+				return result;
+			}
+			let expected: string;
+			try {
+				expected = await opened.tx.head();
+			} catch (cause) {
+				// 매체 전송 전의 커밋을 지금 판으로 기록하면 그사이의 저장이 빠진다.
+				logFailure('sync', cause);
+				return history ? record(history, {
+					state: 'stopped', stage: 'land', problem: 'invalid', retry: 'manual', head: null, remote: tip, experiment: null
+				}) : unsafeHistory;
+			}
+			const result = await withPreparedLand({ root: checked.live.root, expected, source: tip }, publication, commit);
 			if (result !== 'again') return result;
 		}
-	};
+	});
 
 	/** 충돌·수동 정지를 복원한 뒤에만 최초 타이머를 연다. 타이머와 상태 조회는 쓰기 차례 밖에 둔다. */
 	function activate(opened: Awaited<ReturnType<typeof attempt>>) {
@@ -292,7 +343,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		});
 		if (tx && ports.cleanup) {
 			cleanup = createCleanupService(roots, ports.cleanup, async () => {
-				if (await readWhileActive(preparing.signal, firstReads.wait) !== null) firstBuild = undefined;
+				await readWhileActive(preparing.signal, firstReads.wait);
 			}, (clean) =>
 				authorized('cleanup', async (tx, live) => (await tx.recover()).problem === null ? clean(live) : null,
 					() => null, () => { throw new Error('정리를 마치지 못했습니다.'); })
@@ -309,7 +360,26 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	}
 	const startup = openingWriter.then(activate);
 	const ready = startup.then((tx): WriteStartup => tx === undefined ? { startBlocked: true } : {});
-	const firstReads = createFirstBuildReads(() => firstBuild, preparing.signal);
+	const firstReads = createFirstBuildReads(() => ports.firstBuild, preparing.signal);
+	let installation: Promise<void> | undefined;
+	let firstScenes: Promise<void> | undefined;
+
+	/** 첫 설치의 임시 파일이 사라질 때까지만 큐 밖에서 기다린다. 표식이 없으면 빌드 종료까지 다시 확인한다. */
+	function waitForInstall() {
+		async function ready() {
+			if (!ports.firstBuild) return;
+			const marked = ports.installed;
+			if (!marked) return ports.firstBuild();
+			if (await marked().catch(() => false)) return;
+			const built = ports.firstBuild().then(() => true);
+			while (!await Promise.race([built, wait(100, false)])) {
+				preparing.signal.throwIfAborted();
+				if (await marked().catch(() => false)) return;
+			}
+		}
+		return installation ??= ready().then(() => { installing = false; }).finally(() => { installation = undefined; });
+	}
+
 	const prepared = startup.then(async (tx) => {
 		while (startupPause === 'volume' && !preparing.signal.aborted) {
 			await wait(5000, undefined, { signal: preparing.signal }).catch(() => {});
@@ -323,9 +393,19 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		}
 		// 켜는 중에 껐으면 신호가 이미 지나갔다.
 		if (!tx || !ports.prepare || options.skipPrepare || preparing.signal.aborted) return;
-		const stopped = new Promise<void>((resolve) => { preparing.signal.addEventListener('abort', () => resolve(), { once: true }); });
-		await Promise.race([firstReads.wait(), stopped]);
-		if (!preparing.signal.aborted) await ports.prepare(preparing.signal);
+		const current = firstReads.wait();
+		const checking = ports.prepare(preparing.signal);
+		// 둘 중 한쪽에서 장면 목록을 얻기 전에는 덱을 해석할 수 없다. 다른 쓰기는 설치만 기다린다.
+		firstScenes = Promise.race([current, checking.catch(() => current)]).catch(() => {}).finally(() => { firstScenes = undefined; });
+		// 매체 읽기는 장면 목록을 기다리는 저장을 붙들지 않는다. 실패한 파일은 저장이 직접 읽는다.
+		const media = async () => {
+			const opened = await openingWriter;
+			if (opened && ports.prepareMedia) {
+				const files = await readTransferFiles(opened.site, await opened.tx.head());
+				await ports.prepareMedia(files, preparing.signal);
+			}
+		};
+		await Promise.allSettled([checking, media()]);
 	}).catch(() => undefined);
 	const sync = async (request: Request) => {
 		await ready;
@@ -366,23 +446,35 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	/** 모든 변경은 같은 큐에 한 번만 들어온다. 미완 반영에는 일반 복구보다 먼저 검사와 게시까지 묶은 복구가 필요하다. */
 	async function authorized<T>(
 		kind: string, apply: (tx: WriteTransaction, writer: WriterCheckout) => Promise<T>,
-		disabled: (message: string) => T, unknown: (left?: RecoveryResult) => T, signal?: AbortSignal
+		disabled: (message: string) => T, unknown: (left?: RecoveryResult) => T, signal?: AbortSignal, liveDeck = false
 	): Promise<T> {
 		const opened = await openingWriter;
 		if (opened === undefined) return unknown();
 		if (opened === null) return disabled(disabledMessage);
 		const { tx, writer, site } = opened;
+		const before = performance.now();
+		const waiting = installing;
+		if (waiting) {
+			try {
+				await preparingWrite(waitForInstall);
+			} catch {
+				return unknown();
+			}
+		}
+		const installed = performance.now();
+		const installationMs = waiting ? installed - before : 0;
+		const scenes = liveDeck && firstScenes;
+		if (scenes && await preparingWrite(() => readWhileActive(preparing.signal, () => scenes)) === null) return unknown();
 		const asked = performance.now();
+		const scenesMs = scenes ? asked - installed : 0;
 		const timed = <R>(job: () => Promise<R>) => {
 			const waited = performance.now() - asked;
-			return withLaps(job, (ran, steps) => logSlowTurn(kind, waited, ran, steps));
+			return withLaps(job, (ran, steps) => logSlowTurn(kind, waited, ran + installationMs + scenesMs, steps));
 		};
-		return liveState.queued(inWriteQueue(() => liveState.write(() => timed(() => withFailureLog(kind, async () => {
-			// 첫 설치가 만드는 임시 파일을 외부 편집으로 분류하지 않는다. 이후에는 모든 경로를 그대로 대조한다.
-			if (firstBuild) {
-				await lap('first-build', firstBuild);
-				firstBuild = undefined;
-			}
+		const defer = Symbol('first build');
+		const result = await liveState.queued(inWriteQueue(() => liveState.write(() => timed(() => withFailureLog(kind, async () => {
+			if (waiting) addLap('first-build', installationMs);
+			if (scenes) addLap('first-scenes', scenesMs);
 			if (signal?.aborted) return disabled(disabledMessage);
 			let before: string[] | undefined;
 			try {
@@ -394,6 +486,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 					if (left) return unknown(left);
 					await recheckWriter(site);
 				}
+				if (liveDeck && ports.readyForDeck && !await ports.readyForDeck()) return defer;
 				before = allLeftovers(writer);
 				return await apply(tx, writer);
 			} catch (cause) {
@@ -405,6 +498,10 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				return left || landing.interrupted() || await pendingRecord(roots.contentRoot) ? unknown() : disabled(message);
 			}
 		}))))).catch(() => unknown()).finally(() => retries.check());
+		if (result !== defer) return result;
+		// 장면 입력까지 바뀌었으면 쓰기 전에 차례를 내놓고, 첫 빌드 뒤 새 차례에서 자격부터 다시 본다.
+		if (await preparingWrite(() => readWhileActive(preparing.signal, firstReads.wait)).catch(() => null) === null) return unknown();
+		return authorized(kind, apply, disabled, unknown, signal);
 	}
 
 	/** 라이브부터 마친다. 게시가 끊긴 반영은 authorized가 먼저 이어 가며, 다시 빌드하므로 사람을 기다리지 않는 기록이 남았을 때만 서두른다. */
@@ -437,9 +534,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const land = async (request: Request) => {
 		const command = await landRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
-		return authorized('land', (tx, writer) => landing.apply(command, writer, tx,
+		return withFailureLog('land', () => landing.run((turn) => authorized('land', (tx, writer) => landing.apply(command, writer, tx, turn,
 			experiments && ((input) => experiments.prepareLand(writer, input))
-		), landDisabled, landUnknown);
+		), landDisabled, landUnknown))).catch(landUnknown);
 	};
 
 	const experiment = async (request: Request) => {
@@ -581,9 +678,11 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		read: firstReads.read,
 		get openingWriter() { return openingWriter; }, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
 		inspectWriter, interrupted: landing.interrupted,
-		authorize: (apply) => authorized('experiment', apply, () => readOnly('읽기 전용입니다.'), uncertain),
+		authorize: (apply) => withFailureLog('experiment', () => landing.run((turn) =>
+			authorized('experiment', (tx, live) => apply(tx, live, turn), () => readOnly('읽기 전용입니다.'), uncertain)
+		)).catch(uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
-		land: (tx, live, branch, commit, expected, confirmMissing) => landing.apply({ branch, ...(confirmMissing && { confirmMissing }) }, live, tx, async () => ({ commit }), expected),
+		land: (tx, live, branch, commit, expected, confirmMissing, turn) => landing.apply({ branch, ...(confirmMissing && { confirmMissing }) }, live, tx, turn, async () => ({ commit }), expected),
 		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
 		changed: (name) => {
 			ports.library?.workspaceChanged(name);
@@ -596,7 +695,8 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		get openingWriter() { return openingWriter; }, contentRoot: roots.contentRoot, localOrigin: options.localOrigin,
 		listWorkspaces: ports.listWorkspaces,
 		inspectWriter, interrupted: landing.interrupted, busy: liveState.busy, clean: liveState.recentlyClean,
-		byName: experiments?.byName, authorize: (apply) => authorized('save', (tx, writer) => apply(tx, writer).catch(checkFailure), readOnly, uncertain),
+		byName: experiments?.byName,
+		authorize: (apply, liveDeck) => authorized('save', (tx, writer) => apply(tx, writer).catch(checkFailure), readOnly, uncertain, undefined, liveDeck),
 		validate, complete: (before, report, name) => name === undefined ? saved(before, report) : completed(report)
 	});
 	const { library, examples, assetRemovals, themes } = createLibraryService(access, ports.library, ports.assets, ports.requests);

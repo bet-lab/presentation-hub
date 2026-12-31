@@ -9,6 +9,7 @@ import { positionOf, samePosition, sameTarget, targetIn } from './editor-positio
 import { mediaProblem, missingMedia, type AskedMedia } from './editor-clipboard.client.ts';
 import { createDeckPreview, type MissingValueJson, type PreviewState, type PreviewTargetJson } from './preview.client.ts';
 import { createDeckMedia } from './media.client.ts';
+import type { MediaFormats } from './ports.ts';
 import { PRESENT_FAILED, sendPresentCopy } from './present-copy.client.ts';
 import { playRequest, restPlace } from './playback.client.ts';
 import { createSceneMedia } from './scene-media.client.ts';
@@ -44,6 +45,8 @@ type Options = Sources & Pick<EditorProps, 'id' | 'workspace' | 'position' | 'on
 	/** 다른 곳의 편집을 묻지 않고 함께 담았다. notice는 담은 것을 적은 한 문장이다 */
 	merged?(notice: string): void;
 	request?: typeof fetch;
+	/** 허브가 받는 매체의 형식. 주지 않으면 파일의 형식을 가리지 않는다 */
+	formats?: MediaFormats;
 };
 
 /** 그 칸으로 가면 그 구간들 가운데 빠지는 것이 있는가 */
@@ -60,7 +63,7 @@ export function createEditorSession(options: Options) {
 	const media = createDeckMedia((url, init) => {
 		if (init?.method === 'PUT' && new Headers(init.headers).has('x-deck-media')) uploaded = true;
 		return request(url, init);
-	});
+	}, options.formats);
 	const sceneMedia = createSceneMedia(media, request);
 	let { generation, previews, library, asset, position } = options;
 	let followDesigns = true;
@@ -445,11 +448,12 @@ export function createEditorSession(options: Options) {
 		lost(label, text, cell) {
 			if (!closed) options.lost?.(label, text, cell);
 		},
-		async media(file, signal) {
+		formats: options.formats,
+		async media(file, signal, kind) {
 			if (closed || !save.writable) return { ok: false, message: '이 덱은 읽기 전용입니다.' };
 			if (peeked) return { ok: false, message: '이력을 보고 있어 파일을 넣지 않았습니다.' };
 			const selected = revision;
-			const result = await media.select(file, signal);
+			const result = await media.select(file, signal, kind);
 			if (closed || signal?.aborted || selected !== revision) return { ok: false, message: '파일 선택을 취소했습니다.' };
 			return result;
 		},

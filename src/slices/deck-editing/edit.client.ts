@@ -17,6 +17,9 @@ export type AdjustPlace = Pick<AdjustJson, 'at' | 'text' | 'tag' | 'of'>;
 /** 덧씌울 값 부분 */
 export type AdjustValues = Omit<AdjustJson, keyof AdjustPlace>;
 
+/** 구간에 자리와 함께 적는 값. 항목을 옮기면 자리의 번호도 함께 바뀐다 */
+export type Overlays = Pick<SegmentJson, 'adjust' | 'links' | 'marks'>;
+
 /** canvas는 복사한 덱의 비율이다. 없으면 붙이는 덱과 같다고 본다 */
 export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; segments: SegmentJson[] };
 /** 목록에서 끼우거나 빼거나 옮긴 항목. count는 끼우는 개수로, 생략하면 하나다. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
@@ -32,8 +35,8 @@ export type EditJson =
 	| { kind: 'remove'; ids: string[] }
 	| { kind: 'unlinkPart'; id: string }
 	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
-	/** follow는 고친 내용을 함께 적을 버전이다 */
-	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift; follow?: Followers }
+	/** follow는 고친 내용을 함께 적을 버전이다. own은 list로 끼운 항목이 갖고 온 값이고, 끼운 뒤의 번호로 적는다 */
+	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift; follow?: Followers; own?: Overlays }
 	| { kind: 'swapScene'; id: string; scene: string }
 	| { kind: 'setBeats'; id: string; beats: BeatJson[] }
 	| { kind: 'setRange'; id: string; range: [number, number] | null }
@@ -123,7 +126,23 @@ function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMo
 }
 
 /** 내용을 고치고, 고친 것을 그림이 다른 버전에도 적는다. 버전마다 그 장면의 선언으로 확인해 맞지 않으면 그 버전만 그대로 둔다 */
-function propsEdit(deck: DeckJson, { follow, ...op }: Extract<EditJson, { kind: 'setProps' }>, scenes: SceneMetaListJson): Candidate | Failure {
+function propsEdit(deck: DeckJson, op: Extract<EditJson, { kind: 'setProps' }>, scenes: SceneMetaListJson): Candidate | Failure {
+	const { own } = op;
+	const made = followedEdit(deck, op, scenes);
+	if (!made.ok || !own) return made;
+	const next = parseDeck(made.next, { id: deck.id, scenes: readSceneMetas(scenes) });
+	if (!next.ok) return next;
+	const segments = next.deck.segments.map((row) => {
+		if (row.id !== op.id) return row;
+		const { adjust = [], links = [], marks = [] } = row;
+		const all = { adjust: [...adjust, ...own.adjust ?? []], links: [...links, ...own.links ?? []], marks: [...marks, ...own.marks ?? []] };
+		return { ...row, ...Object.fromEntries(Object.entries(all).filter(([, items]) => items.length)) };
+	});
+	return { ...made, next: { ...next.deck, segments } };
+}
+
+/** 목록이 함께 바뀐 버전에는 끼운 항목이 갖고 온 값도 적는다 */
+function followedEdit(deck: DeckJson, { follow, own, ...op }: Extract<EditJson, { kind: 'setProps' }>, scenes: SceneMetaListJson): Candidate | Failure {
 	const metas = readSceneMetas(scenes);
 	const made = segmentEdit(deck, op, metas);
 	const before = deck.segments.find(({ id }) => id === op.id);
@@ -132,7 +151,7 @@ function propsEdit(deck: DeckJson, { follow, ...op }: Extract<EditJson, { kind: 
 	if (!next.ok) return next;
 	const change = { before: before.props, followers: follow, list: op.list };
 	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, change, (look, props, list) => {
-		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(list && { list }) }, scenes);
+		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(list && { list, own }) }, scenes);
 		return done.ok ? done.deck.segments[0] : null;
 	}));
 	return { ...made, next: { ...next.deck, segments } };

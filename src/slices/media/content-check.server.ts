@@ -162,6 +162,20 @@ function mediaChecker(roots: { contentRoot: string; hubRoot: string }, ports: Ch
 	return { check, verified };
 }
 
+/** 저장 검사가 읽는 원본과 파생본을 같은 경로로 미리 읽는다. 누락과 오류는 저장이 다시 확인한다. */
+export async function prepareContentMedia(
+	roots: { contentRoot: string; hubRoot: string }, decks: readonly string[], library: Library, ports: CheckPorts, signal: AbortSignal
+) {
+	const hashes = new Set(decks);
+	if (library.ok) {
+		for (const { media } of library.value.items) for (const ref of media) hashes.add(ref.slice('media:'.length));
+	}
+	const { check } = mediaChecker(roots, ports);
+	await runSeveral([...hashes], TOGETHER, async (sha) => {
+		if (!signal.aborted) await check([sha, []]);
+	});
+}
+
 /** 덱과 참고 항목이 공유한 원본은 한 번만 검사하고 진단은 각각의 사용처로 돌려준다. */
 export async function checkContentMedia(
 	roots: { contentRoot: string; hubRoot: string }, decks: DeckMediaJson, library: Library, ports: CheckPorts

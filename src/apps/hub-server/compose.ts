@@ -10,7 +10,7 @@ import { libraryApi } from './library-api.server.ts';
 import { assetApi } from './asset-api.server.ts';
 import { syncPorts } from './sync-media.server.ts';
 import { runAuthoring } from './authoring.server.ts';
-import { prepareWriteAnswer, validateSave, withValidatedWriteCandidate } from './validate-write.server.ts';
+import { validateSave, withValidatedWriteCandidate } from './validate-write.server.ts';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { error, json } from '@sveltejs/kit';
@@ -24,17 +24,18 @@ import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, 
 import { hubUpdate } from '../../slices/hub-shell/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
-import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
+import { specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
 	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck,
 	missingSavedPresenter, presentIfSaved, withSavedPresentation, type PresentationQuery, type SavedPresentation
 } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, listSlides, openDeck } from '../decks.server.ts';
+import { readLibrary } from '../library.server.ts';
 import { bornIn, committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { slideRequests } from '../../slices/requests/index.server.ts';
 import {
-	bakeCandidates, cleanupDeviceMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
+	bakeCandidates, cleanupDeviceMedia, prepareContentMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
 	ENCODING, keepEditorOriginals, prepareEditorMedia, unusableDeckMedia, type MediaShelf
 } from '../../slices/media/index.server.ts';
 import {
@@ -53,7 +54,9 @@ import {
 	createSceneCodes,
 	drawingNames,
 	editorScreen,
+	createSavePreparation,
 	ensureInstalled,
+	isInstalled,
 	embedTestPage,
 	generationSummary,
 	outsideSources,
@@ -342,11 +345,17 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		live: async () => sceneMetasOf(await live.read((active) => active.generations.current())),
 		workspace: async (name: string) => sceneMetasOf((await openWorkspace(name)).generations)
 	};
+	const saving = createSavePreparation(candidate('refs/heads/main'), readCheckout, deckScenes.live);
 	const writes: HubApp['writes'] = createWriteService<CheckedCandidate>({ hubRoot, contentRoot }, {
 		readCheckout,
 		listWorkspaces,
-		firstBuild: (): Promise<void> => live.read(async (active) => { await active.generations.current(); }),
-		prepare: (signal) => prepareWriteAnswer({ ...candidate('refs/heads/main'), signal }),
+		firstBuild: saving.firstBuild,
+		installed: () => isInstalled(contentRoot),
+		prepare: saving.prepare,
+		readyForDeck: saving.readyForDeck,
+		prepareMedia: ({ decks, library, media }, signal) => prepareContentMedia(
+			{ hubRoot, contentRoot }, committedDeckHashes(decks), readLibrary(library), { readCheckout, committed: media }, signal
+		),
 		validate: (commit, referenceBase, sceneFailures) => validateSave(candidate(commit), referenceBase, sceneFailures),
 		sync: syncPorts(env, { contentRoot, hubRoot }),
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
@@ -362,7 +371,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 					readCheckout: async () => ({ commonDir, branch: null })
 				})
 			},
-			...deckSaveApi(deckScenes.live, deckScenes.workspace),
+			...deckSaveApi(saving.scenes, deckScenes.workspace),
 			noteScenes: deckScenes,
 			presents,
 			bornIn,
@@ -436,9 +445,9 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			}
 		},
 		landing: {
-			withCandidate: (commit, use, reportLibrary, report, remote, interrupted) => withValidatedWriteCandidate({
+			withCandidate: (commit, use, reportLibrary, report, remote, interrupted, base) => withValidatedWriteCandidate({
 				...candidate(commit), remote, reportLibrary, interrupted, report: (_, brief, deck) => report?.(brief, deck)
-			}, use),
+			}, use, undefined, base),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
 			keepLooks: (landed) => keepFormerLooks(landed, lookCodes)
 		}
@@ -484,7 +493,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	/** 라이브의 발표 문서. 사본은 작업 트리의 덱을 읽지 않으므로 반영이 끝나기를 기다리지 않는다. */
 	const readPage = (id: string, copy: DeckPageInput['copy'], use: (page: DeckPageInput, input: DocumentInput) => Promise<Response>) =>
 		read((generations, input) => use({ contentRoot, generations, id, shelf, base: liveDeckBase(id), copy }, input), copy === undefined);
-	const media = withBuiltinSvg(shelf, specimenDiagram);
+	const media = withBuiltinSvg(shelf, specimenPictures);
 	const cards = createPresenterCards();
 	const pictures = createThumbnails({
 		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(media.serve), verifyMedia: media.verified
@@ -497,7 +506,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	): ComparisonPorts => ({
 		open: async (id) => openDeckWithMedia({ ...await find(id), contentRoot, id, scenes }, shelf),
 		openVersion: (id, commit) => openVersionWithMedia({ checkout, contentRoot, id, commit, scenes }, shelf),
-		specimen: (height) => openDeckText(specimenDeck(height, media.ref), scenes),
+		specimen: (height, language) => openDeckText(specimenDeck(height, media.refs, language), scenes),
 		expand: (deck) => expandDeck(deck, scenes)
 	});
 	type Snapshot = <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>;

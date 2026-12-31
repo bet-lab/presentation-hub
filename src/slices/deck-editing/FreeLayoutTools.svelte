@@ -6,12 +6,14 @@
 	import { bindLayoutTools, drawing } from './free-layout-input.client.ts';
 	import type { Rect } from './free-layout.wire.ts';
 
-	let { view, actions, frame, blocked, write, picked = $bindable(), box = $bindable(null), busy = $bindable(false) }: EditorPart & {
+	let { view, actions, frame, blocked, write, picked = $bindable(), box = $bindable(null), held = $bindable(null), busy = $bindable(false) }: EditorPart & {
 		frame: HTMLIFrameElement; blocked: boolean; picked: BoxPick | null; busy?: boolean;
 		/** 두 번 누른 글 상자의 글을 고치러 간다 */
 		write(index: number): void;
 		/** 지금 고른 상자. 고른 것을 풀면 null이다 */
 		box?: number | null;
+		/** 보이지 않는 것까지 고른 상자와 그 구간. 재생처럼 입력을 잠깐 놓은 동안에도 남는다 */
+		held?: { segment: string; index: number } | null;
 	} = $props();
 	let controls = $state.raw<ReturnType<typeof bindLayoutTools>>(null);
 	let selection = $state.raw<{ pick: number | null; rect: Rect | null; grid: boolean }>({ pick: null, rect: null, grid: false });
@@ -36,6 +38,9 @@
 			if (segment && next.pick !== null && next.pick !== selection.pick) picked = { segment, index: next.pick, by: 'stage' };
 			selection = next;
 			box = next.pick;
+			held = segment && next.chosen !== null ? { segment, index: next.chosen } : null;
+			// 무대가 놓은 번호를 목록만 붙들고 있으면 보이지 않는 다른 상자가 고른 것처럼 열려 있다.
+			if (next.lost !== null && picked?.segment === segment && picked?.index === next.lost) picked = null;
 		}, (value) => busy = value, (index) => {
 			// 이 상자를 고른 뒤 목록에서 다른 상자를 열었을 수 있다.
 			const { segment } = commands.current();
@@ -46,6 +51,8 @@
 		// 다시 묶은 입력은 고른 상자와 격자 없이 시작한다
 		return () => { binding?.dispose(); busy = false; box = null; selection = { pick: null, rect: null, grid: false }; };
 	});
+	/** 고른 상자를 푼다 */
+	export const clear = () => controls?.choose(null);
 	$effect(() => {
 		const next = view, binding = controls;
 		untrack(() => binding?.sync(next));

@@ -7,6 +7,7 @@ import { presentationOf, readDeckShape, segmentTitle, type SceneMetaListJson } f
 import { capture, decodeLibraryJson, tilePiece } from '../slices/references/index.server.ts';
 import { matchesEdit, openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces, sameRequest, unfinishedRequests } from '../slices/requests/index.server.ts';
 import { scanCommittedScenes, scanScenes } from '../slices/scene-catalog/index.server.ts';
+import { specimenLanguage } from '../slices/themes/index.server.ts';
 import { checkLibraryMedia, readLibrary, readLibraryFolder, themeApi } from './library.server.ts';
 
 type SceneNames = SceneMetaListJson['scenes'];
@@ -29,7 +30,7 @@ function connect(
 			decode: decodeLibraryJson, readDeckShape, current: decks, scenes
 		})
 	}, requestPlaces({ refs, themes, decks, scenes: metas, presentations: decks.map(presentationOf) }, {
-		segmentTitle: (segment) => segmentTitle(segment, metas.find(({ id }) => id === segment.scene)), pieceName: tilePiece, capture
+		segmentTitle: (segment) => segmentTitle(segment, metas.find(({ id }) => id === segment.scene)), pieceName: tilePiece, capture, specimenLanguage
 	}));
 }
 

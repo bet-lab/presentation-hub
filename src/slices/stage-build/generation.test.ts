@@ -835,14 +835,17 @@ describe('generationSummary', () => {
 	const failed = { ok: false as const, errors: [{ rule: 'compile-failed', scene: null, message: 'x' }] };
 
 	it('아직 세대가 없으면 세대 id 가 null 이고 테마 오류도 장면도 없다. 마지막 시도가 실패였어도 같다', () => {
-		const empty = { id: null, themeErrors: [], scenes: [], sceneNames: [] };
+		const empty = { id: null, themeErrors: [], themeStyles: {}, scenes: [], sceneNames: [] };
 		expect(generationSummary({ generation: null, lastBuild: null })).toEqual(empty);
 		expect(generationSummary({ generation: null, lastBuild: failed })).toEqual(empty);
 	});
 
-	const scenes = { scenes: ['sample-card', 'title'], sceneNames: ['카드', 'title'] };
+	const scenes = {
+		scenes: ['sample-card', 'title'], sceneNames: ['카드', 'title'],
+		themeStyles: { plain: '/g/0123456789abcdef/themes/plain/theme-0a1b2c3d.css' }
+	};
 
-	it('걸린 테마가 없는 세대는 테마 오류가 비고, 세대 id 와 장면의 id·이름을 id 순으로 싣는다', () => {
+	it('걸린 테마가 없는 세대는 테마 오류가 비고, 세대 id 와 장면의 id·이름, 테마 CSS 의 주소를 싣는다', () => {
 		const summary = generationSummary({
 			generation: { dir, manifest, themeErrors: [] },
 			lastBuild: { ok: true, generation: manifest.id, themeErrors: [] }

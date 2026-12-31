@@ -2,7 +2,7 @@
 import { canonical } from './edit.values.ts';
 import type { JsonObject, JsonValue, SegmentJson, TakeJson } from './format.wire.ts';
 import { pathOf, type Path } from './overlay.values.ts';
-import { lookOf, type TakeCode } from './takes.client.ts';
+import { lookOf, written, type TakeCode } from './takes.client.ts';
 import { isJsonObject } from './props.values.ts';
 
 /** 고친 내용이 따라갈 버전의 id와, 지금 세대에서 그 버전을 그릴 장면 이름 */
@@ -74,10 +74,9 @@ export function followed<List extends { at: string }>(
 			if (!moved && same(props, take.props)) return take;
 			const next = rewrite({ id: segment.id, ...lookOf(take), scene: followers[take.id] }, props, moved ? list : undefined);
 			if (!next) return take;
-			const written: TakeJson = { ...take, props: next.props };
-			if (next.adjust) written.adjust = next.adjust;
-			else delete written.adjust;
-			return written;
+			// 덧씌운 값과 강조, 링크의 자리도 그 버전의 항목을 따라 옮겨졌다.
+			const { props: made, adjust, links, marks } = next;
+			return written({ ...take, props: made, adjust, links, marks });
 		})
 	};
 }
