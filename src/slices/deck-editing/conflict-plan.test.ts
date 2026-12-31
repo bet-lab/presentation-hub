@@ -251,7 +251,7 @@ it('구역·발표 구성·바닥글 충돌에는 두 쪽의 이름과 값을 �
 	const plan = planConflict(deck([]), value('하나'), value('둘'), code);
 	expect(plan.choices).toMatchObject([
 		{ label: '구역', mineValue: '하나, 끝', theirsValue: '둘, 끝' },
-		{ label: '발표 구성', mineValue: '하나', theirsValue: '둘' },
+		{ label: '발표 구성', mineValue: '하나 (a)', theirsValue: '둘 (a)' },
 		{ label: '바닥글', mineValue: '하나 · 겨울', theirsValue: '둘 · 겨울' }
 	]);
 });

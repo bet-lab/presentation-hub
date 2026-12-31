@@ -135,11 +135,33 @@ export function compareForMerge(base: DeckJson, mine: DeckJson, theirs: DeckJson
 	return compareDecks(align(base), align(mine), align(theirs));
 }
 
+/** 같은 구성의 편집이 겹칠 때만 양쪽 후보에 차이를 남긴다. */
+export function mergeRuns(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
+	const direct = pick(base.runs, mine.runs, theirs.runs);
+	if (direct) return { mine: direct.value, theirs: direct.value };
+	const [before, local, outside] = [base, mine, theirs].map(deck => new Map(deck.runs?.map(row => [row.id, row])));
+	const ids = [...new Set([...before.keys(), ...local.keys(), ...outside.keys()])];
+	const candidate = (side: typeof local) => {
+		const runs = ids.flatMap(id => {
+			const found = pick(before.get(id), local.get(id), outside.get(id));
+			return (found ? found.value : side.get(id)) ?? [];
+		});
+		return runs.length ? runs : undefined;
+	};
+	return { mine: candidate(local), theirs: candidate(outside) };
+}
+
 /** 겹치지 않으면 합친 덱, 사람이 골라야 하면 null이다. 덱 검사는 부르는 쪽이 한다 */
 export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): DeckJson | null {
 	const keys = [...new Set([base, mine, theirs].flatMap((deck) => Object.keys(deck)))].filter((key) => key !== 'segments');
 	const settings: [string, unknown][] = [];
+	const runs = mergeRuns(base, mine, theirs);
 	for (const key of keys) {
+		if (key === 'runs') {
+			if (!same(runs.mine, runs.theirs)) return null;
+			settings.push([key, runs.mine]);
+			continue;
+		}
 		const found = pick<unknown>(Reflect.get(base, key), Reflect.get(mine, key), Reflect.get(theirs, key));
 		if (!found) return null;
 		settings.push([key, found.value]);

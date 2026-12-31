@@ -314,3 +314,16 @@ it('서로 다른 덱 길이와 위치에서 연속 이동을 전부 되돌리�
 		}
 	}
 });
+
+it('발표 구성 저장과 삭제는 한 번에 되돌리고 장을 지워도 참조를 남긴다', () => {
+	const runs = [{ id: 'r', name: '요약', segments: ['b', 'a'] }];
+	const saved = accept(applyEdit(deck, { kind: 'setDeck', runs }, scenes));
+	expect(saved.deck.runs).toEqual(runs);
+	expect(accept(applyEdit(saved.deck, saved.inverse, scenes)).deck).toEqual(deck);
+	for (const op of [{ kind: 'remove', ids: ['b'] }, { kind: 'setDeck', runs: null }] satisfies EditJson[]) {
+		const changed = accept(applyEdit(saved.deck, op, scenes));
+		expect(changed.deck.runs).toEqual(op.kind === 'remove' ? runs : undefined);
+		expect(accept(applyEdit(changed.deck, changed.inverse, scenes)).deck).toEqual(saved.deck);
+	}
+	expect(applyEdit(deck, { kind: 'setDeck', runs: [{ ...runs[0], segments: ['a', 'a'] }] }, scenes).ok).toBe(false);
+});
