@@ -17,6 +17,8 @@ export type {
 } from './ports.ts';
 export { createPassRecord } from './passed.server.ts';
 export { checkScenes, type ScenePorts } from './run.server.ts';
-export { overflowsInPage } from './render.server.ts';
-export { measureBody } from './body-balance.server.ts';
+export { overflowsInPage } from './overflow.client.ts';
+import { bodyInPage } from './body-balance.client.ts';
+import { bodyGaps } from './body-balance.server.ts';
+export const measureBody = { find: bodyInPage, measure: bodyGaps };
 export { textSizes } from './text-sizes.server.ts';

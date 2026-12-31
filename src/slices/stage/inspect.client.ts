@@ -298,3 +298,21 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 		return found;
 	});
 }
+
+/** 전체 비교는 검사 고르개와 같은 차례로 줄 수만 읽는다. 글자 값의 출처를 찾기 위해 스타일을 바꿀 필요가 없다. */
+export function inspectLines({ segment }: ObjectStage) {
+	const { frame } = segment.placed;
+	const { props } = frame.overlay;
+	if (!props) throw new Error('장면이 없습니다.');
+	const sight = readSight(frame.target, props);
+	const scale = scaleOf(frame, createBench(frame.target.closest<HTMLElement>('.ph-theme') ?? frame.target));
+	return sight.choices.flatMap(({ element, picture }, at) => {
+		const seen = sight.seenOf(element);
+		if (picture || !seen || !scale.ruler.isShown(element)) return [];
+		const text = sight.wordsOf(seen);
+		const count = baselinesOf(element, scale).length;
+		if (!text) return [];
+		if (!count) throw new Error('글자의 줄 수를 읽지 못했습니다.');
+		return [{ at, name: nameOf(sight, seen), text, count, element }];
+	});
+}

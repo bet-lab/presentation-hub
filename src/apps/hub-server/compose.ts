@@ -2,7 +2,7 @@
 // 라이브는 내용 뿌리 하나를 감시 빌드한다. 작업 공간(/w/<이름>/)은 문(workspaces 의 WorkspaceGate)이 이름을 워크트리 경로로 풀어
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 문이 돌려준 이름과 경로로 풀의 세대를 잇는다.
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
-import { openBakeDeck, openDeckWithMedia, openPdfDeck } from '../open-deck.server.ts';
+import { openInspectionWithMedia, openBakeDeck, openDeckWithMedia, openPdfDeck } from '../open-deck.server.ts';
 import { openVersionWithMedia } from '../deck-version.server.ts';
 import { openLookWithMedia } from '../look-picture.server.ts';
 import { requestApi } from '../requests.server.ts';
@@ -505,6 +505,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout = contentRoot, find = saved
 	): ComparisonPorts => ({
 		open: async (id) => openDeckWithMedia({ ...await find(id), contentRoot, id, scenes }, shelf),
+		hubRoot,
+		inspection: (id) => openInspectionWithMedia({ contentRoot, id, scenes }, shelf),
 		openVersion: (id, commit) => openVersionWithMedia({ checkout, contentRoot, id, commit, scenes }, shelf),
 		specimen: (height, language) => openDeckText(specimenDeck(height, media.refs, language), scenes),
 		expand: (deck) => expandDeck(deck, scenes)

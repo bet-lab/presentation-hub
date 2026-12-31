@@ -5,7 +5,7 @@ import type { HubApp } from '../../src/apps/hub-server/compose.ts';
 
 /** 시험이 하나씩 여는 출구 */
 export const DECK_EXITS = [
-	'present', 'presenter', 'presenter-card', 'card', 'capture', 'stops', 'thumbnail', 'version-capture', 'version-stops', 'version-thumbnail',
+	'present', 'presenter', 'presenter-card', 'card', 'capture', 'stops', 'inspection', 'thumbnail', 'version-capture', 'version-stops', 'version-thumbnail',
 	'picture', 'version-picture', 'embed', 'list', 'slides', 'bake-input', 'baked-file', 'pdf', 'check', 'review', 'final'
 ] as const;
 export type DeckExit = (typeof DECK_EXITS)[number];
@@ -20,8 +20,8 @@ export const HUB_ANSWERS = {
 	present: ['present'], workspacePresent: ['present'],
 	presenter: ['presenter', 'presenter-card'], workspacePresenter: ['presenter'],
 	card: ['card', 'presenter-card'], workspaceCard: ['card'],
-	capture: ['capture', 'stops', 'version-capture', 'version-stops'],
-	workspaceCapture: ['capture', 'stops', 'version-capture', 'version-stops'],
+	capture: ['capture', 'stops', 'inspection', 'version-capture', 'version-stops'],
+	workspaceCapture: ['capture', 'stops', 'inspection', 'version-capture', 'version-stops'],
 	thumbnail: ['thumbnail', 'version-thumbnail'], workspaceThumbnail: ['thumbnail', 'version-thumbnail'],
 	// 편집 화면이 쓰지 않는 버전을 골라 청하면 그 버전 하나를 그린다. 고르지 않은 버전은 나가지 않는다
 	picture: ['picture', 'version-picture'], workspacePicture: ['picture', 'version-picture'],
@@ -56,7 +56,7 @@ export const DECK_READERS = [
  */
 export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/decks.server.ts': ['readerFor'],
-	'src/apps/open-deck.server.ts': ['openDeck', 'openDeckSource'],
+	'src/apps/open-deck.server.ts': ['openDeck', 'openDeckSource', 'openInspectionDeck'],
 	'src/apps/deck-version.server.ts': ['openUsedVersion'],
 	'src/apps/look-picture.server.ts': ['openDeckVersion', 'openDeckWithTakes'],
 	// 매체 검사는 쓰지 않는 버전의 매체까지 이름만 모은다
@@ -72,7 +72,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
 		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecksForScreen', 'listSlides', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia',
-		'openLookWithMedia', 'openPdfDeck', 'openVersionWithMedia', 'reopenedDeck'
+		'openInspectionWithMedia', 'openLookWithMedia', 'openPdfDeck', 'openVersionWithMedia', 'reopenedDeck'
 	],
 	// 미리 찍을 그림을 고르려고 읽는다. 그림은 썸네일과 편집 화면의 그림을 청할 때와 같은 길로 찍는다
 	'src/apps/hub-server/listed-pictures.server.ts': ['listDecks', 'openDeckWithTakes'],

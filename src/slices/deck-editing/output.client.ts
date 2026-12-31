@@ -62,6 +62,18 @@ export function previewDeckFor(deck: DeckJson, id: string): DeckJson {
 	return { ...deck, segments: [single] };
 }
 
+// 테마 비교에서 제외한 장까지 직접 살필 때만 쓴다. 그림에 필요 없는 발표자 노트는 보내지 않는다.
+export function forInspection(opened: OpenDeckJson): OpenDeckJson {
+	if (!opened.ok) return opened;
+	const segments = opened.deck.segments.map((segment) => {
+		const row = { ...segment, beats: segment.beats.map((beat) => ({ ...beat })) };
+		delete row.notes;
+		for (const beat of row.beats) delete beat.notes;
+		return row;
+	});
+	return { ...opened, deck: { ...opened.deck, segments } };
+}
+
 /** 원본의 진단 위치도 함께 옮긴다. 제외한 장의 경고는 편집기에만 남는다. */
 export function forOutput(opened: OpenDeckJson): OpenDeckJson {
 	if (!opened.ok) return opened;

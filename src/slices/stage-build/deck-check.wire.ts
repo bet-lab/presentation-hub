@@ -129,3 +129,14 @@ export function deckIssueLines(id: string, errors: readonly IssueJson[]): string
 	if (errors.length > LINES_PER_DECK) lines.push(`덱 ${id} · 외 ${errors.length - LINES_PER_DECK}건은 hub deck check ${id}로 보세요.`);
 	return lines.map(clean);
 }
+
+/** 그림 위와 아래의 빈자리가 이만큼(px)까지 달라도 알리지 않는다. 눈으로 보고 정한 값이다 */
+const UNEVEN = 32;
+
+/** 가운데에서 벗어난 그림의 글. 틀을 벗어난 장이 좋을 때도 있어, 고치라고 하지 않고 그대로 둘 길을 함께 적는다 */
+export function offCenter({ above, below }: { above: number; below: number }): string | null {
+	if (Math.abs(above - below) <= UNEVEN) return null;
+	const by = Math.round(Math.abs(above - below) / 2);
+	return `본문 위 ${Math.round(above)}px, 아래 ${Math.round(below)}px로 ${above < below ? '위' : '아래'}로 ${by}px 쏠렸습니다. `
+		+ '의도한 배치면 그대로 두세요. 장면의 요소에 data-off-center를 달면 다시 알리지 않습니다.';
+}

@@ -19,6 +19,7 @@ import {
 	type ThemeNotice
 } from './deck.model.ts';
 import { readElementCommand } from './element-tool.wire.ts';
+import { checkLayout, type LayoutChecks } from './layout-check.client.ts';
 import { inspectStage } from './inspect.client.ts';
 import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
@@ -144,7 +145,7 @@ export type PlayerOptions = PlayerPorts & {
 		/** 발표 화면에서 앱의 주석 도구가 켜진 동안 물체를 고를 수 있게 한다 */
 		stand(deck: ObjectDeck): ReturnType<typeof standObjects>;
 		/** 캡처 문서에서 장면이 붙인 이름을 읽는 창구를 연다. 장면 검사가 쓴다 */
-		check(deck: ObjectDeck): void;
+		check(deck: ObjectDeck, fontFailed: () => boolean): void;
 	};
 	root: HTMLElement;
 	win: PlayerWindow;
@@ -216,7 +217,9 @@ export function createPlayer(o: PlayerOptions): Player {
 	if (timing) o.observeFrames?.(timing.snapshot);
 
 	// 답은 허브 화면(부모 창)에만 보낸다. 발표·캡처 문서는 혼자 선 문서라 답할 곳이 없고, 같은 일을 watch 로 안다
+	let fontFailed = false;
 	const reply = (message: PlayerReplyJson): void => {
+		if (message.type === 'font-unavailable') fontFailed = true;
 		if (embedded) o.win.parent.postMessage(message, o.win.location.origin);
 	};
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호와 이동 번호를 돌려준다 */
@@ -334,7 +337,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		release
 	});
 	const stand = o.mode instanceof PresentMode ? o.objects?.stand(decks) : undefined;
-	if (o.mode instanceof CaptureMode) o.objects?.check(decks);
+	if (o.mode instanceof CaptureMode) o.objects?.check(decks, () => fontFailed);
 	const captureFrame = o.mode instanceof CaptureMode && !Object.is(o.win, o.win.parent);
 	const pictures = o.objects && (embedded || captureFrame)
 		? o.objects.pictures?.(o, o.objects, captureFrame ? () => decks.standing() : null)
@@ -740,7 +743,7 @@ function documentPlayer(
 export function startPlayer(
 	root: HTMLElement,
 	win: Window & typeof globalThis,
-	ports: PlayerPorts & { media: (ref: string) => string }
+	ports: PlayerPorts & { media: (ref: string) => string; checks: LayoutChecks }
 ): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null; input: string | null } {
 	const boot = documentBoot(root.ownerDocument);
 	// WebKit은 문서 스타일이 늦으면 이때 시작한 이웃 청크까지 기다려야 첫 화면을 그린다.
@@ -770,7 +773,11 @@ export function startPlayer(
 				candidates: answerObjectCandidates(win, picker),
 				inspect: inspectStage,
 				stand: (deck) => standObjects(win, picker, deck),
-				check: (deck) => Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true })
+				check: (deck, fontFailed) => {
+					Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true });
+					Object.defineProperty(win, '__deckLayout', { value: (balance: boolean) =>
+						fontFailed() ? '글꼴을 불러오지 못했습니다.' : checkLayout(deck.standing(), balance, ports.checks), configurable: true });
+				}
 			},
 			dropFonts: (link, urls) => {
 				dropThemeFonts(link, urls);

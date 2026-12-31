@@ -123,3 +123,13 @@ it('덱이 없거나 덱이 아닌 답이면 보내지 않는다', async () => {
 	const broken = await changeDeckTheme({ url: '/x', target, from: 'default', to: 'paper' }, async () => new Response('<html>'));
 	expect(broken).toEqual({ ok: false, message: '덱을 불러오지 못했습니다.' });
 });
+
+it('전체 비교 뒤 내용만 달라져도 그 판으로 적용하지 않는다', async () => {
+	const site = server();
+	site.edit({ type: { scale: 1.25 } });
+	const result = await changeDeckTheme({
+		url: '/api/decks/rules', target: { ...target, tag: '"' + '1'.padStart(64, '0') + '"' }, from: 'default', to: 'paper'
+	}, site.request);
+	expect(result).toMatchObject({ ok: false, changed: true });
+	expect(site.puts).toHaveLength(0);
+});

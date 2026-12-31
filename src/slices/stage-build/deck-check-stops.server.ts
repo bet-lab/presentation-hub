@@ -1,6 +1,6 @@
 // 덱 검사가 멈춤점을 그려 보는 길. 구간마다 그 구간만 그리는 문서를 지어, 이웃 구간의 실패가 그 구간의 것으로 세어지지 않게 한다.
 import type { TextSizesJson } from './deck-check-type.server.ts';
-import type { DeckFindingJson } from './deck-check.wire.ts';
+import { offCenter, type DeckFindingJson } from './deck-check.wire.ts';
 import type { JsonValue } from './generation.values.ts';
 
 type Table = Record<string, unknown>;
@@ -105,17 +105,6 @@ export function stopTally(
 	}
 	if (unopened > 0) notDrawn(null, `정지 자리 ${unopened}개를 그려 보지 못했습니다. 잇달아 실패한 구간을 먼저 고치고 다시 검사하세요.`);
 	return { drawn: drawn.filter((stop) => stop.ok && stop.unmigrated === undefined).length, findings };
-}
-
-/** 그림 위와 아래의 빈자리가 이만큼(px)까지 달라도 알리지 않는다. 눈으로 보고 정한 값이다 */
-const UNEVEN = 32;
-
-/** 가운데에서 벗어난 그림의 글. 틀을 벗어난 장이 좋을 때도 있어, 고치라고 하지 않고 그대로 둘 길을 함께 적는다 */
-function offCenter({ above, below }: { above: number; below: number }): string | null {
-	if (Math.abs(above - below) <= UNEVEN) return null;
-	const by = Math.round(Math.abs(above - below) / 2);
-	return `본문 위 ${Math.round(above)}px, 아래 ${Math.round(below)}px로 ${above < below ? '위' : '아래'}로 ${by}px 쏠렸습니다. `
-		+ '의도한 배치면 그대로 두세요. 장면의 요소에 data-off-center를 달면 다시 알리지 않습니다.';
 }
 
 /**
