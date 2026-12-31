@@ -66,6 +66,8 @@ export function lookName({ deck, generation }: Pictured, { segment, index }: Pla
 	return print([
 		generation.id, deck.theme, deck.canvas, deck.type ?? null, page ? deck.segments.slice(0, index).filter((row) => !row.skip).length : null,
 		...(skipped && numbered(deck, segment) && segment.source ? ['source'] : []),
+		// 영어 덱의 문서만 lang이 다르다. 나머지는 적지 않아 받아 둔 그림을 그대로 쓴다.
+		...(deck.language === 'en' ? ['en'] : []),
 		before.slice(start).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
 	]);
 }

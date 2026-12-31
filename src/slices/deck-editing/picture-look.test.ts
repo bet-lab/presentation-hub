@@ -33,6 +33,12 @@ describe('구간의 이름', () => {
 		expect(look(plain, { pageFrame: true }, 1)).toBe(look(plain, { pageFrame: true }, 0));
 	});
 
+	it('문서의 언어가 달라지는 영어 덱만 이름이 다르다', () => {
+		expect(look({}, { language: 'ko' })).toBe(look());
+		expect(look({}, { language: 'mixed' })).toBe(look());
+		expect(look({}, { language: 'en' })).not.toBe(look());
+	});
+
 	it('열쇠의 차례만 다른 덱은 같은 이름이다', () => {
 		const { beats, ...rest } = segment;
 		expect(lookName({ deck: base, generation }, { segment: { beats, ...rest, props: { box: { b: [2], a: 1 }, title: '처음' } }, index: 0 })).toBe(look());
