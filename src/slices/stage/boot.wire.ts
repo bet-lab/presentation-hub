@@ -62,7 +62,7 @@ export type BootJson =
 			fontTimeoutMs?: number;
 			title: string;
 			canvas: { w: number; h: number };
-			stops: { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } }[];
+			stops: { segment: number; beat: number; page?: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } }[];
 			frame: string;
 			pictures?: string;
 			requestPictures?: Record<string, string>;

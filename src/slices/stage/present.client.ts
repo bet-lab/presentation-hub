@@ -444,7 +444,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					buttons.close();
 					controls = null;
 				});
-				const slideNumber = createSlideNumber(() => o.effects.now());
+				const source = deck.source.deck;
+				const extended = !!source && typeof source === 'object' && 'firstPage' in source && source.firstPage !== 1;
+				const slideNumber = createSlideNumber(() => o.effects.now(), extended);
 				held.push(
 					listenPresentKeys(doc, {
 						enterFullscreen: () => {

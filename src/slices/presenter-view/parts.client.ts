@@ -27,7 +27,7 @@ export const placesBySegment = (deck: PresenterDeck): Map<number, number> => {
 };
 
 /** 슬라이드 번호. 청중 화면에 찍히는 쪽 번호와 같은 수라, 그 번호를 숨긴 덱에서도 몇째 슬라이드인지로 읽힌다 */
-export const slideNumber = (stop: StopNotes): number => stop.segment.value + 1;
+export const slideNumber = (stop: StopNotes): number => stop.page?.value ?? stop.segment.value + 1;
 
 /** 그 슬라이드 안의 몇째 자리인지 「2 / 3」으로. 한 번만 서는 슬라이드면 빈 글이다 */
 export const beatText = (stop: StopNotes, places: Map<number, number>): string => {

@@ -149,6 +149,7 @@ export type Segment = StandaloneSegment | PartSegment;
 /** 쪽 틀을 켠 덱(pageFrame: true). 구간마다 쪽 번호와 출처 줄을 그린다 */
 export class FrameOn {
 	declare private readonly nominal: void;
+	constructor(readonly footer: SourceLine | Unset) {}
 }
 
 /** 쪽 틀을 켜지 않은 덱(pageFrame 을 적지 않았거나 false). 어느 구간에도 쪽 틀을 그리지 않는다 */
@@ -166,6 +167,7 @@ export class Deck {
 		readonly frame: DeckFrame,
 		/** 덱 전체 글자 */
 		readonly typography: Overlaid | Unset,
+		readonly firstPage: PageNumber,
 		readonly segments: readonly Segment[]
 	) {}
 }
@@ -223,7 +225,8 @@ export class PageFrame {
 	declare private readonly nominal: void;
 	constructor(
 		readonly page: PageNumber | Unset,
-		readonly source: SourceLine | Unset
+		readonly source: SourceLine | Unset,
+		readonly footer: SourceLine | Unset
 	) {}
 }
 

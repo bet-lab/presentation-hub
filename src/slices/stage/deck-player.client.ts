@@ -159,7 +159,7 @@ export type DeckPlayer = {
 	halt(): void;
 	/** 지금 덱에서 선 자리. 연 덱이 없으면 null 이다 */
 	position(): DeckPosition | null;
-	/** 몇째 구간(1부터)의 도착 자리. 덱에 없는 번호면 null 이다 */
+	/** 표시 번호에 해당하는 슬라이드의 도착 자리. 덱에 없는 번호면 null 이다 */
 	arrival(slide: number): number | null;
 	/** 그 구간의 자리 가운데 진행도가 가장 가까운 자리. 구간이 덱에 없으면 null 이다 */
 	find(place: DeckPlace): number | null;
@@ -686,7 +686,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			};
 		},
 		arrival: (slide) => {
-			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === slide - 1) ?? -1;
+			const index = slide - (session?.showing.timeline.firstPage ?? 1);
+			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === index) ?? -1;
 			return at < 0 ? null : at;
 		},
 		find: (place) => (session === null ? null : findPlace(session.showing.timeline, place)),

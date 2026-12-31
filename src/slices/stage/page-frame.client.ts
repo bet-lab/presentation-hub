@@ -1,6 +1,6 @@
 import { NoPageFrame, NoSourceLine, type PageFrame } from './segment.model.ts';
 
-// 쪽 틀: 쪽 번호와 출처 줄. 장면이 아니라 무대가 그린다(설계 13절). 구간의 테마 뿌리(.ph-theme) 안에 장면 위로 겹친 층 하나라,
+// 쪽 틀: 쪽 번호와 출처 줄, 공통 바닥글. 장면이 아니라 무대가 그린다(설계 13절). 구간의 테마 뿌리(.ph-theme) 안에 장면 위로 겹친 층 하나라,
 // 그 구간의 무대 틀과 함께 겹치고 숨고 걷힌다. 자리와 글자는 테마 계약의 --layout-page-number-* 넷과 --layout-source-* 넷을 읽고,
 // 두 줄 모두 좌우 바깥 여백(--layout-margin-left, --layout-margin-right) 사이에 놓는다. 글꼴은 본문 글꼴(--font-sans)이다.
 // 테마를 걸지 못한 화면에서도 자리를 잡도록 이름마다 기본 테마와 같은 값을 대체값으로 둔다.
@@ -33,6 +33,13 @@ const MARGIN_LEFT = 'var(--layout-margin-left, 80px)';
 const MARGIN_RIGHT = 'var(--layout-margin-right, 80px)';
 const NUMBER_SIZE = 'var(--layout-page-number-font-size, 16px)';
 
+const SOURCE_STYLE = {
+	bottom: 'var(--layout-source-bottom, 24px)',
+	align: 'var(--layout-source-align, start)',
+	size: 'var(--layout-source-font-size, 16px)',
+	color: 'var(--layout-source-color, currentColor)'
+};
+
 /** 좌우 바깥 여백 사이에, 캔버스 아래 가장자리에서 bottom 만큼 띄운 줄 하나 */
 const row = (doc: Document, name: string, o: { bottom: string; align: string; size: string; color: string }): HTMLElement => {
 	const line = doc.createElement('div');
@@ -48,7 +55,7 @@ const row = (doc: Document, name: string, o: { bottom: string; align: string; si
 	return line;
 };
 
-/** 쪽 틀 하나를 그린 층. 출처 줄이 없으면 쪽 번호 줄만 둔다 */
+/** 쪽 틀 하나를 그린 층. 공통 문구와 날짜가 없으면 기존 출처 줄의 자리와 줄바꿈을 그대로 쓴다 */
 const draw = (doc: Document, frame: PageFrame): HTMLElement => {
 	const layer = doc.createElement('div');
 	layer.className = 'ph-page-frame';
@@ -59,13 +66,23 @@ const draw = (doc: Document, frame: PageFrame): HTMLElement => {
 	layer.style.pointerEvents = 'none';
 	layer.style.fontFamily = 'var(--font-sans)';
 	layer.style.lineHeight = '1.4';
-	if (!(frame.source instanceof NoSourceLine)) {
-		const source = row(doc, 'ph-page-source', {
-			bottom: 'var(--layout-source-bottom, 24px)',
-			align: 'var(--layout-source-align, start)',
-			size: 'var(--layout-source-font-size, 16px)',
-			color: 'var(--layout-source-color, currentColor)'
-		});
+	if (frame.footer) {
+		const lines = row(doc, 'ph-page-lines', SOURCE_STYLE);
+		lines.style.overflowWrap = 'anywhere';
+		lines.style.whiteSpace = 'pre-wrap';
+		const footer = doc.createElement('div');
+		footer.className = 'ph-page-footer';
+		footer.textContent = frame.footer.text;
+		lines.append(footer);
+		if (!(frame.source instanceof NoSourceLine)) {
+			const source = doc.createElement('div');
+			source.className = 'ph-page-source';
+			source.textContent = frame.source.text;
+			lines.append(source);
+		}
+		layer.append(lines);
+	} else if (!(frame.source instanceof NoSourceLine)) {
+		const source = row(doc, 'ph-page-source', SOURCE_STYLE);
 		// 긴 출처는 쪽 번호의 자리를 남기고 줄을 바꿔 위로 자란다
 		const text = doc.createElement('span');
 		text.style.display = 'inline-block';
@@ -90,9 +107,9 @@ const draw = (doc: Document, frame: PageFrame): HTMLElement => {
 	return layer;
 };
 
-/** 두 쪽 틀의 쪽 번호와 출처 줄이 모두 같은지. 같으면 그려 둔 층을 다시 그리지 않는다 */
+/** 두 쪽 틀의 쪽 번호와 출처 줄, 바닥글이 모두 같은지. 같으면 그려 둔 층을 다시 그리지 않는다 */
 const same = (a: PageFrame, b: PageFrame): boolean => {
-	if (a.page?.value !== b.page?.value) return false;
+	if (a.footer?.text !== b.footer?.text || a.page?.value !== b.page?.value) return false;
 	if (a.source instanceof NoSourceLine) return b.source instanceof NoSourceLine;
 	return !(b.source instanceof NoSourceLine) && a.source.is(b.source);
 };
@@ -136,7 +153,47 @@ export function createPageFrameLayer(themeRoot: HTMLElement): PageFrameLayer {
 			drawn?.layer.remove();
 			const layer = draw(themeRoot.ownerDocument, frame);
 			tree.append(layer);
+			// 테마에 따라 번호가 왼쪽이나 가운데에 올 수도 있다. 가운데 번호는 한 줄을 따로 비운다.
+			const lines = frame.footer && layer.querySelector<HTMLElement>('.ph-page-lines');
+			const number = lines && layer.querySelector<HTMLElement>('.ph-page-number');
+			if (lines && number && frame.page) {
+				const { textAlign } = getComputedStyle(number);
+				const room = `calc(${Math.max(NUMBER_ROOM, String(frame.page.value).length + 1)} * ${NUMBER_SIZE})`;
+				if (textAlign === 'center') lines.style.bottom = `max(var(--layout-source-bottom, 24px), var(--layout-page-number-bottom, 24px) + 1.4 * ${NUMBER_SIZE})`;
+				else if (getComputedStyle(lines).textAlign === 'center') lines.style.paddingInline = room;
+				else if (textAlign === 'left' || textAlign === 'start') lines.style.paddingLeft = room;
+				else lines.style.paddingRight = room;
+			}
 			drawn = { frame, layer };
 		}
 	};
+}
+
+/** 글꼴과 장면이 모두 준비된 뒤, 실제로 줄이 바뀐 바닥글의 위 끝까지가 본문 자리다. */
+export function footerWarning(stage: Element): string | null {
+	const theme = stage.querySelector(':scope > .ph-theme');
+	const lines = theme?.shadowRoot?.querySelector<HTMLElement>('.ph-page-lines');
+	if (!theme || !lines) return null;
+	const canvas = stage.getBoundingClientRect();
+	const area = lines.getBoundingClientRect();
+	if (area.top < canvas.top || area.bottom > canvas.bottom || area.left < canvas.left || area.right > canvas.right ||
+		lines.scrollWidth > lines.clientWidth + 1) return '바닥글이 화면을 벗어납니다. 문구나 출처를 줄여 주세요.';
+	// 장면 전체를 덮는 바탕과 아직 나타나지 않은 글은 제외한다. 글은 여백을 포함한 부모 대신 글자 위치를 잰다.
+	const overlaps = (rect: DOMRect) => rect.bottom > area.top && rect.top < area.bottom && rect.right > area.left && rect.left < area.right;
+	const clash = '바닥글이 본문과 겹칩니다. 문구를 줄이거나 본문을 위로 옮겨 주세요.';
+	const range = stage.ownerDocument.createRange();
+	for (const el of theme.querySelectorAll('*')) {
+		const rect = el.getBoundingClientRect();
+		if (!overlaps(rect) || !rect.width || !rect.height || !el.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+		const full = rect.width >= canvas.width - 1 && rect.height >= canvas.height - 1;
+		const media = el.matches('img, video, canvas, svg');
+		const shape = !el.childNodes.length && el instanceof HTMLElement && getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
+		if (!full && (media || shape)) return clash;
+		for (const node of el.childNodes) {
+			if (node.nodeType !== Node.TEXT_NODE || !node.textContent?.trim()) continue;
+			range.selectNodeContents(node);
+			if ([...range.getClientRects()].some(overlaps)) return clash;
+		}
+	}
+	return null;
 }

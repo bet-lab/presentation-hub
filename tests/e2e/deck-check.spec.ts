@@ -241,6 +241,22 @@ for (const [deck, stops] of [['demo', 9], ['pages', 11]] as const) {
 	});
 }
 
+test('긴 바닥글이 본문에 닿은 장만 넘침으로 알린다', async () => {
+	const boxes = [text('아래쪽 본문', { y: 610, height: 72 })];
+	await putDeck(content!.root, 'footer', JSON.stringify({
+		v: 1, id: 'footer', title: '공통 바닥글', canvas: { w: 1280, h: 720 }, theme: 'default',
+		pageFrame: true, footer: { text: '강의 안내 '.repeat(50), date: '겨울' },
+		segments: [
+			segment('hidden', 'free-layout', { boxes }, { pageFrame: false }),
+			segment('shown', 'free-layout', { boxes }, { source: '장별 출처' })
+		]
+	}));
+	const { report } = await check('footer');
+	expect(report.issues.filter(({ rule }) => rule === 'overflow')).toMatchObject([
+		{ segment: { number: 2 }, stop: 0, message: expect.stringContaining('바닥글이 본문과 겹칩니다') }
+	]);
+});
+
 test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적는다', async () => {
 	// 둘째 구간의 글은 첫 멈춤점에서 나타난다. 셋째 구간은 16:10으로 만들어 줄여 놓았고, 만든 비율의 아래쪽(720~800)은 안에 든다
 	await put(content!.root, 'spills', [

@@ -226,7 +226,7 @@ export type ExpandedDeckJson = {
 		readonly progress: number;
 		readonly at: number;
 		/** 그 구간의 쪽 틀: 쪽 번호(1부터)와 출처 줄(없으면 null). 쪽 틀을 그리지 않는 자리는 null 이다 */
-		readonly pageFrame: { readonly page: number | null; readonly source: string | null } | null;
+		readonly pageFrame: { readonly page: number | null; readonly source: string | null; readonly footer?: string } | null;
 	}[];
 };
 
@@ -236,7 +236,9 @@ function readPageFrame(raw: unknown): PageFrame | NoPageFrame | InvalidValue {
 	if (typeof raw !== 'object' || !('page' in raw) || !('source' in raw)) return new InvalidValue();
 	const page = raw.page === null && raw.source !== null ? null : PageNumber.parse(raw.page);
 	const source = raw.source === null ? new NoSourceLine() : SourceText.parse(raw.source);
-	return page instanceof InvalidValue || source instanceof InvalidValue ? new InvalidValue() : new PageFrame(page, source);
+	const footer = 'footer' in raw ? SourceText.parse(raw.footer) : null;
+	return page instanceof InvalidValue || source instanceof InvalidValue || footer instanceof InvalidValue
+		? new InvalidValue() : new PageFrame(page, source, footer);
 }
 
 /** 선언이 맞지 않으면 빈 목록이다. 선두나 모핑 이외의 전환에는 후보가 있을 수 없다 */

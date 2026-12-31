@@ -80,7 +80,8 @@ const bodyInPage = (): BodyClipJson | null => {
 	const foot = root.offsetHeight - probe.offsetHeight;
 	probe.remove();
 	const from = Math.ceil(box.top + head * scale);
-	const height = Math.floor(box.top + foot * scale) - from;
+	const footer = theme.shadowRoot?.querySelector('.ph-page-lines')?.getBoundingClientRect();
+	const height = Math.floor(Math.min(box.top + foot * scale, footer?.top ?? Infinity)) - from;
 	return height > 0 ? { x: Math.round(box.left), y: from, width: Math.round(box.width), height, scale: 1 / scale } : null;
 };
 

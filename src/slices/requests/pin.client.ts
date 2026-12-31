@@ -22,7 +22,7 @@ export type Picture = {
 /** 편집기가 이미 확인한 문서와 선택을 받는다. 편집 명령이나 프레임 내부의 장면은 읽지 않는다. */
 export type PinView = {
 	workspace?: string;
-	deck: { id: string; canvas: Canvas; segments: Segment[]; theme?: string; type?: object; pageFrame?: boolean };
+	deck: { id: string; canvas: Canvas; segments: Segment[]; theme?: string; type?: object; pageFrame?: boolean; footer?: object; firstPage?: number };
 	segment: Segment | null;
 	target: Position | { segment: string; progress: number } | { segment: string; t: number } | null;
 	generation: { id: string; sceneMetas: { scenes: { id: string }[] } };
@@ -148,7 +148,7 @@ export function dragPin(canvas: Canvas, box: Region, action: 'draw' | 'resize' |
 /** 현재 그림의 내용과 정지 자리다. 창의 크기나 무관한 다른 슬라이드의 편집은 포함하지 않는다. */
 export function pinPictureKey(view: PinView) {
 	const { deck, segment, workspace, generation } = view;
-	return JSON.stringify([workspace, deck.id, deck.canvas, deck.theme, deck.type, deck.pageFrame, generation.id, segment, stopOf(view)]);
+	return JSON.stringify([workspace, deck.id, deck.canvas, deck.theme, deck.type, deck.pageFrame, deck.footer, deck.firstPage, generation.id, segment, stopOf(view)]);
 }
 
 /** 커서의 선택 글을 번호로 바꾼다. 같은 물체를 거듭 가리키면 번호를 되쓰고, 다시 고르기는 글을 유지한다. */

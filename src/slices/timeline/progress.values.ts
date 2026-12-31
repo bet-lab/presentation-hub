@@ -115,8 +115,11 @@ export class PageNumber {
 	declare private readonly nominal: void;
 	private constructor(readonly value: number) {}
 
-	/** 그 자리 구간의 쪽 번호. 첫 구간이 1 이다 */
-	static of(segment: Position): PageNumber {
-		return new PageNumber(segment.index + 1);
+	static parse(raw: unknown): PageNumber | InvalidValue {
+		return typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 ? new PageNumber(raw) : new InvalidValue();
+	}
+
+	at(segment: Position): PageNumber {
+		return new PageNumber(this.value + segment.index);
 	}
 }
