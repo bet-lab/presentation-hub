@@ -30,16 +30,9 @@ type DeckPrintPorts = {
 function oneSlide(ready: Ready, wanted: Extract<Wanted, { format: 'png' }>, id: string) {
 	const { segments, sourceIndices } = ready;
 	const first = segments.indexOf(wanted.segment);
-	const at = first + wanted.beat;
-	if (first < 0 || segments[at] !== wanted.segment) {
-		return plainText(409, '발표에 포함된 슬라이드와 장면을 다시 선택해 주세요.');
-	}
 	const index = new Set(segments.slice(0, first)).size;
 	const number = (sourceIndices?.[index] ?? index) + 1;
-	return {
-		...ready, file: `${id}-${number}-${wanted.beat + 1}`,
-		request: { ...ready.request, path: { stops: segments.length, indices: [at] } }
-	};
+	return { ...ready, file: `${id}-${number}-${wanted.beat + 1}` };
 }
 
 /** 덱과 세대만 읽기 차례 안에서 고정한다. PNG는 저장본의 판이나 발표 사본을 확인하지 못하면 찍지 않는다. */
@@ -58,7 +51,7 @@ function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSig
 				return plainText(409, '덱이나 장면이 바뀌었습니다. 편집기에서 다시 확인해 주세요.');
 			}
 			const lost = missing.find(({ segment }) => segment === wanted.segment);
-			if (lost) return plainText(409, `${lost.number}번 슬라이드의 컴포넌트를 찾지 못했습니다. 편집기에서 확인해 주세요.`);
+			if (lost) return plainText(409, `${lost.number}번 슬라이드에 컴포넌트가 없습니다. 편집기에서 확인해 주세요.`);
 		}
 		const seen = wanted.format === 'pdf' ? wanted.missing : undefined;
 		// 덱 원문이 같아도 장면만 달라질 수 있다. 누락이 모두 해소되면 알릴 장이 없다.
@@ -68,9 +61,10 @@ function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSig
 		}
 		if (!opened.ok && opened.errors[0]?.rule === 'deck-empty') return plainText(409, NO_SLIDES_TO_EXPORT);
 		const prepared = await preparePdf({
-			id, generation, opened, derived, pages: wanted.format === 'pdf' ? wanted.pages : 'stop',
+			id, generation, opened, derived, pages: wanted.format === 'pdf' ? wanted.pages : wanted,
 			engine: o.engine, contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
 		});
+		if (!prepared.ok && prepared.reason === 'unknown-stop') return plainText(409, prepared.summary);
 		if (!prepared.ok) return plainText(409, wanted.format === 'png'
 			? '덱이나 테마에 문제가 있어 PNG를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.'
 			: '덱에 문제가 있어 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.');
@@ -83,7 +77,8 @@ function failed(ready: Ready, result: Failure, format: string) {
 	const place = stop === null ? null : stopPlaces(ready.segments, new Set([stop + 1]), ready.sourceIndices)[0];
 	if (!place) return plainText(409, `덱을 열지 못해 ${format}를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.`);
 	if (format === 'PNG') {
-		const why = /글꼴|woff|font/i.test(result.message) ? '테마나 글꼴을 읽지 못했습니다.'
+		const why = result.message.startsWith('장면의 버전') ? '장면의 버전이 맞지 않아 그리지 못했습니다.'
+			: /글꼴|woff|font/i.test(result.message) ? '테마나 글꼴을 읽지 못했습니다.'
 			: /그림|영상|매체|\/media\//.test(result.message) ? '그림이나 영상을 읽지 못했습니다.'
 			: /timeout|초 안에/.test(result.message) ? '제시간에 화면을 준비하지 못했습니다.' : '장면을 그리지 못했습니다.';
 		return plainText(409, `${place.label}에서 ${why} 편집기에서 확인해 주세요.`);

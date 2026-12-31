@@ -350,7 +350,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				rejected(new DeckFileProblem(Detail.of(issuesText(deck.issues)), deck.issues));
 				return;
 			}
-			const hashed = presenting && initialAt !== null ? StopIndex.parse(initialAt) : StopIndex.first();
+			const hashed = presenting ? StopIndex.parse(initialAt) : mode.onlyAt ?? StopIndex.first();
 			const at = hashed instanceof InvalidValue ? StopIndex.first() : hashed;
 			let place: RequestDesk['place'] = null;
 			if (presenting) {
@@ -475,7 +475,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				);
 				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped, dragged: lens.dragged, width: () => doc.documentElement.clientWidth - side }));
 			}
-			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first', place);
+			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), !presenting && mode.onlyAt ? 'reject' : 'first', place);
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다
 			if (presenting) rememberPlace();
 		},

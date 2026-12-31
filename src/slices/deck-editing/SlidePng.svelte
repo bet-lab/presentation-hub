@@ -20,7 +20,7 @@
 	const here = $derived(row && !row.segment.skip ? (presentPlace(view)?.scene ?? 1) - 1 : 0);
 	const options = $derived([
 		{ value: 'last', label: '마지막 모습', at: last },
-		{ value: 'here', label: '지금 보는 멈춤점', at: here }
+		{ value: 'here', label: '지금 보는 장면', at: here }
 	]);
 	const option = 'flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 has-checked:border-selected has-checked:bg-selected/5';
 
@@ -62,7 +62,7 @@
 			<Dialog.Description class="wrap-anywhere">{row ? `${row.index + 1}번 슬라이드 · ${row.title}` : '슬라이드가 바뀌었습니다. 다시 선택해 주세요.'}</Dialog.Description>
 		</Dialog.Header>
 		{#if row?.segment.skip}
-			<p class="break-keep text-warning">발표에서 제외한 슬라이드입니다. 슬라이드 메뉴에서 「다시 포함」을 선택한 뒤 받아 주세요.</p>
+			<p class="break-keep text-warning">발표에서 제외한 슬라이드입니다. 슬라이드 메뉴에서 <span class="whitespace-nowrap">「다시 포함」을</span> 선택한 뒤 받아 주세요.</p>
 		{:else if row}
 			{#if last}
 				<fieldset class="grid min-w-0 gap-2" disabled={!!taking}>

@@ -312,7 +312,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		if (typeof fresh === 'string') return placed(missingBox(frame.target, fresh), [], draw.input.props);
 		if (!(props instanceof SceneProps)) {
 			detachLinks(fresh.links);
-			return placed(unmigratedBox(frame.target, draw.segment.scene.text, props.error), [], draw.input.props);
+			return placed(unmigratedBox(frame.target, draw.segment.scene.text, props.error, timeline.segments[draw.segment.index.value]?.id), [], draw.input.props);
 		}
 		const start = (target: HTMLElement, signal: AbortSignal, input: StageInput): MountedSceneModule => media.using(signal, () =>
 			mountSceneModule(target, fresh.module, sceneInputJson(input.withProps(props)), media.resolve, (m) => sameSceneOrThrow(m, draw.segment.scene))

@@ -113,6 +113,17 @@ describe('플레이어 문서의 부트 값 계약', () => {
 		expect([typeof written, typeof presenterWritten, typeof notesHanded]).toEqual(['function', 'function', 'function']);
 	});
 
+	it('한 자리만 찍는 캡처 문서에만 첫 자리를 싣는다', async () => {
+		const doc = { generation: built, opened: await open('demo'), derived: [] };
+		for (const at of [0, 7]) {
+			const html = await playerDocument({ ...doc, mode: 'capture', captureAt: at });
+			const mode = readFrom(html, 'capture').mode;
+			expect(mode instanceof CaptureMode && mode.onlyAt?.value).toBe(at);
+		}
+		expect(bootText(await playerDocument({ ...doc, mode: 'capture' }))).not.toContain('captureAt');
+		expect(bootText(await playerDocument({ ...doc, mode: 'present', captureAt: 2 }))).not.toContain('captureAt');
+	});
+
 	it('라이브 발표 문서만 이 덱의 입력 판을 싣고 판이 없는 옛 문서도 읽는다', async () => {
 		const opened = await open('demo');
 		const doc = { generation: built, opened, derived: handed(DERIVED), presenterDeck: presenterDeck(opened) };

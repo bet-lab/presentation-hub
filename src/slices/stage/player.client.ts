@@ -322,6 +322,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,
 		sceneMode: page.sceneMode,
+		onlyVisible: o.mode instanceof CaptureMode && o.mode.onlyAt !== null,
 		advances: page.advances,
 		retries: page.retries,
 		readiness,

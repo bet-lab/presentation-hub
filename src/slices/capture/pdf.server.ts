@@ -53,7 +53,7 @@ async function shoot(page: Page, o: CapturePdfInputJson): Promise<Uint8Array> {
 type Ports = { serveMedia: ServeMedia; signal?: AbortSignal };
 
 /** PDF와 한 장의 PNG가 같은 문서와 준비 검사, 재시도, 취소를 쓴다. 논리 캔버스는 그대로 둔다. */
-async function capturePages(o: CapturePdfInputJson, ports: Ports, scale: number, take: (page: Page) => Promise<Uint8Array>) {
+async function capturePages(o: CapturePdfInputJson, ports: Ports, take: (page: Page) => Promise<Uint8Array>, onlyAt?: number) {
 	const { signal } = ports;
 	signal?.throwIfAborted();
 	const server = await startCaptureServer({ generationDir: o.generationDir, generationId: o.generationId, serveMedia: ports.serveMedia });
@@ -65,11 +65,11 @@ async function capturePages(o: CapturePdfInputJson, ports: Ports, scale: number,
 				signal?.addEventListener('abort', stop, { once: true });
 				try {
 					signal?.throwIfAborted();
-					return await takeStops(page, url, o.path, () => take(page));
+					return await takeStops(page, url, o.path, () => take(page), onlyAt);
 				} finally {
 					signal?.removeEventListener('abort', stop);
 				}
-			}), scale);
+			}), onlyAt === undefined ? 1 : 2);
 	} finally {
 		await server.close();
 	}
@@ -81,7 +81,7 @@ async function capturePages(o: CapturePdfInputJson, ports: Ports, scale: number,
  * 찍던 쪽을 닫고 그 까닭을 던진다
  */
 export async function capturePdf(o: CapturePdfInputJson, ports: Ports): Promise<CapturePdfJson> {
-	const result = await capturePages(o, ports, 1, (page) => shoot(page, o));
+	const result = await capturePages(o, ports, (page) => shoot(page, o));
 	ports.signal?.throwIfAborted();
 	if (!result.ok) return result;
 	const { shots } = result;
@@ -92,12 +92,13 @@ export async function capturePdf(o: CapturePdfInputJson, ports: Ports): Promise<
 /** 한 장을 받을 때는 빠진 장면의 안내 상자나 대체 글꼴을 원래 화면으로 내주지 않는다. */
 export async function capturePng(o: CapturePdfInputJson, ports: Ports) {
 	if (o.path?.indices.length !== 1) throw new Error('PNG로 찍을 자리는 하나여야 합니다.');
-	const result = await capturePages(o, ports, 2, async (page) => {
+	const result = await capturePages(o, ports, async (page) => {
 		const failure = await page.evaluate(() => document.querySelector<HTMLElement>('[data-capture-failure]')?.dataset.captureFailure);
 		if (failure || (await page.evaluate(missingInPage)).some(({ font }) => font !== null)) throw new Error('테마나 글꼴을 읽지 못했습니다.');
-		if (await page.evaluate(unmigratedInPage) !== null) throw new Error('이전 판의 장면을 그리지 못했습니다.');
+		const broken = await page.evaluate(unmigratedInPage, 'visible' as const);
+		if (broken) throw Object.assign(new Error('장면의 버전을 옮기지 못했습니다. ' + broken.text), { segmentId: broken.segmentId });
 		return page.screenshot({ type: 'png' });
-	});
+	}, o.path.indices[0]);
 	ports.signal?.throwIfAborted();
 	return result.ok ? { ok: true as const, png: result.shots[0] } : result;
 }

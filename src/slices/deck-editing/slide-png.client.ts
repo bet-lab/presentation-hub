@@ -30,7 +30,10 @@ export async function slidePng({ view, actions }: EditorPart, beat: number, canc
 		else {
 			status('편집본을 준비하고 있습니다.');
 			const result = await actions.presentCopy(signal);
-			if (!result.ok) return result.message === PRESENT_FAILED ? FAILED : result.message;
+			if (!result.ok) {
+				if (result.message === PRESENT_FAILED) return FAILED;
+				return result.message.replace('발표를 열지 않았습니다', 'PNG를 만들지 못했습니다').replace('발표할 덱', '편집본');
+			}
 			source = { copy: result.copy };
 		}
 		const body = JSON.stringify({ format: 'png', source, generation: generation.id, segment: segment.id, beat });

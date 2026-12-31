@@ -111,6 +111,8 @@ async function keepDocument(dir: string, id: string) {
 export async function playerDocument(o: {
 	generation: BuiltGenerationJson;
 	mode: PlayerModeJson;
+	/** 이 자리에서 바로 열고, 보이지 않는 이웃은 띄우지 않는다. */
+	captureAt?: number | undefined;
 	opened: OpenedDeckJson;
 	derived: DerivedMediaJson;
 	/** 발표 문서가 발표자 보기를 여는 주소. 없으면 싣지 않는다 */
@@ -132,7 +134,9 @@ export async function playerDocument(o: {
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
 	const screen = o.mode === 'present' && o.input === undefined && opened.ok && o.presenterDeck
 		? workspaceScreen(manifest.id, opened.deck, o.presenterDeck, derived) : undefined;
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests, screen));
+	const boot = playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests, screen);
+	if (boot.mode === 'capture' && 'deck' in boot && o.captureAt !== undefined) boot.captureAt = o.captureAt;
+	return withBoot(html, manifest.id, boot);
 }
 
 /**

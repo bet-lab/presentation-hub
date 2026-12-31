@@ -29,14 +29,15 @@ type Failure = { ok: false; stop: number | null; segmentId?: string; message: st
 type Taken<T> = { ok: true; shots: T[] } | Failure;
 
 /**
- * 처음 연 자리의 준비 실패도 첫 자리로 센다. 덱 자체를 열지 못한 경우만 자리가 없다.
+ * 처음 연 자리의 준비 실패는 그 자리로 센다. 한 장의 PNG만 고른 자리에서 바로 연다. 덱 자체를 열지 못한 경우만 자리가 없다.
  * 지정한 경로가 없으면 모든 자리를 차례로 찍는다. 요청과 페이지 오류는 촬영이 끝난 뒤에도 확인한다.
  */
 export async function takeStops<T>(
 	page: Page,
 	url: string,
 	path: { stops: number; indices: readonly number[] } | null,
-	shoot: (at: number, step: number) => Promise<T>
+	shoot: (at: number, step: number) => Promise<T>,
+	openedAt = 0
 ): Promise<Taken<T>> {
 	const problems: string[] = [];
 	watchPage(page, problems);
@@ -48,26 +49,26 @@ export async function takeStops<T>(
 	try {
 		// load 이벤트는 그림 등도 기다린다. 플레이어 모듈이 실행되면 준비·그림 대기를 직접 시작한다.
 		await page.goto(url, { waitUntil: 'domcontentloaded' });
-		at = 0;
-		// 첫 자리의 준비와 촬영에도 한 번의 한도만 준다. 다시 seek(0)을 하더라도 시간을 새로 세지 않는다.
+		at = openedAt;
+		// 처음 연 자리의 준비와 촬영에도 한 번의 한도만 준다.
 		const firstDeadline = performance.now() + STOP_LIMIT;
 		const remaining = () => Math.max(0, firstDeadline - performance.now());
 		const count = await within(page.evaluate(settleInPage, null), STOP_LIMIT, timeout);
 		if (typeof count !== 'number') {
 			segmentId = count.segmentId;
-			return failed(count.message.startsWith('ready-') ? 0 : null, count.message);
+			return failed(count.message.startsWith('ready-') ? openedAt : null, count.message);
 		}
 		if (path !== null && count !== path.stops) return failed(null, `덱의 정지 자리가 ${path.stops}개가 아니다: ${count}개`);
 		const indices = path?.indices ?? Array.from({ length: count }, (_, i) => i);
 		// 건너뛰는 문서도 처음 연 화면의 매체 오류를 그 자리에 남긴 뒤 이동한다.
-		if (indices.length > 0 && indices[0] !== 0) {
+		if (indices.length > 0 && indices[0] !== openedAt) {
 			problems.push(...await within(mediaProblems(page), remaining(), timeout));
-			if (problems.length > 0) return failed(0, problems[0] ?? '');
+			if (problems.length > 0) return failed(openedAt, problems[0] ?? '');
 		}
 		const shots: T[] = [];
 		const capture = async (index: number, step: number): Promise<T> => {
 			// 장면 검사의 첫 기준은 문서를 처음 연 화면이다. 같은 자리를 다시 그리면 첫 mount의 결함을 놓친다.
-			if (path === null || step !== 0 || index !== 0) {
+			if (path === null || step !== 0 || index !== openedAt) {
 				const settled = await page.evaluate(settleInPage, index);
 				if (typeof settled !== 'number') {
 					segmentId = settled.segmentId;
@@ -80,12 +81,13 @@ export async function takeStops<T>(
 		};
 		for (const index of indices) {
 			at = index;
-			const limit = shots.length === 0 && index === 0 ? remaining() : STOP_LIMIT;
+			const limit = shots.length === 0 && index === openedAt ? remaining() : STOP_LIMIT;
 			shots.push(await within(capture(index, shots.length), limit, timeout));
 			if (problems.length > 0) return failed(index, problems[0] ?? '');
 		}
 		return { ok: true, shots };
 	} catch (error) {
+		if (error instanceof Error && 'segmentId' in error && typeof error.segmentId === 'string') segmentId = error.segmentId;
 		return failed(at, error instanceof Error ? error.message : String(error));
 	}
 }

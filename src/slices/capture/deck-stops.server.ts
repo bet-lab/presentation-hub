@@ -23,9 +23,13 @@ export const missingInPage = (): MissingJson[] => {
 };
 
 /** 옮기지 못한 구간에 무대가 놓는 상자(stage 의 unmigratedBox). 제목 줄과 까닭 줄을 잇는다 */
-export const unmigratedInPage = (): string | null => {
-	const box = document.querySelector('[data-unmigrated-scene]');
-	return box && [...box.querySelectorAll('p')].map((line) => line.textContent).join('. ');
+export const unmigratedInPage = (scope: 'visible' | 'all') => {
+	const boxes = document.querySelectorAll<HTMLElement>('[data-unmigrated-scene]');
+	const box = [...boxes].find((item) => scope === 'all' || item.checkVisibility({ opacityProperty: true }));
+	return box ? {
+		segmentId: box.dataset.unmigratedSegment,
+		text: [...box.querySelectorAll('p')].map((line) => line.textContent).join('. ')
+	} : null;
 };
 
 /** 본문을 찍는 한도. 준비를 마친 화면이라 바로 찍힌다 */
@@ -63,9 +67,9 @@ export async function captureDeckStops(
 				const drawn: DeckStopJson[] = [];
 				const result = await withPage(o.canvas, (page) =>
 					takeStops(page, urls[document] ?? '', { stops: o.stops, indices }, async (at) => {
-						const unmigrated = await page.evaluate(unmigratedInPage);
+						const unmigrated = await page.evaluate(unmigratedInPage, 'all' as const);
 						if (unmigrated !== null) {
-							drawn.push({ at, ok: true, findings: [], missing: [], unmigrated });
+							drawn.push({ at, ok: true, findings: [], missing: [], unmigrated: unmigrated.text });
 							return;
 						}
 						const findings = await page.evaluate(ports.inspect, { ...o.canvas, quote: true });

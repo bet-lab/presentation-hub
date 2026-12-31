@@ -3,6 +3,8 @@ import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { PNG } from 'pngjs';
+import { withCaptureBrowser } from '../../src/platform/capture-browser.server.ts';
+import { unmigratedInPage } from '../../src/slices/capture/deck-stops.server.ts';
 import { contentRepo, gitIn, type ContentRepo } from '../helpers/content-repo.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -17,9 +19,18 @@ test.beforeAll(async () => {
 	await putDeck(content.root, 'paper', deckJson({ id: 'paper', title: '수정', segments: [
 		{ ...title, skip: true, id: 'skip' }, { ...title, notes: '화면에 보이지 않는 글' }
 	] }));
-	await putDeck(content.root, 'lost', deckJson({ id: 'lost', title: '그림', segments: [{
+	const lost = {
 		...title, scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + '0'.repeat(64), caption: '생명 게임', fit: 'fill' }
-	}] }));
+	};
+	const old = { ...title, scene: 'chart', sceneVersion: 99, props: { title: '관측', form: 'bar', categories: ['봄', '여름'], series: [], values: [[13, 24]] } };
+	for (const [id, broken] of [['lost', lost], ['old', old]] as const) {
+		await putDeck(content.root, id, deckJson({ id, title: '그림', segments: [
+			broken, { ...title, id: 'second' }, { ...title, id: 'third' }, { ...title, id: 'fourth' }
+		] }));
+		await putDeck(content.root, id + '-next', deckJson({ id: id + '-next', title: '그림', segments: [
+			{ ...title, id: 'first' }, { ...title, id: 'second' }, broken
+		] }));
+	}
 	await content.git('add', 'decks');
 	await content.git('commit', '-qm', '제외한 슬라이드');
 	const draft = await content.addWorktree('draft', 'draft');
@@ -60,7 +71,7 @@ test('라이브에서 중간과 마지막 장면을 각각 두 배로 찍는다'
 	await page.locator('[data-editor-list] [data-stop="1"]').click();
 	await show(page, 'board-rules');
 	await expect(dialog(page)).toContainText('2560 × 1440');
-	await dialog(page).getByLabel(/지금 보는 멈춤점/).check();
+	await dialog(page).getByLabel(/지금 보는 장면/).check();
 	const middle = await download(page, 'demo-1-2.png');
 	await show(page, 'board-rules');
 	await expect(dialog(page).getByLabel(/마지막 모습/)).toBeChecked();
@@ -104,6 +115,16 @@ test('제외한 장은 막고, 저장하지 않은 글을 사본으로 찍는다
 	await page.route('**/api/decks/paper/present', (route) => route.fulfill({ status: 201, json: { copy: '0'.repeat(64) } }), { times: 1 });
 	await dialog(page).getByRole('button', { name: '받기' }).click();
 	await expect(dialog(page).getByRole('alert')).toContainText('편집본을 열 수 없습니다');
+	await page.route('**/api/decks/paper/present', (route) => route.fulfill({
+		status: 422, json: { message: '그림이나 영상을 읽지 못해 발표를 열지 않았습니다. 파일의 형식을 확인해 주세요.' }
+	}), { times: 1 });
+	await dialog(page).getByRole('button', { name: '다시 시도' }).click();
+	await expect(dialog(page).getByRole('alert')).toHaveText('그림이나 영상을 읽지 못해 PNG를 만들지 못했습니다. 파일의 형식을 확인해 주세요.');
+	await page.route('**/api/decks/paper/present', (route) => route.fulfill({
+		status: 500, json: { message: '발표할 덱을 준비하지 못했습니다. 다시 시도해 주세요.' }
+	}), { times: 1 });
+	await dialog(page).getByRole('button', { name: '다시 시도' }).click();
+	await expect(dialog(page).getByRole('alert')).toHaveText('편집본을 준비하지 못했습니다. 다시 시도해 주세요.');
 	const edited = await download(page, 'paper-2-1.png', '다시 시도');
 	expect(edited.data.equals(saved.data)).toBe(false);
 	expect(await readFile(file, 'utf8')).toBe(before);
@@ -159,4 +180,55 @@ test('깨진 글꼴 파일을 대신 그린 화면은 주지 않고 복구한 �
 		await rename(font + '.original', font);
 	}
 	await download(page, 'paper-2-1.png', '다시 시도');
+});
+
+async function exportFrom(page: Page, id: string) {
+	const base = hub.url + '/decks/' + id;
+	const generation = (await (await page.request.get(base + '/capture')).text()).match(/\/g\/([a-f0-9]{16})\//)?.[1];
+	const tag = (await page.request.get(hub.url + '/api/decks/' + id)).headers().etag;
+	expect(generation).toBeTruthy();
+	return (segment: string, beat = 0) => page.request.post(base + '/export', {
+		data: { format: 'png', generation, source: { tag }, segment, beat }
+	});
+}
+
+for (const [id, reason] of [['lost', '그림이나 영상'], ['old', '버전']] as const) {
+	test(`다른 장의 ${reason} 문제는 건너뛰고 그 장을 골랐을 때만 번호와 까닭을 알린다`, async ({ page }) => {
+		const first = await exportFrom(page, id);
+		expect((await first('fourth')).status()).toBe(200);
+		const next = await exportFrom(page, id + '-next');
+		expect((await next('second')).status()).toBe(200);
+		const failed = await next('title');
+		expect(failed.status()).toBe(409);
+		expect(failed.headers()['content-disposition']).toBeUndefined();
+		expect(await failed.text()).toMatch(new RegExp('3번 슬라이드.*' + reason));
+	});
+}
+
+test('버전을 옮기지 못한 안내 상자가 보일 때만 해당 슬라이드의 id를 받는다', async ({ page }) => {
+	await page.goto(hub.url + '/decks/old-next/capture');
+	await page.evaluate(async () => { await window.__deck.ready(); await window.__deck.seek(1); await window.__deck.ready(); });
+	const all = await page.evaluate(unmigratedInPage, 'all' as const);
+	expect(all?.segmentId).toBe('title');
+	expect(await page.evaluate(unmigratedInPage, 'visible' as const)).toBeNull();
+	await page.evaluate(async () => { await window.__deck.seek(2); await window.__deck.ready(); });
+	expect(await page.evaluate(unmigratedInPage, 'visible' as const)).toEqual(all);
+});
+
+test('여러 장면과 이어 가기에서 바로 연 그림은 처음부터 넘긴 그림과 화소가 같다', async ({ page }) => {
+	const png = await exportFrom(page, 'demo');
+	await withCaptureBrowser('chromium', (withPage) => withPage({ w: 1280, h: 720 }, async (screen) => {
+		await screen.goto(hub.url + '/decks/demo/capture');
+		await screen.evaluate(() => window.__deck.ready());
+		// 첫 장의 중간 장면, 같은 part로 이어 가는 넷째 장의 첫 장면과 중간 장면.
+		for (let at = 1; at <= 7; at++) {
+			await screen.evaluate(async (index) => { await window.__deck.seek(index); await window.__deck.ready(); }, at);
+			if (at !== 1 && at !== 6 && at !== 7) continue;
+			const reference = PNG.sync.read(await screen.screenshot());
+			const result = at === 1 ? await png('board-rules', 1) : await png('board-life', at - 6);
+			expect(result.status()).toBe(200);
+			const direct = PNG.sync.read(await result.body());
+			expect(direct.data.equals(reference.data), String(at)).toBe(true);
+		}
+	}), 2);
 });
