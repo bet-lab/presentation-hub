@@ -23,6 +23,8 @@ export type EditorSnapshot = {
 	view: EditorView | null;
 	save: DeckSaveState;
 	savedAt?: number;
+	/** 이 탭이 마지막으로 저장한 판. 바깥에서 읽어 온 판과 구별한다. */
+	savedHere?: string;
 	canUndo: boolean;
 	canRedo: boolean;
 	drafting: boolean;
@@ -72,6 +74,7 @@ export function createEditorSession(options: Options) {
 	/** 마지막으로 저장을 마친 덱. 그 뒤에 고친 것을 보내는 동안에도 남는다 */
 	let stored: DeckJson | null = null;
 	let savedAt: number | undefined;
+	let savedHere: string | undefined;
 	/** 보고 있는 지난 판. history와 저장은 그대로 지금 판이다 */
 	let peeked: (Peek & { warnings: DeckIssueJson[] }) | null = null;
 	let target: PreviewTargetJson | null = null;
@@ -133,7 +136,7 @@ export function createEditorSession(options: Options) {
 
 	const saving = createDeckSave({
 		id, workspace, request: sceneMedia.request, format: formatDeck,
-		onSaved() { savedAt = Date.now(); },
+		onSaved(tag) { savedAt = Date.now(); savedHere = tag; },
 		parse(text) {
 			const read = openDeckText({ id, text }, generation.sceneMetas);
 			return read.ok ? read.deck : null;
@@ -219,7 +222,7 @@ export function createEditorSession(options: Options) {
 	function publish() {
 		if (closed) return;
 		options.publish({
-			view: history ? current() : null, save, savedAt,
+			view: history ? current() : null, save, savedAt, savedHere,
 			canUndo: save.writable && !peeked && !!last('past'), canRedo: save.writable && !peeked && !!last('future'),
 			drafting: drafts.size > 0
 		});

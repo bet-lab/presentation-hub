@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { targetIn } from './editor-position.client.ts';
 import { applyEdit, type EditJson } from './edit.client.ts';
 import type { EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
@@ -106,6 +107,20 @@ describe('목록과 편집기의 경계', () => {
 		const part = setup();
 		expect(drop(part, lift, 2)).toBe(true);
 		expect(part.view.deck.segments[2]?.scene).toBe('text');
+	});
+
+	it('제외된 장과 첫 발표 장에서는 목록의 전환과 전환 위치를 함께 거둔다', () => {
+		const { view } = setup();
+		const [first, next] = view.deck.segments;
+		const turn = { segment: next.id, t: 0.5 };
+		for (const row of [first, next]) {
+			row.skip = true;
+			expect(entrance(view, next).visible).toBe(false);
+			expect(targetIn(view.deck, turn)).toEqual({ segment: next.id, beat: 0 });
+			delete row.skip;
+			expect(entrance(view, next).visible).toBe(true);
+			expect(targetIn(view.deck, turn)).toEqual(turn);
+		}
 	});
 
 	it('지금 세대의 전환 경고만 표시한다', () => {

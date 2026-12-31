@@ -27,6 +27,7 @@ const operations: EditJson[] = [
 	{ kind: 'move', ids: ['b'], index: 0 },
 	{ kind: 'duplicate', index: 0, ids: ['copy'], parts: [], clip },
 	{ kind: 'remove', ids: ['a'] },
+	{ kind: 'setSkip', ids: ['b', 'a'], skip: true },
 	{ kind: 'split', id: 'a', at: 0.3, newId: 'c' },
 	{ kind: 'unlinkPart', id: 'b' },
 	{ kind: 'setProps', id: 'a', props: { title: '다른' } },
@@ -47,6 +48,14 @@ const accept = <T extends { ok: true } | { ok: false; errors: unknown }>(result:
 	if (!isSuccess(result)) throw new Error(JSON.stringify(result));
 	return result;
 };
+
+it('이어진 두 장 중 고른 장만 제외하고 섞인 두 장을 다시 포함하면 원문이 된다', () => {
+	const alone = accept(applyEdit(deck, { kind: 'setSkip', ids: ['a'], skip: true }, scenes)).deck;
+	expect(alone.segments).toStrictEqual([{ ...first, skip: true }, second]);
+	const both = accept(applyEdit(alone, { kind: 'setSkip', ids: ['a', 'b'], skip: null }, scenes));
+	expect(both.deck).toStrictEqual(deck);
+	expect(accept(applyEdit(both.deck, both.inverse, scenes)).deck).toStrictEqual(alone);
+});
 
 it('모양을 바꿔도 구역과 링크, 강조는 그대로 둔다', () => {
 	const additions = {
@@ -182,6 +191,9 @@ describe('거절과 이력', () => {
 		[{ kind: 'setEnters', items: [{ id: 'b', enter: null }, { id: 'b', enter: null }] }, '/ids'],
 		[{ kind: 'setEnters', items: [{ id: 'gone', enter: null }] }, '/id'],
 		[{ kind: 'setEnters', items: [] }, '/items'],
+		[{ kind: 'setSkip', ids: [], skip: true }, '/ids'],
+		[{ kind: 'setSkip', ids: ['a', 'a'], skip: true }, '/ids'],
+		[{ kind: 'setSkip', ids: ['a', 'gone'], skip: null }, '/id'],
 		[{ kind: 'setNotes', id: 'gone', notes: null }, '/id'],
 		[{ kind: 'setFrame', id: 'b', source: '  ' }, '/segments/0/source'],
 		[{ kind: 'setDeck', title: '  ' }, '/title']

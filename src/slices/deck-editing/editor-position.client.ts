@@ -1,5 +1,5 @@
 // 주소에는 구간과 멈춤점만 남긴다. 두 자리 사이를 훑은 값과 전환은 이 탭의 선택이다.
-import type { DeckJson } from './format.wire.ts';
+import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { EditorPosition } from './editor.client.ts';
 import type { PreviewTargetJson } from './preview.client.ts';
 
@@ -15,6 +15,13 @@ export function sameTarget(a: Target, b: Target) {
 	if ('beat' in a) return 'beat' in b && a.beat === b.beat;
 	if ('progress' in a) return 'progress' in b && a.progress === b.progress;
 	return 't' in b && a.t === b.t;
+}
+
+/** 전환은 발표 순서에서 앞 장이 있는 슬라이드만 볼 수 있다. */
+export function noEntrance(deck: DeckJson, segment: SegmentJson) {
+	if (segment.skip) return '발표에서 제외';
+	if (deck.segments[0]?.id === segment.id) return '첫 슬라이드';
+	return deck.segments.find((row) => !row.skip)?.id === segment.id ? '첫 발표 슬라이드' : '';
 }
 
 /** 지운 구간은 그 자리에 온 이웃, 맨 끝이면 바로 앞 구간을 연다. */
@@ -34,7 +41,7 @@ export function targetIn(deck: DeckJson, wanted: Target, fallback = 0): Target {
 		const [from, to] = found.range ?? [0, 1];
 		return { segment, progress: Math.min(to, Math.max(from, wanted.progress)) };
 	}
-	if ('t' in wanted && index > 0 && Number.isFinite(wanted.t)) {
+	if ('t' in wanted && !noEntrance(deck, found) && Number.isFinite(wanted.t)) {
 		return { segment, t: Math.min(1, Math.max(0, wanted.t)) };
 	}
 	return { segment, beat: 0 };

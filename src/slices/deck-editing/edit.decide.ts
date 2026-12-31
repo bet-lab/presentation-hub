@@ -4,7 +4,7 @@ import { KeptTake, PartSegment, StandaloneSegment, Unset, type Segment, type Seg
 import {
 	CannotSplit, Changed, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
 	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
-	SetFrame, SetNotes, SetProps, SetRange, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
+	SetFrame, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields } from './edit.values.ts';
 import { Position } from './progress.values.ts';
@@ -191,6 +191,13 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 		if (op instanceof Remove) return changed(rest);
 		if (op.at.index > rest.length) return new OutsideDeck();
 		return changed(rest.toSpliced(op.at.index, 0, ...picked));
+	}
+
+	if (op instanceof SetSkip) {
+		const picked = chosen(deck, op.ids);
+		if (!Array.isArray(picked)) return picked;
+		for (const [{ original }, at] of picked) rows[at.index] = original.with(op.change);
+		return changed(rows);
 	}
 
 	if (op instanceof SetEnters) {

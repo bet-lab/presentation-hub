@@ -83,9 +83,9 @@
 				<Table.Row class={ROW} data-testid="deck-row" data-deck-id={deck.id}>
 					<Table.Cell class="{CELL} {FIRST} py-1.5 whitespace-normal [@media(hover:none)]:pt-3">
 						<DeckEditLink {deck} {workspace} />
-						{#if bake || !some}
-							<div class="mt-0.5 flex min-w-0 items-baseline justify-between gap-2 text-2xs text-muted-foreground">
-								{#if deck.excluded}<span>발표 {deck.segmentCount}장 · 제외 {deck.excluded}장</span>{/if}
+						{#if deck.excluded || bake || !some}
+							<div class={['mt-0.5 flex min-w-0 items-baseline justify-between gap-x-2 text-2xs text-muted-foreground', deck.excluded && 'flex-wrap break-keep']}>
+								{#if deck.excluded}<span class={some ? '' : 'basis-full'}>발표 {deck.segmentCount}장 · {deck.excluded}장 제외</span>{/if}
 								{#if bake}<BakeStatus id={deck.id} {workspace} {name} {bake} />
 								{:else if !deck.excluded && deck.segmentCount === 0}<span>슬라이드가 없습니다</span>{/if}
 								{#if !some && deck.edited !== undefined}<EditedAt at={deck.edited} />{/if}

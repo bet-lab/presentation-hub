@@ -33,6 +33,7 @@ export type EditJson =
 	/** redraw는 붙이는 덱과 비율이 달라 만든 비율을 새로 적는 구간을 덱의 비율로 다시 그린다 */
 	| { kind: 'duplicate'; index: number; ids: string[]; parts: string[]; clip: ClipJson; redraw?: true }
 	| { kind: 'remove'; ids: string[] }
+	| { kind: 'setSkip'; ids: string[]; skip: true | null }
 	| { kind: 'unlinkPart'; id: string }
 	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
 	/** follow는 고친 내용을 함께 적을 버전이다. own은 list로 끼운 항목이 갖고 온 값이고, 끼운 뒤의 번호로 적는다 */

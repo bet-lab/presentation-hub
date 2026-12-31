@@ -52,7 +52,7 @@
 	let known = untrack(() => entrance(view, row.segment));
 	const entry = $derived.by(() => {
 		const next = entrance(view, row.segment);
-		if (!view.preview?.pending || next.kind !== known.kind) known = next;
+		if (!view.preview?.pending || next.kind !== known.kind || next.visible !== known.visible) known = next;
 		return known;
 	});
 	const entering = $derived(selected && !!view.target && 't' in view.target);

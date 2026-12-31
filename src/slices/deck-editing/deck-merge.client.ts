@@ -123,6 +123,18 @@ export function compareDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
 	return { was, here, there, groups, overlaps, canvas, fonts, moved: new Set(moved), gone, order, arrange };
 }
 
+/** 자동 합치기와 충돌 창 모두 같은 제외 상태에서 내용과 묶음을 비교한다. */
+export function compareForMerge(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
+	// 제외 여부는 모습과 독립이다. 세 판 모두에 남은 구간만 먼저 같은 값으로 맞춘다.
+	const [before, local, outside] = [base, mine, theirs].map(rowsOf);
+	const align = (deck: DeckJson) => ({ ...deck, segments: deck.segments.map((row) => {
+		const a = before.get(row.id), b = local.get(row.id), c = outside.get(row.id);
+		if (!a || !b || !c || (a.skip === b.skip && b.skip === c.skip)) return row;
+		return { ...row, skip: pick(a.skip, b.skip, c.skip)?.value };
+	}) });
+	return compareDecks(align(base), align(mine), align(theirs));
+}
+
 /** 겹치지 않으면 합친 덱, 사람이 골라야 하면 null이다. 덱 검사는 부르는 쪽이 한다 */
 export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): DeckJson | null {
 	const keys = [...new Set([base, mine, theirs].flatMap((deck) => Object.keys(deck)))].filter((key) => key !== 'segments');
@@ -133,17 +145,7 @@ export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): De
 		settings.push([key, found.value]);
 	}
 
-	// 제외 여부는 모습과 독립이다. 세 판 모두에 남은 구간만 먼저 같은 값으로 맞춘다.
-	const [before, local, outside] = [base, mine, theirs].map(rowsOf);
-	const align = (deck: DeckJson) => ({ ...deck, segments: deck.segments.map((row) => {
-		const a = before.get(row.id), b = local.get(row.id), c = outside.get(row.id);
-		if (!a || !b || !c || (a.skip === b.skip && b.skip === c.skip)) return row;
-		return { ...row, skip: pick(a.skip, b.skip, c.skip)?.value };
-	}) });
-	mine = align(mine);
-	theirs = align(theirs);
-	base = align(base);
-	const { was, here, there, groups, overlaps, canvas, fonts, arrange } = compareDecks(base, mine, theirs);
+	const { was, here, there, groups, overlaps, canvas, fonts, arrange } = compareForMerge(base, mine, theirs);
 	if (canvas || fonts || groups.some(overlaps)) return null;
 	const contents = new Map<string, SegmentJson>();
 	for (const id of new Set([...was.keys(), ...here.keys(), ...there.keys()])) {

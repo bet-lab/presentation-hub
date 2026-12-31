@@ -2,7 +2,7 @@
 
 ## Write keys in this order
 
-A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `language`, `sections`, `runs`, `footer`, `firstPage`, `section`, `links` and `marks` without adding them yet. Never add `skip`. Preserve unfamiliar transitions when editing an existing file.
+A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `language`, `sections`, `runs`, `footer`, `firstPage`, `section`, `links` and `marks` without adding them yet. Preserve unfamiliar transitions when editing an existing file.
 
 Keep existing `marks` as written. Each points to a field by `at` and its exact nonblank `text`, including surrounding spaces. Count matches from the left, including overlaps. In `1000`, `00` occurs twice. The second match has `nth: 2`. Omit `nth` for the first match and use an integer from 2 for later ones. Keep `bold: true`, `accent: true`, or both. Keep overlapping and unmatched marks. The same field, text and occurrence may appear only once. Do not add marks or write character offsets.
 
@@ -38,6 +38,7 @@ Keep existing `marks` as written. Each points to a field by `at` and its exact n
 | `pageFrame`? | Only `false` is valid here. It hides both overlays on this segment. |
 | `canvas`? | Shape this segment was made for, `{ "w": 1280, "h": 720 }` or `{ "w": 1280, "h": 800 }`, with an optional `"fit": "redraw"` |
 | `adjust`? | Values laid over single elements. See [Override type and layout](#override-type-and-layout). |
+| `skip`? | Only `true` is valid. Write it after `section` if present and before `take` and `takes`. It excludes every stop from presentations, exports and new finals across all versions. Remove it to include the slide. |
 
 **Beat**
 

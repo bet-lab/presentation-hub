@@ -270,3 +270,68 @@ test('저장본으로 발표하던 덱의 이름을 바꾸면 재개 주소는 �
 	await notes.keyboard.press('ArrowRight');
 	await expect(page).toHaveURL(after + hash.replace('&at=2', '&at=3'));
 });
+
+for (const include of [true, false]) {
+	test((include ? '다시 포함한 뒤 발표 준비' : '제외한 뒤 여기부터') + '를 열어 둔 채 이 탭의 저장이 끝나면 새 저장본으로 시작한다', async ({ page, site }) => {
+		await open(page, site, talk);
+		const change = async (id: string, name: string) => {
+			await page.locator('[data-segment-id="' + id + '"]').click({ button: 'right' });
+			await page.getByRole('menuitem', { name, exact: true }).click();
+		};
+		const status = page.locator('[data-save-status]');
+		if (include) {
+			await page.locator('[data-segment-id="a"]').click();
+			await page.locator('[data-segment-id="b"]').click({ modifiers: ['Shift'] });
+			await change('b', '발표·내보내기에서 제외');
+			await expect(status).toHaveText('저장됨', wait);
+			await expect(page.locator('[data-present-count]')).toHaveText('발표 0장 · 2장 제외');
+		}
+		const release = Promise.withResolvers<void>();
+		await page.route(file, async (route) => {
+			if (route.request().method() === 'PUT') await release.promise;
+			await route.continue();
+		});
+		const prep = setup(page);
+		try {
+			await page.locator('[data-segment-id="a"]').click();
+			await change('a', include ? '다시 포함' : '발표·내보내기에서 제외');
+			await button(page, include ? '발표 준비' : '슬라이드 쇼 · 여기부터 (새 탭)').click();
+			if (include) await expect(prep.getByRole('alert')).toContainText('모든 슬라이드가 제외', wait);
+			else {
+				await expect(prep).toContainText('다음 슬라이드 「저장한 문구」');
+				await expect(prep.getByRole('radio', { name: /마지막 저장본/ })).toHaveAccessibleName(/책/, wait);
+			}
+		} finally {
+			release.resolve();
+		}
+		await expect(status).toHaveText('저장됨', wait);
+		await expect(button(prep, '저장본으로 발표')).toBeEnabled();
+		await expect(prep.getByRole('alert')).toHaveCount(0);
+		await expect(prep).toContainText('발표 1장 · 1장 제외');
+		if (!include) await expect(prep).toContainText('다음 슬라이드 「저장한 문구」');
+		const stage = await launch(page, '저장본으로 발표');
+		await expect(slide(stage)).toHaveText(include ? '처음' : '저장한 문구', wait);
+	});
+}
+
+test('발표 준비를 열어 둔 동안 다른 곳에서 다시 포함하면 바뀐 저장본을 직접 확인한다', async ({ page, site }) => {
+	await open(page, site, talk);
+	const api = site.url + '/api/decks/talk';
+	const before = await page.request.get(api);
+	const hidden = await page.request.put(api, {
+		headers: { origin: site.url, 'if-match': before.headers().etag, 'x-deck-operations': 'setSkip' },
+		data: { ...talk, segments: talk.segments.map((row) => ({ ...row, skip: true })) }
+	});
+	expect(hidden.status()).toBe(204);
+	await expect(page.locator('[data-present-count]')).toHaveText('발표 0장 · 2장 제외', wait);
+	await button(page, '발표 준비').click();
+	const prep = setup(page);
+	await expect(prep.getByRole('alert')).toContainText('모든 슬라이드가 제외', wait);
+	const restored = await page.request.put(api, {
+		headers: { origin: site.url, 'if-match': hidden.headers().etag, 'x-deck-operations': 'setSkip' }, data: talk
+	});
+	expect(restored.status()).toBe(204);
+	await expect(prep.getByRole('alert')).toContainText('저장본이 바뀌었습니다. 내용을 다시 확인하세요.', wait);
+	await button(prep, '저장본 다시 확인').click();
+	await expect(button(prep, '저장본으로 발표')).toBeEnabled();
+});

@@ -1,6 +1,6 @@
 /** 편집 중 갈라진 세 판에서 사람이 고를 구간과 덱 설정을 찾는다. */
 import { settingName } from './deck-difference.wire.ts';
-import { compareDecks, connected, pick } from './deck-merge.client.ts';
+import { compareForMerge, connected, pick } from './deck-merge.client.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { kept, labelOf, lookOf, usedId, useTakes, type TakeCode } from './takes.client.ts';
@@ -111,7 +111,7 @@ function settingValue(deck: DeckJson, key: string) {
 export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, code: TakeCode): MergePlan {
 	const decks = [base, mine, theirs];
 	if (decks.some((deck) => deck.id !== base.id || deck.v !== base.v)) return blocked('서로 다른 덱은 합칠 수 없습니다.');
-	const { was, here, there, groups, overlaps, canvas, fonts, moved, gone, order, arrange } = compareDecks(base, mine, theirs);
+	const { was, here, there, groups, overlaps, canvas, fonts, moved, gone, order, arrange } = compareForMerge(base, mine, theirs);
 	if (canvas) return blocked('화면 비율과 슬라이드가 서로 다른 곳에서 바뀌어 합칠 수 없습니다.');
 	if (fonts) return blocked('테마와 덱 전체 글자가 서로 다른 곳에서 바뀌어 합칠 수 없습니다.');
 	if (gone) return blocked('한쪽에서 옮긴 슬라이드를 다른 쪽에서 삭제해 자리를 정할 수 없습니다.');

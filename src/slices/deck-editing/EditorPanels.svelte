@@ -33,6 +33,8 @@
 		overview: Snippet<[stacked: boolean]> | null;
 	} = $props();
 
+	let setup: ReturnType<typeof PresentSetup>;
+	export function fromHere() { setup.fromHere(); }
 	const Keeper = editorFinals();
 	let width = $state(0);
 	/** 머리줄의 높이. 폭에 따라 여러 줄이 된다 */
@@ -164,7 +166,7 @@
 		{/if}
 		<!-- 첫 버전을 만들 때 ‘버전 고르기’가 생겨도 발표 단추와 아래 슬라이드 목록이 밀리지 않게 한 줄로 묶는다. -->
 		<div class={width < 544 ? 'flex w-full flex-wrap items-center justify-end gap-1' : 'contents'}>
-			<PresentSetup {snapshot} {actions} {pause} />
+			<PresentSetup bind:this={setup} {snapshot} {actions} {pause} />
 			<Button class="gap-1 px-2"
 				aria-label="슬라이드 쇼 · 여기부터 (새 탭)" title="이 장면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
 				disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}><Play aria-hidden="true" />슬라이드 쇼<span class="max-lg:hidden"> · 여기부터</span></Button>

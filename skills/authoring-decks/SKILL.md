@@ -9,7 +9,7 @@ Edit `decks/<id>/deck.json` in the content checkout, or edit the deck in the hub
 
 To study the colors, typography or layout of another presentation, use `ref:deck` in the `presentation-hub-collecting-references` skill. Compare the measurements with the corresponding page images.
 
-Preserve any existing segment-level `"skip": true` when editing a deck. Do not add or toggle this field yet. All hubs sharing a checkout must support exclusion from presentations and exports before authors can use it. A skipped slide still owns its notes, versions and media.
+Before writing `skip`, verify that every hub sharing the content supports exclusion from presentations and exports. To exclude a slide, set `"skip": true` on its segment. Remove the key to include it again. All versions share this setting. Keep the slide in place with its notes, transitions and media. An editor can still preview it. If every slide is excluded, the deck can be saved but cannot be presented, exported or archived as a new final.
 
 ## Choose a checkout
 
