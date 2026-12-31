@@ -564,7 +564,7 @@
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
 	<ThemeToolbar bind:height={toolbarHeight} bind:toolbarElement {selection} {themes} {directory} {decks} {duplicateDecks} {deck} set={params.get('set') ?? ''} {pair} {detail} {large} {total} {stop} {places}
 		usable={!deck && !!catalog?.deckWritable && decks.length > 0} canFind={themes.length > 1} {finding} bind:findButton
-		status={copied} {update} {choose} {jump} {close} {toggleFind} {copyButton} />
+		status={copied} {update} {choose} {jump} {close} {toggleFind} {copyButton} {options} />
 	{#if large && finding && themes.length > 1}
 		<div
 			bind:this={findBar}
@@ -576,7 +576,7 @@
 				onSelect={(id) => void findTheme(id)} onEscapeEmpty={() => void toggleFind()} />
 		</div>
 	{/if}
-	<div class="space-y-4 p-page">
+	<div class="space-y-4 p-page max-sm:space-y-3 max-sm:pt-2">
 	{#if !large && (themes.length > 1 || deck)}
 		<div class="flex flex-wrap items-center gap-2" data-theme-find>
 			{#snippet compareTarget()}
@@ -630,7 +630,7 @@
 								{/if}
 							</div>
 						{/if}
-						{@render options()}
+						<div class="xl:hidden empty:hidden">{@render options()}</div>
 						<ThemeTargetBar mode="enlarged" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
 							{applyBlockedReason} {applyBlockId}

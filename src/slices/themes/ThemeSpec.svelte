@@ -75,12 +75,12 @@
 		<td class="text-muted-foreground">–</td>
 	{:else}
 		{@const result = drawnWeight(font.faces.map(({ weight }) => weight), weightOf(value.text))}
-		<td data-drawn={result.from} class={result.from === 'file' ? undefined : 'font-medium'}>{drawnText(result)}</td>
+		<td data-drawn={result.from} class={result.from === 'file' ? 'text-muted-foreground' : undefined}>{drawnText(result)}</td>
 	{/if}
 {/snippet}
 
 <div class="@container text-xs" data-spec={theme.id}>
-	<p class="mb-5 text-muted-foreground">
+	<p class="mb-5 text-pretty text-muted-foreground">
 		테마가 정한 기본값입니다. 덱이나 슬라이드에서 따로 바꾼 값은 나오지 않습니다. 길이는 폭 1280px 화면을 기준으로 합니다.
 	</p>
 	<div class="grid gap-x-10 gap-y-7 @4xl:grid-cols-2">
@@ -89,14 +89,14 @@
 				<h3 id="spec-fonts">글꼴</h3>
 				<dl class="mb-3 flex flex-wrap gap-x-3"><dt class="font-semibold">지원 언어</dt><dd data-spec-languages>{languages}</dd></dl>
 				<table>
-					<thead><tr><th scope="col" class="w-16">쓰임</th><th scope="col">글꼴</th><th scope="col">있는 굵기</th><th scope="col">대체 순서</th></tr></thead>
+					<thead><tr><th scope="col" class="w-14">쓰임</th><th scope="col" class="w-[30%]">글꼴</th><th scope="col" class="w-[30%]">있는 굵기</th><th scope="col">대체 순서</th></tr></thead>
 					<tbody>
 						{#each fonts as [label, font] (label)}
 							<tr data-spec-font={label}>
 								<th scope="row">{label}</th>
-								<td>{fontText(font)}{#if font.families[0]}<span class="block text-2xs text-muted-foreground">{suppliers[font.families[0].supply]}</span>{/if}</td>
+								<td><span class="inline-block">{fontText(font)}</span>{#if font.families[0]}<span class="block text-2xs text-muted-foreground">{suppliers[font.families[0].supply]}</span>{/if}</td>
 								<td class="tabular-nums">{facesText(font)}</td>
-								<td>{font.families.slice(1).map(({ name }) => name).join(', ') || '없음'}</td>
+								<td>{#each font.families.slice(1) as { name }, i (i)}{i ? ' ' : ''}<span class="inline-block">{name}{i < font.families.length - 2 ? ',' : ''}</span>{:else}없음{/each}</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -117,7 +117,7 @@
 						{/each}
 					</tbody>
 				</table>
-				<p class="mt-2 text-2xs text-muted-foreground">요청한 굵기의 글꼴 파일이 없으면 가까운 굵기로 대신하거나 획을 덧그려 굵게 보입니다.</p>
+				<p class="mt-2 text-2xs text-pretty text-muted-foreground">요청한 굵기의 글꼴 파일이 없으면 가까운 굵기로 대신하거나 획을 덧그려 굵게 보입니다.</p>
 			</section>
 			<section aria-labelledby="spec-sizes">
 				<h3 id="spec-sizes">글자 크기</h3>
@@ -163,7 +163,7 @@
 					<thead><tr><th scope="col" class="w-26">항목</th><th scope="col">값</th><th scope="col">적용 범위</th></tr></thead>
 					<tbody>
 						{#each layout as { label, value, scope } (label)}
-							<tr data-spec-layout={label}><th scope="row">{label}</th><td class="tabular-nums">{value}</td><td class="text-muted-foreground">{scope}</td></tr>
+							<tr data-spec-layout={label}><th scope="row">{label}</th><td class="tabular-nums">{value}</td><td class="text-pretty text-muted-foreground">{scope}</td></tr>
 						{/each}
 					</tbody>
 				</table>
@@ -173,9 +173,9 @@
 </div>
 
 <style>
-	.column { display: grid; align-content: start; gap: 1.75rem; min-width: 0; }
+	.column { display: grid; align-content: start; gap: 2.25rem; min-width: 0; }
 	section { min-width: 0; }
-	h3 { margin-bottom: 0.5rem; font-size: var(--text-sm); font-weight: 600; }
+	h3 { margin-bottom: 0.625rem; font-size: var(--text-base); line-height: var(--text-base--line-height); font-weight: 700; }
 	h4 { margin-bottom: 0.5rem; font-weight: 600; }
 	table { width: 100%; table-layout: fixed; text-align: left; }
 	thead { border-block: 1px solid var(--border); background: var(--muted); }
