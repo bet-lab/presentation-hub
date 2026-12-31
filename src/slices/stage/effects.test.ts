@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIRST_FRAMES_MS, MAX_TIMER_MS, afterFrames, documentEffects, firstFrames } from './effects.client.ts';
+import { FIRST_FRAMES_MS, MAX_TIMER_MS, afterFrames, documentEffects, firstFrames, foregroundEffects } from './effects.client.ts';
 import { LOAD_TIMEOUT_MS } from './place.client.ts';
 
 // 플레이어 문서의 창으로 만든 효과 묶음의 타이머와, 프레임을 세는 기다림. 창의 타이머는 가짜 시계로, 프레임과 문서의 가시성은 가짜
@@ -146,4 +146,22 @@ describe('firstFrames', () => {
 		expect(f.held()).toEqual([0, 0]);
 		expect(FIRST_FRAMES_MS).toBeLessThan(LOAD_TIMEOUT_MS);
 	});
+});
+
+it('전체 비교에서 무대의 준비 시간은 문서가 보일 때만 흐른다', () => {
+	vi.useFakeTimers();
+	const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+	const effects = foregroundEffects(documentEffects(window, document));
+	const done = vi.fn();
+	effects.after(15_000, done);
+	vi.advanceTimersByTime(4_000);
+	visibility.mockReturnValue('hidden');
+	document.dispatchEvent(new Event('visibilitychange'));
+	vi.advanceTimersByTime(30_000);
+	visibility.mockReturnValue('visible');
+	document.dispatchEvent(new Event('visibilitychange'));
+	vi.advanceTimersByTime(10_999);
+	expect(done).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(1);
+	expect(done).toHaveBeenCalledOnce();
 });

@@ -5,7 +5,7 @@ export type ThemeChange = {
 	/** 덱 하나의 저장 주소 */
 	url: string;
 	/** 적용을 누른 때 확인한 덱이다. 되돌릴 때는 제목을 바꿨어도 원래 덱만 되돌린다. */
-	target?: { id: string; slides: number; title?: string };
+	target?: { id: string; slides: number; title?: string; tag?: string };
 	/** 화면이 지금 쓴다고 보인 테마. 최신 덱이 이 테마가 아니면 바꾸지 않는다 */
 	from: string;
 	to: string;
@@ -33,7 +33,7 @@ export async function changeDeckTheme({ url, target, from, to, refusal }: ThemeC
 		// 화면을 거치지 않고 원문에서 시작하는 호출도 첫 조회의 범위만 다시 보낸다.
 		target ??= { id: deck.id, slides: deck.segments.length };
 		// 알림보다 먼저 읽을 수 있다. 412 뒤의 재조회에도 적용 범위가 같아야 하며, 그사이 바뀐 제목은 남긴다.
-		if (deck.id !== target.id || deck.segments.length !== target.slides ||
+		if ((target.tag && tag !== target.tag && deck.theme !== to) || deck.id !== target.id || deck.segments.length !== target.slides ||
 			(!attempt && target.title !== undefined && deck.title !== target.title)) return { ok: false, changed: true, message: checkTarget };
 		if (deck.theme === to) return { ok: true };
 		if (deck.theme !== from) return failed('다른 곳에서 이 덱의 테마를 바꿨습니다. 지금 쓰는 테마를 확인해 주세요.');

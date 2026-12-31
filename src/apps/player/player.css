@@ -1229,8 +1229,10 @@ html:not([data-t3code-annotation-tool]) .ph-drawing[data-tool='laser'] {
 	display: flex;
 	align-items: center;
 }
-.ph-controls .ph-ink-tools .ph-control[aria-pressed='true'] svg {
-	stroke-width: 3;
+.ph-controls .ph-ink-tools .ph-control[aria-pressed='true'] {
+	/* 어두운 여백과 흰 슬라이드 위에서 모두 보이면서 청중의 눈을 끌지 않는 밝기 */
+	background: oklch(0.42 0 0);
+	color: oklch(0.98 0 0);
 }
 .ph-controls .ph-ink-tools .ph-control::after {
 	content: none;

@@ -1036,7 +1036,7 @@ html[data-desk='dark'] .desk-transport .ph-presenter-step:first-child:enabled {
 		display: none;
 	}
 }
-/* 두 그림이 폭을 나눌 때는 다음 그림의 머리줄까지 써서 단추를 한 줄에 둔다. */
+/* 두 그림이 폭을 나눌 때는 다음 그림의 번호 자리까지 써서 단추를 한 줄에 둔다. 펜을 켜 단추가 넷이면 「다음」도 비운다. */
 @media (width <= 42rem) and (height >= 20rem) {
 	.ph-presenter[data-layout='pair'] .ph-presenter-head .ph-ink-tools {
 		position: absolute;
@@ -1045,7 +1045,8 @@ html[data-desk='dark'] .desk-transport .ph-presenter-step:first-child:enabled {
 		margin: 0;
 		z-index: 1;
 	}
-	.ph-presenter[data-layout='pair'][data-link='linked'] .ph-presenter-next .ph-presenter-head {
+	.ph-presenter[data-layout='pair'][data-link='linked'] .ph-presenter-next .ph-presenter-where,
+	.ph-presenter[data-layout='pair'][data-link='linked']:has(.ph-pen[aria-pressed='true']) .ph-presenter-next .ph-presenter-head {
 		visibility: hidden;
 	}
 }

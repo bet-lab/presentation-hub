@@ -1,6 +1,6 @@
 // 덱 검사가 멈춤점을 그려 보는 길. 구간마다 그 구간만 그리는 문서를 지어, 이웃 구간의 실패가 그 구간의 것으로 세어지지 않게 한다.
 import type { TextSizesJson } from './deck-check-type.server.ts';
-import type { ClearanceStopJson, DeckFindingJson } from './deck-check.wire.ts';
+import { offCenter, tooClose, type ClearanceStopJson, type DeckFindingJson } from './deck-check.wire.ts';
 import type { JsonValue } from './generation.values.ts';
 
 type Table = Record<string, unknown>;
@@ -117,7 +117,7 @@ export function subtitleClearance(
 } {
 	const screens = new Map(drawn.map((screen) => [screen.at, screen]));
 	const counts = new Map<number, number>();
-	const narrow = new Map<number, { gap: number; minimum: number; stop: number; count: number }>();
+	const narrow = new Map<number, { gap: number; message: string; stop: number; count: number }>();
 	const findings: DeckFindingJson[] = [];
 	const clearance = stops.map(({ segment }, at): ClearanceStopJson => {
 		const stop = counts.get(segment) ?? 0;
@@ -137,33 +137,23 @@ export function subtitleClearance(
 			const { reason } = reading;
 			return reason === 'uncertain-subtitle' ? { ...place, status: 'unmeasured', reason } : { ...place, status: 'not-applicable', reason };
 		}
-		if (reading.gap >= reading.minimum) return { ...place, status: 'pass', ...reading };
+		const message = tooClose(reading);
+		if (message === null) return { ...place, status: 'pass', ...reading };
 		const previous = narrow.get(segment);
 		if (previous && previous.gap <= reading.gap) previous.count += 1;
-		else narrow.set(segment, { ...reading, stop, count: (previous?.count ?? 0) + 1 });
+		else narrow.set(segment, { ...reading, message, stop, count: (previous?.count ?? 0) + 1 });
 		return { ...place, status: 'warning', ...reading };
 	});
-	for (const [segment, { stop, gap, minimum, count }] of narrow) {
+	for (const [segment, { stop, message, count }] of narrow) {
 		findings.push({
 			level: 'warning', rule: 'subtitle-gap', segment, stop, path: null,
-			message: `부제와 그림 사이가 ${gap}px로 최소 간격 ${minimum}px보다 좁습니다.`
+			message: message
 				+ (count > 1 ? ` 기준보다 좁은 ${count}곳 중 가장 좁은 자리입니다.` : '')
 				+ (contentScenes.has(segment) ? ' 일부러 겹쳤다면 장면의 요소에 data-subtitle-overlap을 다세요.'
 					: ' 편집기에서 배치를 확인하세요. 일부러 겹쳤다면 그대로 두세요.')
 		});
 	}
 	return { clearance, findings };
-}
-
-/** 그림 위와 아래의 빈자리가 이만큼(px)까지 달라도 알리지 않는다. 눈으로 보고 정한 값이다 */
-const UNEVEN = 32;
-
-/** 가운데에서 벗어난 그림의 글. 틀을 벗어난 장이 좋을 때도 있어, 고치라고 하지 않고 그대로 둘 길을 함께 적는다 */
-function offCenter({ above, below }: { above: number; below: number }): string | null {
-	if (Math.abs(above - below) <= UNEVEN) return null;
-	const by = Math.round(Math.abs(above - below) / 2);
-	return `본문 위 ${Math.round(above)}px, 아래 ${Math.round(below)}px로 ${above < below ? '위' : '아래'}로 ${by}px 쏠렸습니다. `
-		+ '의도한 배치면 그대로 두세요. 장면의 요소에 data-off-center를 달면 다시 알리지 않습니다.';
 }
 
 /**
