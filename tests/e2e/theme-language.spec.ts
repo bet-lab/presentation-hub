@@ -114,7 +114,7 @@ test('「이 덱에 쓰기」를 누른 뒤 다른 사람이 테마의 지원 �
 			const read = await page.request.get(theme);
 			const saved = await page.request.put(theme, {
 				headers: { 'Content-Type': 'application/json', 'If-Match': read.headers().etag, Origin: hub.url },
-				data: JSON.stringify({ ...await read.json(), languages: ['ko'] })
+				data: JSON.stringify({ languages: ['ko'] })
 			});
 			expect(saved.status()).toBe(204);
 		}
@@ -226,6 +226,12 @@ const pick = async (page: Page, key: string) => {
 test('언어가 다른 덱에서 고른 슬라이드는 받는 테마로 미리 보이고, 혼합 덱으로 만든다', async ({ page, library }) => {
 	await prepare(library.repo);
 	const hub = await library.start();
+	// 받는 테마로 다시 그려 달라고 청한 그림의 슬라이드와 문서 언어. 그림 요소는 받은 파일을 blob으로 걸어 주소가 남지 않는다
+	const asked: string[] = [];
+	page.on('request', (request) => {
+		const { pathname, searchParams } = new URL(request.url());
+		if (pathname.endsWith('/picture') && searchParams.has('theme')) asked.push(`${pathname.split('/')[2]}/${searchParams.get('segment')} ${searchParams.get('theme')} ${searchParams.get('lang')}`);
+	});
 	await page.goto(hub.url + '/slides');
 	await expect(page.locator('[data-slide="korean/a"]')).toBeVisible({ timeout: WAIT });
 	await pick(page, 'korean/a');
@@ -241,7 +247,7 @@ test('언어가 다른 덱에서 고른 슬라이드는 받는 테마로 미리 
 	// 새 덱의 창은 고른 언어와 테마로 한 번만 알리고, 그림은 새 덱의 문서 언어로 그린다
 	await expect(dialog.getByRole('status').filter({ hasText: WARNED })).toBeVisible();
 	await expect(preview.locator('[data-language-warning]')).toHaveCount(0);
-	await expect(preview.locator('img[src*="lang=ko"]')).toHaveCount(2);
+	expect([...new Set(asked)].sort()).toEqual([`english/a ${PAPER} ko`, `korean/a ${PAPER} ko`]);
 	await expect(dialog.getByRole('alert')).toHaveCount(0);
 	await dialog.getByRole('textbox', { name: '제목' }).fill('Both');
 	await button(dialog, '만들기').click();
@@ -266,7 +272,7 @@ test('언어가 다른 덱에서 고른 슬라이드는 받는 테마로 미리 
 	await dialog.getByRole('radio', { name: /^paper/ }).check();
 	await expect(preview.locator('[data-language-warning]')).toHaveText(WARNED);
 	await expect(preview.locator('[data-picture="drawn"]')).toHaveCount(1, { timeout: WAIT });
-	await expect(preview.locator('img[src*="lang=ko"]')).toHaveCount(1);
+	expect(asked).toContain(`kept/a ${PAPER} ko`);
 	await expect(dialog).not.toContainText('글꼴과 색은');
 	await dialog.getByRole('radio', { name: /^mixed/ }).check();
 	await expect(preview.locator('[data-language-warning]')).toHaveCount(0);
