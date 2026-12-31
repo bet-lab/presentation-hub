@@ -17,7 +17,7 @@ export const CAPTURE_CHROME: LaunchOptions = {
 	args: ['--disable-gpu-rasterization', '--disable-accelerated-2d-canvas', '--disable-partial-raster']
 };
 
-export function createCaptureBrowser(engine: 'chromium' | 'webkit') {
+export function createCaptureBrowser(engine: 'chromium' | 'webkit', deviceScaleFactor = 1) {
 	let opening: Promise<Browser> | undefined;
 	let closed = false;
 	const launch = async (): Promise<Browser> => {
@@ -35,7 +35,7 @@ export function createCaptureBrowser(engine: 'chromium' | 'webkit') {
 	};
 	const withPage: WithPage = async (canvas, shoot) => {
 		const browser = await get();
-		const context = await browser.newContext({ viewport: { width: canvas.w, height: canvas.h }, deviceScaleFactor: 1 });
+		const context = await browser.newContext({ viewport: { width: canvas.w, height: canvas.h }, deviceScaleFactor });
 		try {
 			const page = await context.newPage();
 			await page.emulateMedia({ media: 'screen' });
@@ -69,9 +69,9 @@ export function createCaptureBrowser(engine: 'chromium' | 'webkit') {
 
 /** version은 브라우저를 띄워 그 종류와 판을 읽는다. */
 export async function withCaptureBrowser<T>(
-	engine: 'chromium' | 'webkit', run: (withPage: WithPage, version: () => Promise<string>) => Promise<T>
+	engine: 'chromium' | 'webkit', run: (withPage: WithPage, version: () => Promise<string>) => Promise<T>, deviceScaleFactor = 1
 ): Promise<T> {
-	const browser = createCaptureBrowser(engine);
+	const browser = createCaptureBrowser(engine, deviceScaleFactor);
 	try {
 		return await run(browser.withPage, browser.version);
 	} finally {

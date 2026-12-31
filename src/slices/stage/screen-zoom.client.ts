@@ -1,7 +1,6 @@
-import { TOOL } from './annotation.client.ts';
 import { CanvasBox, CanvasPoint, Offset, Fit, InvalidViewSize, Scale, ViewSize, type LogicalCanvas, type ZoomRegion } from './canvas.values.ts';
 import type { StageEffects } from './effects.client.ts';
-import { stagePlacement, type ViewSource } from './mount.client.ts';
+import { ANNOTATING, stagePlacement, type ViewSource } from './mount.client.ts';
 import type { ZoomJson } from './ports.ts';
 import { moveRegion, regionAt, regionOver } from './zoom.decide.ts';
 
@@ -230,7 +229,7 @@ export function createScreenZoom(o: {
 	};
 	const grab = (event: PointerEvent): void => {
 		if (event.isPrimary) pulled = false;
-		if (region === null || picking || grip !== null || event.button !== 0 || !event.isPrimary || o.blocked() || page.hasAttribute(TOOL)) return;
+		if (region === null || picking || grip !== null || event.button !== 0 || !event.isPrimary || o.blocked() || page.hasAttribute(ANNOTATING)) return;
 		if (event.composedPath().some((node) => node instanceof Element && node.matches(OWN_DRAG))) return;
 		const placed = placement();
 		if (placed === null) return;
@@ -310,7 +309,7 @@ export function createScreenZoom(o: {
 		toggle: () => {
 			if (o.blocked() || o.canvas() === null) return;
 			if (picking || region !== null) return restore(true);
-			if (page.hasAttribute(TOOL)) return;
+			if (page.hasAttribute(ANNOTATING)) return;
 			o.took();
 			set({ picking: true, region: null }, true);
 		},
@@ -325,6 +324,7 @@ export function createScreenZoom(o: {
 		},
 		aim: (win, at, seen) => {
 			if (late(seen) || at !== o.at() || o.blocked() || region !== null) return;
+			o.took();
 			aims.get(win)?.cancel();
 			aims.set(win, { at, cancel: o.effects.after(AIM_LEFT_MS, () => unaim([win])) });
 			hold();

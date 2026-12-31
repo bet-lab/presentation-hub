@@ -296,3 +296,23 @@ it('다른 구간의 편집과 새 덱 설정·구역·모습을 합쳐 파일�
 	if (!merged) throw new Error('합치지 못했다');
 	expect(JSON.parse(formatDeck(merged))).toEqual({ ...theirs, segments: [mine.segments[0], theirs.segments[1]] });
 });
+
+it('각자 다른 발표 구성을 편집한 경우 두 편집을 함께 남긴다', () => {
+	const a = { id: 'one', name: '요약', segments: ['a'] };
+	const b = { id: 'two', name: '상세', segments: ['a', 'b'] };
+	const left = { ...a, name: '짧게' }, right = { ...b, segments: ['b', 'a'] };
+	const base = row('ab', { runs: [a, b] });
+	expect(mergeDecks(base, { ...base, runs: [left, b] }, { ...base, runs: [a, right] })?.runs).toEqual([left, right]);
+	expect(mergeDecks(base, { ...base, runs: [left, b] }, { ...base, runs: [b] })).toBeNull();
+});
+
+it('구성을 고친 쪽의 순서에 다른 쪽이 나눈 두 조각을 함께 놓는다', () => {
+	const run = { id: 'r', name: '요약', segments: ['a', 'b'] };
+	const base = row('ab', { runs: [run] });
+	const divided = deck([segment('a', 'a', { part: 'p', range: [0, 0.5] }), segment('new', 'a', { part: 'p', range: [0.5, 1] }), segment('b')],
+		{ runs: [{ ...run, segments: ['a', 'new', 'b'] }] });
+	const reordered = row('ab', { runs: [{ ...run, name: '강의', segments: ['b', 'a'] }] });
+	for (const [mine, theirs] of [[divided, reordered], [reordered, divided]]) {
+		expect(mergeDecks(base, mine, theirs)?.runs).toEqual([{ ...run, name: '강의', segments: ['b', 'a', 'new'] }]);
+	}
+});

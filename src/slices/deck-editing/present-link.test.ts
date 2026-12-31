@@ -85,6 +85,19 @@ describe('편집하던 덱의 발표', () => {
 		expect(actions.notify).not.toHaveBeenCalled();
 	});
 
+	it('편집본에서 구성을 고르면 원본 첫 자리를 쓰고 사본을 떼어도 구성과 순서가 남는다', async () => {
+		const { view, actions, tab, open, replace, end } = setup();
+		view.deck = { ...talk, runs: [{ id: 'r', name: '상세', segments: ['c', 'b'] }] };
+		end({ ok: true, copy });
+		await openPresent(actions, 'start', open, { source: 'working', signal: new AbortController().signal, run: 'r' });
+		expect(replace).toHaveBeenCalledWith(here(4, undefined, '\\?copy=' + copy + '&run=r'));
+		Object.assign(tab.location, { href: replace.mock.calls[0][0], pathname: '/decks/talk/present',
+			search: '?copy=' + copy + '&run=r&order=first', hash: '#s=1&at=3' });
+		view.savedTag = '"tag"';
+		vi.advanceTimersByTime(5000);
+		expect(tab.history.replaceState).toHaveBeenCalledWith(null, '', '/decks/talk/present?run=r&order=first#s=1&at=3');
+	});
+
 	it('편집이 모두 저장되면 발표 탭의 주소에서 사본을 떼어 새로고침이 저장된 덱을 열게 한다', async () => {
 		const { view, actions, tab, open, end } = setup();
 		end({ ok: true, copy });
@@ -322,4 +335,21 @@ it('편집기에서 여는 주소도 제외된 구간의 멈춤점을 원본대�
 	view.deck.segments[1].skip = true;
 	await openPresent(actions, 'here', open);
 	expect(open).toHaveBeenCalledWith(here(4), '_blank', 'noopener');
+});
+
+it('구성에서 현재 장면을 원본 id와 진행도로 찾고 구성 밖의 장은 대신 열지 않는다', () => {
+	const deck = { ...talk, runs: [{ id: 'r', name: '상세', segments: ['c', 'b'] }] };
+	const view = { generation, deck, target: { segment: 'b', beat: 2 } };
+	expect(presentPlace(view, deck, 'r')).toMatchObject({ slide: 2, slides: 2, at: 3, scene: 3 });
+	expect(presentPlace({ ...view, target: { segment: 'a', beat: 0 } }, deck, 'r')).toBeNull();
+});
+
+it('주소 한도를 넘는 구성은 탭을 열거나 사본을 만들기 전에 알린다', async () => {
+	const { view, actions, open } = setup();
+	const segments = Array.from({ length: 40 }, (_, n) => segment('s'.repeat(210) + n));
+	view.deck = { ...talk, segments, runs: [{ id: 'long', name: '상세', segments: segments.map(row => row.id) }] };
+	await openPresent(actions, 'start', open, { source: 'working', signal: new AbortController().signal, run: 'long' });
+	expect(actions.notify).toHaveBeenCalledWith(expect.stringContaining('34장까지'));
+	expect(open).not.toHaveBeenCalled();
+	expect(actions.presentCopy).not.toHaveBeenCalled();
 });

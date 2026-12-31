@@ -145,8 +145,8 @@ function refusal(code: number, body: unknown): string {
 const sameSpot = (a: SpotJson, b: SpotJson): boolean => a.segment === b.segment && a.beat === b.beat;
 
 /** 청중이 보는 슬라이드. 도착 화면이면 멈춤점을 적지 않는다 */
-export const seenSpot = (seen: Pick<DeckPosition, 'seenSegment' | 'seenBeat' | 'seenId' | 'seenProgress'>): SpotJson => ({
-	slide: seen.seenSegment + 1, segment: seen.seenId, ...(seen.seenBeat > 0 && { beat: seen.seenProgress })
+export const seenSpot = (seen: Pick<DeckPosition, 'seenSegment' | 'seenPage' | 'seenBeat' | 'seenId' | 'seenProgress'>): SpotJson => ({
+	slide: seen.seenPage ?? seen.seenSegment + 1, segment: seen.seenId, ...(seen.seenBeat > 0 && { beat: seen.seenProgress })
 });
 
 /** 번호가 모두 지금 문서의 그림을 가리킬 때만 보낸다. 확인 값은 저장할 대상 밖에 둔다. */
@@ -287,7 +287,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		const position = deck.position();
 		tab.draw({
 			...rows.view(), onlyShown: !!o.onlyShown, sending: [...sending.keys()], slideOf: (segment) => deck.slide(segment), now: Date.now(),
-			here: position === null ? null : { segment: position.seenId, slide: position.seenSegment + 1 }
+			here: position === null ? null : { segment: position.seenId, slide: position.seenPage ?? position.seenSegment + 1 }
 		});
 	};
 	/** 탭 안에서는 적는 동안에만 그림을 세운다. 남긴 뒤 넘겨 볼 때는 발표처럼 움직인다 */
@@ -465,6 +465,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 
 	const element = doc.createElement('div');
 	element.className = 'ph-request-dock';
+	element.lang = 'ko';
 	const rows = createRequestRows({ requests: o.requests, hub, effects: o.effects, changed: () => {
 		if (closed) return;
 		drawList();

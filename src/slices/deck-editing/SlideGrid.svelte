@@ -25,6 +25,7 @@
 	import { showRow } from './segment-moves.client.ts';
 	import { gapStops, isSettled, markGap, nearestMark, placeText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
 	import { searchRows } from './segment-search.client.ts';
+	import RunEditor from './RunEditor.svelte';
 	import SkipItems from './SkipItems.svelte';
 	import { tileGrid } from './slide-view.client.ts';
 	import { touchChoice } from './touch-choice.svelte.ts';
@@ -424,6 +425,7 @@
 		else if (view.chosen.length > 1) leaveChoice();
 		else close();
 	}
+	let editor: ReturnType<typeof RunEditor>;
 </script>
 
 <svelte:window onkeydowncapture={(event) => { fingers.type(event); escape(event); }} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
@@ -463,7 +465,7 @@
 					<DropdownMenu.Content align="end" class="w-56" aria-label="슬라이드 메뉴">
 						<DropdownMenu.Group>
 							<DropdownMenu.GroupHeading>슬라이드 {view.chosen.length}장</DropdownMenu.GroupHeading>
-							<SkipItems {view} {actions} {aimed} />
+							<SkipItems {view} {actions} {aimed} show={run => editor.show(run)} />
 						</DropdownMenu.Group>
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
@@ -484,6 +486,8 @@
 			style:left="{tagAt.x}px" style:top="{tagAt.y}px" bind:this={tag} data-grid-tag>{carried}</div>
 	</DragOverlay>
 </DragDropProvider>
+
+<RunEditor bind:this={editor} {view} {actions} restore={() => { if (stop) focusSegment(stop); }} />
 
 <style>
 	.grid-panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 0; }

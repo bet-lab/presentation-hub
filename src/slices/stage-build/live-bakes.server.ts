@@ -455,7 +455,7 @@ export function createLiveBakes(o: Options) {
 			const { record, size, html } = found;
 			if (record.htmlHash === null) return waiting;
 			if (!html) return { state: 'too-large', size };
-			const { state, places, different, unchecked = [] } = bakeStatus(record, source.sourceIndices);
+			const { state, places, different, unchecked = [] } = bakeStatus(record, source.sourceIndices, source.firstPage);
 			return {
 				state: state === 'failed' ? 'differs' : state === 'placeholder' ? 'placeholder' : 'ready',
 				...(places && { places }), html, sha256: record.htmlHash, stops: record.segmentIds.length, slides: new Set(record.segmentIds).size, different, unchecked,

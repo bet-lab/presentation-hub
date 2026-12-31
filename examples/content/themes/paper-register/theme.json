@@ -4,6 +4,10 @@
 	"name": "종이 색인",
 	"status": "candidate",
 	"set": "reading-patterns",
+	"languages": [
+		"ko",
+		"en"
+	],
 	"sources": [
 		{
 			"item": "deck-cellular-automata",

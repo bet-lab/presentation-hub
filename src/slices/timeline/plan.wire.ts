@@ -31,7 +31,7 @@ import { EaseName, type JsonObject, type JsonValue } from './segment.values.ts';
 // ---------- 꼴 ----------
 
 /** 정지 자리에 그릴 쪽 틀. page 는 쪽 번호(1부터, 제외한 장의 미리보기는 null)이고, 출처 줄을 적지 않은 구간은 source 가 null 이다 */
-export type PageFrameJson = { page: number | null; source: string | null };
+export type PageFrameJson = { page: number | null; source: string | null; footer?: string };
 
 /**
  * 정지 자리 하나. segment 는 구간 번호(0부터), at 은 기준 시각(초), dur 는 앞 자리에서 여기까지의 이동 시간(ms)이다.
@@ -65,10 +65,12 @@ export type SegmentPlanJson = {
 	canvas?: JsonObject;
 	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
 	adjust?: JsonObject[];
+	links?: JsonObject[];
 };
 
 /** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */
 export type TimelineJson = {
+	firstPage?: number;
 	canvas: { w: 1280; h: 720 | 800 };
 	theme: string;
 	/** 덱 전체 글자. 적지 않은 덱에는 없다 */
@@ -143,13 +145,18 @@ const segmentJson = (plan: SegmentPlan): SegmentPlanJson => {
 		},
 		...pairingJson(plan),
 		...(body.canvas instanceof Unset ? {} : { canvas: body.canvas.json }),
-		...(body.adjust.length === 0 ? {} : { adjust: body.adjust.map((item) => item.json) })
+		...(body.adjust.length === 0 ? {} : { adjust: body.adjust.map((item) => item.json) }),
+		...(body.links.length === 0 ? {} : { links: body.links.map((item) => item.json) })
 	};
 };
 
 const pageFrameJson = (frame: PageFrame | NoPageFrame): PageFrameJson | null => {
 	if (frame instanceof NoPageFrame) return null;
-	if (frame instanceof PageFrame) return { page: frame.page instanceof Unset ? null : frame.page.value, source: frame.source instanceof Unset ? null : frame.source.text };
+	if (frame instanceof PageFrame) return {
+		page: frame.page instanceof Unset ? null : frame.page.value,
+		source: frame.source instanceof Unset ? null : frame.source.text,
+		...(frame.footer instanceof Unset ? {} : { footer: frame.footer.text })
+	};
 	const unreachable: never = frame;
 	return unreachable;
 };
@@ -166,10 +173,11 @@ const stopJson = (stop: Stop): StopJson => ({
 
 /** 펴 놓은 덱을 JSON 으로 쓴다 */
 export function timelineJson(timeline: Timeline): TimelineJson {
-	const { canvas, theme, typography } = timeline.deck;
+	const { canvas, theme, typography, firstPage } = timeline.deck;
 	return {
 		canvas: { w: canvas.width, h: canvas.height },
 		theme: theme.text,
+		...(firstPage.value !== 1 && { firstPage: firstPage.value }),
 		...(typography instanceof Unset ? {} : { type: typography.json }),
 		segments: timeline.segments.map(segmentJson),
 		stops: timeline.stops.map(stopJson)

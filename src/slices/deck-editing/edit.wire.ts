@@ -4,7 +4,7 @@ import { InvalidValue, PartName, SceneId, SegmentId } from './deck-id.values.ts'
 import {
 	CannotSplit, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
 	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
-	SetFrame, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
+	SetFrame, SetLinks, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields, Slot } from './edit.values.ts';
 import { ListShift, Spread } from './overlay.values.ts';
@@ -70,6 +70,7 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('split'), id: target, at: v.number(), newId: target, part: v.optional(part) }),
 	v.strictObject({ kind: v.literal('unlinkPart'), id: target }),
 	v.strictObject({ kind: v.literal('setProps'), id: target, props, list: v.optional(shift) }),
+	v.strictObject({ kind: v.literal('setLinks'), id: target, links: v.array(required) }),
 	v.strictObject({ kind: v.literal('setAdjust'), id: target, adjust: v.nullable(v.array(required)) }),
 	v.strictObject({
 		kind: v.literal('spreadAdjust'), id: target, ids: v.array(target),
@@ -89,8 +90,9 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('setNotes'), id: target, notes: required }),
 	v.strictObject({ kind: v.literal('setFrame'), id: target, source: v.optional(required), pageFrame: v.optional(required) }),
 	v.strictObject({
-		kind: v.literal('setDeck'), title: v.optional(required), theme: v.optional(required),
-		pageFrame: v.optional(required), type: v.optional(required)
+		kind: v.literal('setDeck'), runs: v.optional(required), title: v.optional(required), theme: v.optional(required),
+		pageFrame: v.optional(required), footer: v.optional(required), firstPage: v.optional(required), type: v.optional(required),
+		language: v.optional(required)
 	}),
 	v.strictObject({ kind: v.literal('setCanvas'), canvas, redraw: v.array(target) }),
 	v.strictObject({ kind: v.literal('setFit'), keep: v.array(target), redraw: v.array(target) }),
@@ -153,6 +155,7 @@ export function readEdit(
 		}
 		case 'unlinkPart': return new UnlinkPart(op.id);
 		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null);
+		case 'setLinks': return new SetLinks(op.id, new Fields({ links: op.links.length ? op.links : null }));
 		case 'setAdjust': return new SetAdjust(op.id, new Fields({ adjust: op.adjust?.length ? op.adjust : null }));
 		case 'spreadAdjust': return new SpreadAdjust(op.id, op.ids, op.items.map(({ place, values }) => Spread.of(place, values)));
 		case 'setBeats': return new SetBeats(op.id, new Fields({ beats: op.beats }));
@@ -161,7 +164,7 @@ export function readEdit(
 		case 'setEnters': return new SetEnters(op.items.map(({ id, enter }) => new SetEnter(id, new Fields({ enter }))));
 		case 'setNotes': return new SetNotes(op.id, new Fields({ notes: op.notes }));
 		case 'setFrame': return new SetFrame(op.id, new Fields({ source: op.source }), new Fields({ pageFrame: op.pageFrame }));
-		case 'setDeck': return new SetDeck(new Fields({ title: op.title, theme: op.theme, pageFrame: op.pageFrame, type: op.type }));
+		case 'setDeck': return new SetDeck(new Fields({ runs: op.runs, title: op.title, theme: op.theme, pageFrame: op.pageFrame, footer: op.footer, firstPage: op.firstPage, type: op.type, language: op.language }));
 		case 'setCanvas': return new SetCanvas(op.canvas, op.redraw);
 		case 'setFit': return new SetFit(op.keep, op.redraw);
 	}

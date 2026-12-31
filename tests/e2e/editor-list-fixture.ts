@@ -37,7 +37,7 @@ export type Site = { url: string; root: string; git: ReturnType<typeof gitIn> };
 type Past = { at: string; title: string; files: Record<string, string | null> };
 /** decks는 더 넣을 덱, files는 내용 폴더에서 시작하는 경로와 글이나 바이트, themes는 시험용 내용에서 가져올 테마, at은 덱을 넣은 커밋의 때다. */
 type More = { decks?: DeckJson[]; files?: Record<string, string | Buffer>; themes?: string[]; past?: Past[]; at?: string };
-export const test = base.extend<{ more: More; site: Site }>({
+export const test = base.extend<{ more: More; site: Site & { restart(): Promise<void> } }>({
 	more: [{}, { option: true }],
 	site: async ({ browserName, more }, use) => {
 		const { dir, cleanup } = await tempDir('ph-editor-list-');
@@ -76,7 +76,8 @@ export const test = base.extend<{ more: More; site: Site }>({
 			}
 			await writeFile(join(root, '.gitignore'), 'node_modules/\n.hub/\n.agents/skills/\n.claude/skills/\n');
 			await commit('책과 글', more.at);
-			const hub = await startHub({
+			const start = (port?: number) => startHub({
+				port,
 				content: root,
 				env: {
 					HOME: dir, XDG_CONFIG_HOME: dir, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1',
@@ -84,8 +85,13 @@ export const test = base.extend<{ more: More; site: Site }>({
 					HUB_AUTOSAVE_MS: '120000', pnpm_config_offline: 'true'
 				}
 			});
+			let hub = await start();
 			try {
-				await use({ url: hub.url, root, git });
+				await use({ url: hub.url, root, git, async restart() {
+					const port = Number(new URL(hub.url).port);
+					await hub.close();
+					hub = await start(port);
+				} });
 			} finally {
 				if (test.info().status !== test.info().expectedStatus) await test.info().attach('hub.log', { body: hub.output() });
 				await hub.close();

@@ -14,18 +14,19 @@ import { createLiveReview } from './review-live.client.ts';
 import { reviewStore } from './review-store.client.ts';
 import type { RequestPins } from './review-pins.client.ts';
 import { showUnopened } from './unopened.client.ts';
-import { startView, type LinkPort, type LinkState, type ViewOptions } from './view.client.ts';
+import { startView, type ViewOptions } from './view.client.ts';
 
 export { readPresenterBoot } from './boot.wire.ts';
 export { serveBakedFrame } from './baked-frame.client.ts';
 export type { FrameDeck } from './frame.client.ts';
 export type { BakedPresenterJson, PresenterBootJson, PresenterStopJson } from './boot.wire.ts';
-export type { LinkAction, LinkPort, LinkState } from './view.client.ts';
+export type { LinkAction, LinkPort, LinkState, Trace } from './view.client.ts';
 
 export type PresenterViewOptions = {
 	requestPins?: RequestPins | undefined;
 	/** 발표 화면과 잇는다(presenter-link 의 발표자 보기 쪽) */
-	connect(onState: (state: LinkState) => void): LinkPort;
+	connect: ViewOptions['connect'];
+	createDrawing?: ViewOptions['createDrawing'];
 };
 
 /** 문서가 발표자 보기면 root 에 그리고 발표 화면과 잇는다. 부트 값의 꼴이 틀리면 던진다(서버와 플레이어가 어긋났다) */
@@ -70,7 +71,7 @@ export function startBakedPresenterView(root: HTMLElement, win: Window, data: un
 /** 발표자의 타이머는 창마다 따로 돌고 발표 화면이 보낸 시각에 맞춘다. */
 function viewOptions(win: Window, o: PresenterViewOptions): ViewOptions {
 	return {
-		connect: o.connect,
+		connect: o.connect, createDrawing: o.createDrawing,
 		memory: browserMemory(win),
 		now: () => win.performance.now(),
 		every: (ms, tick) => {

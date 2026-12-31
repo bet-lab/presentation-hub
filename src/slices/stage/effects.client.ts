@@ -118,3 +118,30 @@ export function documentEffects(win: Window, doc: Document): StageEffects {
 		fontsReady: () => documentFontsReady(doc)
 	};
 }
+
+/** 전체 비교에서 부모의 기다림과 무대 안의 준비·글꼴 한도가 함께 멈추게 한다. */
+export function foregroundEffects(effects: StageEffects): StageEffects {
+	return {
+		...effects,
+		after(remaining, done) {
+			let since = 0;
+			let cancel: (() => void) | undefined;
+			function update() {
+				if (cancel) {
+					cancel();
+					remaining -= effects.now() - since;
+					cancel = undefined;
+				}
+				if (effects.hidden()) return;
+				since = effects.now();
+				cancel = effects.after(remaining, () => {
+					stop();
+					done();
+				});
+			}
+			const stop = effects.onVisibilityChange(update);
+			update();
+			return () => { stop(); cancel?.(); };
+		}
+	};
+}

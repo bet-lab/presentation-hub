@@ -2,7 +2,7 @@
 
 ## Write keys in this order
 
-A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `language`, `sections`, `runs`, `footer`, `firstPage`, `section`, `links` and `marks` without adding them yet. Preserve unfamiliar transitions when editing an existing file.
+A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `sections`, `section` and `marks` without adding them yet. Preserve unfamiliar transitions when editing an existing file.
 
 Keep existing `marks` as written. Each points to a field by `at` and its exact nonblank `text`, including surrounding spaces. Count matches from the left, including overlaps. In `1000`, `00` occurs twice. The second match has `nth: 2`. Omit `nth` for the first match and use an integer from 2 for later ones. Keep `bold: true`, `accent: true`, or both. Keep overlapping and unmatched marks. The same field, text and occurrence may appear only once. Do not add marks or write character offsets.
 
@@ -18,7 +18,11 @@ Keep existing `marks` as written. Each points to a field by `at` and its exact n
 | `derivedFrom`? | ID of the deck this one was cloned from directly. Clone `a` to `b` and `b` to `c`, and `c` records `b`. |
 | `pageFrame`? | Boolean, off by default |
 | `type`? | Type for the whole deck. See [Override type and layout](#override-type-and-layout). |
-| `segments` | Array in presentation order. An empty array is valid but cannot play. |
+| `language`? | `ko`, `en` or `mixed`, the language the audience reads. Omit it when nobody has decided. Count slide text only, not numbers, abbreviations or speaker notes. `en` sets `lang="en"` on the presentation and exported HTML, and the language of the PDF. Do not use a theme that lists only the other language; `hub deck check` warns about it. |
+| `runs`? | Nonempty array of `{ "id": "brief", "name": "요약", "segments": ["opening", "closing"] }`. Use unique, stable nonblank run IDs and nonblank names. Each run lists distinct original segment IDs in presentation order. Keep missing IDs so restoring a deleted slide restores its place. Omit the key after removing the last run. |
+| `footer`? | One or both of `text` and `date`, each a nonblank string. The date is printed as entered. Omit the object when both are empty. |
+| `firstPage`? | Positive integer, default 1. Both presentation windows use displayed numbers for jumps. Progress uses the slide position and count. |
+| `segments` | Array in deck order. An empty array is valid but cannot play. |
 
 **Segment**
 
@@ -35,8 +39,9 @@ Keep existing `marks` as written. Each points to a field by `at` and its exact n
 | `part`? | Nonempty name shared by pieces of one scene |
 | `notes`? | Presenter text for all stops in the segment. Blank text counts as absent. |
 | `source`? | Nonblank citation. Omit when unused. |
-| `pageFrame`? | Only `false` is valid here. It hides both overlays on this segment. |
+| `pageFrame`? | Only `false` is valid here. It hides the page number, common footer and citation on this segment. |
 | `canvas`? | Shape this segment was made for, `{ "w": 1280, "h": 720 }` or `{ "w": 1280, "h": 800 }`, with an optional `"fit": "redraw"` |
+| `links`? | Nonempty array of element links. Use the same `at` and optional `text`, `tag`, `of` as an override. Each combination must be unique. Use `{"at":"/title","to":{"segment":"end"}}` with the original segment id, or `{"at":"/image","to":{"url":"https://example.org/"}}`. Only HTTP and HTTPS are accepted. Omit `to` to disable a link. |
 | `adjust`? | Values laid over single elements. See [Override type and layout](#override-type-and-layout). |
 | `skip`? | Only `true` is valid. Write it after `section` if present and before `take` and `takes`. It excludes every stop from presentations, exports and new finals across all versions. Remove it to include the slide. |
 
@@ -173,7 +178,7 @@ The hub leaves a value out rather than guess. That happens when the same text ap
 
 ## Check the footer
 
-The player overlays the frame. Keep scene content above `--layout-margin-bottom`. The theme sets `align`, `bottom`, `font-size` and `color` under `--layout-page-number-` and `--layout-source-`. The default puts the number at lower right and citation at lower left. Shorten long citations that wrap upward. Inspect edge-to-edge content and disable the frame locally if needed. Each split gets its own number. Without a deck frame, citations remain in the file and stay hidden.
+The player overlays the frame. Keep scene content above `--layout-margin-bottom`. The theme sets `align`, `bottom`, `font-size` and `color` under `--layout-page-number-` and `--layout-source-`. The default puts the number at lower right and citation at lower left. The common text and fixed date share the citation line if the gap is at least 24 px. They sit before the number in the default theme, move above a long citation, or take its place when it is absent. Centered numbers separate the two texts. The editor accepts first page numbers from 1 to 9999. Run `hub deck check` and inspect any slide with a footer overflow warning. Shorten the text or move content up. Inspect edge-to-edge content and disable the frame locally if needed. Each split gets its own number. Without a deck frame, citations remain in the file and stay hidden.
 
 ## Resolve catalog diagnostics
 

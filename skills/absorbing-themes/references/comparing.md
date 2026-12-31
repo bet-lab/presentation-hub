@@ -2,6 +2,8 @@
 
 ## Write the theme folders
 
+For a variation of an existing theme in live or a hub-managed experiment, use `상세`, then `초안 편집`. Enter a fresh ID and name and choose `새 후보로 저장`. Use `후보 열기` to check the same stop. The candidate inherits the source theme’s languages, origins, fonts and notices. Its `derivedFrom` points to the original. The decks stay unchanged. A file-managed workspace only previews these edits. Use the file workflow below there.
+
 Follow “Create a theme” in `presentation-hub-authoring-scenes` and give each folder a `theme.css` and the fonts you may use with their notices (`fonts/`). Name things after the theme ID, and match colors, fonts, proportions and spacing to your take, change and drop lines. Generate `tokens.ts` from the CSS. Repeat this for each candidate, with `HUB` set to the absolute path of the hub folder.
 
 ```sh

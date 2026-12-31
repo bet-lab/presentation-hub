@@ -318,7 +318,9 @@ describe('구간을 버전으로 합치고 꺼내기', () => {
 	const four = deckOf([row('a'), row('b', { notes: '말' }), row('c'), row('d', { part: 'p' })]);
 
 	it('남길 구간을 뒤에 적어도 그 자리와 모습이 남고, 물러난 모습에 지금 커밋을 적는다', async () => {
-		const done = await mergeSegmentTakes(file(four), 'c', ['a', 'b'], steady, DAY);
+		const runs = [{ id: 'short', name: '요약', segments: ['b', 'd', 'a'] }];
+		const done = await mergeSegmentTakes(file({ ...four, runs }), 'c', ['a', 'b'], steady, DAY);
+		expect(read(done).runs).toEqual([{ ...runs[0], segments: ['c', 'd'] }]);
 		expect(done).toMatchObject({ ok: true, places: [{ number: 3, id: 'c' }, { number: 1, id: 'a' }, { number: 2, id: 'b' }], takes: [{ id: 'a' }, { id: 'b' }, { id: 'c' }] });
 		expect(read(done).segments).toEqual([
 			row('c', { takes: [

@@ -32,7 +32,7 @@ export type PdfResultJson = { ok: true; pdf: Uint8Array; pages: number } | { ok:
 export type ExpandPrintDeck = ExpandDeckForCheck<SceneMetaListJson>;
 
 /** 찍을 요청, 또는 찍지 않는 까닭(issues 는 찾은 문제마다 한 줄, summary 는 무엇을 하지 못했는지) */
-export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: string[]; sourceIndices?: number[] } | { ok: false; issues: string[]; summary: string };
+export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: string[]; sourceIndices?: number[]; firstPage?: number } | { ok: false; issues: string[]; summary: string; reason?: 'unknown-stop' };
 
 /** 덱의 문제 하나를 규칙 이름과 자리가 앞에 붙은 한 줄로 적는다 */
 const issueLine = ({ rule, path, message }: { rule: string; path: string; message: string }): string =>
@@ -49,7 +49,7 @@ export async function preparePdf(o: {
 	opened: OpenedDeckJson;
 	derived: DerivedMediaJson;
 	engine: PdfEngineJson;
-	pages: PdfPagesJson;
+	pages: PdfPagesJson | { segment: string; beat: number };
 	contentRoot: string;
 	hubRoot: string;
 	expandDeck: ExpandPrintDeck;
@@ -64,13 +64,25 @@ export async function preparePdf(o: {
 	if (!isJsonValue(deck)) throw new Error('연 덱이 JSON 이 아니다');
 	const plan = o.expandDeck(deck, sceneMetasOf({ generation, lastBuild: null }));
 	if ('errors' in plan) return { ok: false, issues: plan.errors.map(issueLine), summary: `${id} 덱을 펴지 못했다` };
-	const segments = segmentsOf(deck);
-	const path = o.pages === 'slide' ? { stops: plan.stops.length, indices: lastStops(plan.stops) } : null;
+	const slides = segmentsOf(deck);
+	const segments = plan.stops.map(({ segment }) => slides[segment].id);
+	// 장을 잘라내면 쪽 번호, 기준 시각과 이어 가기의 짝이 달라진다. 펼친 덱을 그대로 두고 첫 자리만 정한다.
+	let captureAt: number | undefined;
+	if (typeof o.pages === 'object') {
+		const first = segments.indexOf(o.pages.segment);
+		captureAt = first + o.pages.beat;
+		if (first < 0 || segments[captureAt] !== o.pages.segment) {
+			return { ok: false, reason: 'unknown-stop', issues: [], summary: '발표에 포함된 슬라이드와 장면을 다시 선택해 주세요.' };
+		}
+	}
+	const indices = captureAt !== undefined ? [captureAt] : o.pages === 'slide' ? lastStops(plan.stops) : null;
+	const path = indices && { stops: segments.length, indices };
 	return {
-		ok: true, ...(opened.sourceIndices && { sourceIndices: opened.sourceIndices }), segments: plan.stops.map(({ segment }) => segments[segment].id),
+		ok: true, ...(opened.sourceIndices && { sourceIndices: opened.sourceIndices }),
+		...(typeof deck.firstPage === 'number' && { firstPage: deck.firstPage }), segments,
 		request: {
 			generationDir: generation.dir, generationId: generation.manifest.id,
-			document: await playerDocument({ generation, mode: 'capture', opened, derived }),
+			document: await playerDocument({ generation, mode: 'capture', opened, derived, captureAt }),
 			canvas, title: deck.title, engine, path, contentRoot, hubRoot
 		}
 	};

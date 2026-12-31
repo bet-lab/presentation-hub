@@ -132,7 +132,9 @@ async function buildAndPrint(
 			for (const { rule, path, message } of opened.warnings) {
 				if (rule !== 'unknown-scene') continue;
 				const at = placeOf(path);
-				if (at.segment !== null && at.path === '/scene') process.stderr.write(`pdf: 덱 ${read.deck} · ${(opened.sourceIndices?.[at.segment] ?? at.segment) + 1}번 · ${message}\n`);
+				if (at.segment === null || at.path !== '/scene') continue;
+				const page = prepared.firstPage === undefined ? (opened.sourceIndices?.[at.segment] ?? at.segment) + 1 : prepared.firstPage + at.segment;
+				process.stderr.write(`pdf: 덱 ${read.deck} · ${page}번 · ${message}\n`);
 			}
 		}
 		const { path } = prepared.request;

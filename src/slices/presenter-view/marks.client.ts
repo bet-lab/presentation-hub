@@ -20,7 +20,7 @@ function pointAt(deck: PresenterDeck, at: number): MarkPoint | null {
 	const stop = deck.stops[at];
 	if (!stop?.anchor) return null;
 	return {
-		at, segment: stop.segment.value, beat: stop.beat.value,
+		at, segment: stop.segment.value, ...(stop.page && { page: stop.page.value }), beat: stop.beat.value,
 		segmentId: stop.anchor.id, progress: stop.anchor.progress
 	};
 }

@@ -5,12 +5,12 @@ import type { SceneMetaListJson } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 
-export function olderScenes(deck: DeckJson, scenes: SceneMetaListJson) {
+export function olderScenes(deck: DeckJson, scenes: SceneMetaListJson, firstPage = 1) {
 	const byName = new Map(scenes.scenes.map((scene) => [scene.id, scene]));
 	return deck.segments.flatMap((row, index) => {
 		const scene = byName.get(row.scene);
 		if (!scene || scene.version <= row.sceneVersion) return [];
-		return [{ segment: row.id, index, version: scene.version, label: (index + 1) + '번 · ' + segmentTitle(row, scene) }];
+		return [{ segment: row.id, index, version: scene.version, label: (index + firstPage) + '번 · ' + segmentTitle(row, scene) }];
 	});
 }
 

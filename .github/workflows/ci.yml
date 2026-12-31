@@ -74,11 +74,11 @@ jobs:
   e2e-chrome-shard:
     name: e2e-chrome-${{ matrix.shard }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

@@ -115,13 +115,16 @@ export async function openDecks(reader: DeckReader, contentRoot: string): Promis
 }
 
 /** 목록과 PDF에서 같은 기준으로 활성 구간의 장면 경고만 번호와 이름을 붙여 알린다. */
-export function missingSlides(opened: OpenDeckJson) {
+export function missingSlides(opened: OpenDeckJson, shown?: DeckJson) {
 	if (!opened.ok) return [];
 	return opened.warnings.flatMap((issue) => {
 		const index = missingIndex(issue);
 		if (index === null) return [];
 		const slide = opened.deck.segments[index];
-		return slide ? [{ segment: slide.id, number: (opened.sourceIndices?.[index] ?? index) + 1, scene: slide.scene }] : [];
+		if (!slide) return [];
+		const at = shown ? shown.segments.findIndex(row => row.id === slide.id) : index;
+		const number = opened.deck.firstPage === undefined ? (opened.sourceIndices?.[index] ?? index) + 1 : opened.deck.firstPage + at;
+		return at < 0 ? [] : [{ segment: slide.id, number, scene: slide.scene }];
 	});
 }
 
@@ -137,7 +140,7 @@ export async function listDecks(
 			const scenes = [...new Set(segments.map(({ scene }) => scene))];
 			const shown = output(opened.deck);
 			const excluded = segments.length - shown.segments.length;
-			const missing = missingSlides(opened).filter(({ segment }) => shown.segments.some(({ id }) => id === segment));
+			const missing = missingSlides(opened, shown);
 			const places = older?.(shown).map(({ segment, label }) => ({ reason: 'migration' as const, segment, label, beat: 0 }));
 			list.decks.push({
 				id, tag, title, canvas: { w: canvas.w, h: canvas.h }, theme, segmentCount: shown.segments.length, ...(excluded && { excluded }), scenes,

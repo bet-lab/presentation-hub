@@ -1,4 +1,4 @@
-import type { BakedSource, StopAnchor, BeatIndex, CanvasShape, DeckTitle, FieldName, FrameAddress, IssueText, NoteSource, NoteText, PictureAddress, RequestPictures, SegmentIndex } from './boot.values.ts';
+import type { BakedSource, StopAnchor, BeatIndex, CanvasShape, DeckTitle, DisplayPage, FieldName, FrameAddress, IssueText, NoteSource, NoteText, PictureAddress, RequestPictures, SegmentIndex } from './boot.values.ts';
 
 // 발표자 보기 문서의 부트 값. 서버가 HTML 에 넣는 <script type="application/json" id="ph-boot"> 이고 모드가 presenter 다.
 // 같은 플레이어 문서가 다른 모드로도 뜨므로, 모드가 presenter 가 아니면 이 슬라이스는 아무것도 하지 않는다.
@@ -13,7 +13,8 @@ export class StopNotes {
 		readonly beatNotes: NoteText | null,
 		readonly anchor: StopAnchor | null = null,
 		/** 허브에서 구간의 첫 자리에만 싣는 슬라이드 제목 */
-		readonly title: DeckTitle | null = null
+		readonly title: DeckTitle | null = null,
+		readonly page: DisplayPage | null = null
 	) {}
 }
 

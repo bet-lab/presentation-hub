@@ -18,7 +18,7 @@ const stop = (segment: number, beat: number, notes: string | null = null, beatNo
 });
 
 /** 구간 셋, 정지 자리 여섯: 구간 1 은 도착과 멈춤점 둘, 구간 2 는 도착만, 구간 3 은 도착과 멈춤점 하나 */
-function sampleDeck(): PresenterDeck {
+function sampleDeck(firstPage?: number): PresenterDeck {
 	const read = readPresenterBoot(
 		JSON.stringify({
 			mode: 'presenter',
@@ -31,7 +31,7 @@ function sampleDeck(): PresenterDeck {
 				stop(1, 0),
 				stop(2, 0, '셋째 구간'),
 				stop(2, 1, '셋째 구간')
-			],
+			].map((row) => firstPage ? { ...row, page: firstPage + row.segment } : row),
 			frame: '/decks/sample/card?input=' + 'a'.repeat(64)
 		}),
 		'https://hub.test/decks/sample/presenter'
@@ -54,7 +54,7 @@ afterEach(() => {
 });
 
 /** 발표자 보기를 띄우고, 발표 화면 쪽과 시계를 손으로 움직인다 */
-export function openView(more: Partial<ViewOptions> = {}) {
+export function openView(more: Partial<ViewOptions> = {}, firstPage?: number) {
 	let now = 1000;
 	let receive: ((state: LinkState) => void) | null = null;
 	let changed: ((different: boolean) => void) | null = null;
@@ -64,7 +64,7 @@ export function openView(more: Partial<ViewOptions> = {}) {
 	const life = { portClosed: false, ticking: true, reopened: 0 };
 	const root = document.createElement('div');
 	document.body.append(root);
-	close = startView(root, sampleDeck(), {
+	close = startView(root, sampleDeck(firstPage), {
 		watchInput: (notify) => {
 			changed = notify;
 			return () => {

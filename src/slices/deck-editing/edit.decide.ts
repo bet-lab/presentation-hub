@@ -4,7 +4,7 @@ import { KeptTake, PartSegment, StandaloneSegment, Unset, type Segment, type Seg
 import {
 	CannotSplit, Changed, Duplicate, DuplicateRedrawn, HasTakes, Insert, InvalidCopies, InvalidParts, LinkedSegment, MixedFit, MoveSegments, NoCanvas, NoPart,
 	NotABeat, OtherScene, OutsideDeck, Remove, RepeatedSegment, Restore, RestoreDeck, RestoreSegment, SegmentGone, SegmentsGone, SetAdjust, SetBeats, SetCanvas, SetDeck, SetEnter, SetEnters, SetFit,
-	SetFrame, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
+	SetFrame, SetLinks, SetNotes, SetProps, SetRange, SetSkip, Split, SpreadAdjust, SwapScene, UnlinkPart, WrongShift, type Edit, type Entry, type Refusal, type Revision
 } from './edit.model.ts';
 import { Fields } from './edit.values.ts';
 import { Position } from './progress.values.ts';
@@ -131,7 +131,7 @@ function fitted(deck: Revision, op: SetFit): Fields | SegmentGone | RepeatedSegm
 function rewritten({ segment, original }: Entry, from: Segment, op: SetProps | SwapScene | SetAdjust): Fields {
 	const { props, adjust, annotations } = segment.body;
 	if (op instanceof SetAdjust) return original.with(op.change);
-	if (op instanceof SwapScene) return original.with(op.change).withAdjust(adjust.keptIn(props));
+	if (op instanceof SwapScene) return original.with(op.change).withProps(props, annotations.keptIn(props)).withAdjust(adjust.keptIn(props));
 	const before = from.body.props;
 	return original.withProps(op.props, annotations.follow(before, op.props, op.list)).withAdjust(adjust.follow(before, op.props, op.list));
 }
@@ -228,6 +228,7 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 		const group = part ?? op.part;
 		if (!group || (!part && partsIn(deck).some((other) => other.text === group.text))) return new InvalidParts();
 		rows.splice(at.index, 1, ...original.split(segment.body.range, op.at, boundary[1], op.next, group));
+		return new Changed(deck.original.withSegments(rows).withSplit(op.id, op.next), inverse);
 	} else if (op instanceof SetProps || op instanceof SwapScene || op instanceof SetAdjust || op instanceof SetFrame) {
 		for (const [entry, position] of Position.each(deck.entries)) {
 			const selected = position.index === at.index;
@@ -239,7 +240,7 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 				rows[position.index] = rewritten(entry, segment, op);
 			}
 		}
-	} else if (op instanceof SetBeats || op instanceof SetRange || op instanceof SetEnter || op instanceof SetNotes) {
+	} else if (op instanceof SetBeats || op instanceof SetRange || op instanceof SetEnter || op instanceof SetNotes || op instanceof SetLinks) {
 		rows[at.index] = original.with(op.change);
 	} else {
 		const unreachable: never = op;

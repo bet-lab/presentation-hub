@@ -2,7 +2,7 @@
 // 그 포트로 ack → ack → state 를 주고받은 뒤에만 상태와 명령이 오간다. 연결된 발표자 보기는 박동마다 살아 있다고 알리고,
 // 떠날 때 떠난다고 알린다. 타이머와 포트는 여기에만 있다.
 import { parseMessage, parseOffer, serializeMessage, serializeOffer } from './link.wire.ts';
-import { Ack, Bye, CommandMessage, Hello, InvalidMessage, StageGone, StateMessage } from './message.model.ts';
+import { Ack, Bye, CommandMessage, Hello, InvalidMessage, StageGone, StateMessage, TraceMessage } from './message.model.ts';
 import type { RestartId, SessionToken, WindowId } from './session.values.ts';
 import {
 	LINK_TIMING,
@@ -51,6 +51,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 		let alive = true;
 		// 발표자 보기에게서 아무것도 오지 않은 박동의 수
 		let silent = 0;
+		let presenter: string | undefined;
 		let timer: ReturnType<typeof setInterval> | null = null;
 		const end: StageEnd = {
 			send(m) {
@@ -68,6 +69,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 			pending.delete(drop);
 			links.delete(drop);
 			if (opened) on.unlink(end);
+			if (presenter) on.left?.(presenter);
 		};
 		pending.add(drop);
 		const deadline = setTimeout(drop, timing.quietMs);
@@ -75,6 +77,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 			if (!alive) return;
 			const m = parseMessage(ev.data);
 			if (m instanceof Bye) {
+				if (opened) presenter = m.win.value;
 				drop();
 				return;
 			}
@@ -98,8 +101,10 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 				on.link(end);
 				return;
 			}
-			if (m instanceof Hello) silent = 0;
+			if (m instanceof Hello) { presenter = m.win.value; silent = 0; }
+			if (m instanceof TraceMessage && m.win) on.trace?.(m);
 			if (m instanceof CommandMessage) {
+				presenter = m.command.win.value;
 				silent = 0;
 				on.message(m);
 			}
@@ -177,6 +182,7 @@ export function connectToOpener(win: Pick<TransportWindow, 'opener'>, token: Ses
 				on.lost();
 				return;
 			}
+			if (m instanceof TraceMessage && !m.win && link) on.trace?.(m);
 			if (!(m instanceof StateMessage)) return;
 			restart = m.state.restart;
 			if (link === null) {

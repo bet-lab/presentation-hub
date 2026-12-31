@@ -84,6 +84,7 @@ export type DeckPlayerOptions = {
 	keyCommand: KeyCommand;
 	/** 장면에 줄 mode. 문서의 모드가 정한다 */
 	sceneMode: Mode;
+	onlyCurrent?: boolean;
 	/** 재생이 낸 자동 진행 대기를 건다. 화면을 찍는 문서는 걸지 않아 청한 자리에 그대로 선다 */
 	advances: boolean;
 	/** 그리지 못한 자리 뒤의 다음과 이전을 청중이 보는 자리에서 다시 센다(audience.client.ts). 발표 문서만 그렇게 한다 */
@@ -106,7 +107,7 @@ export type DeckPlayerOptions = {
 export type DeckPosition = {
 	readonly at: number; readonly total: number; readonly time: number; readonly segment: number;
 	readonly seen: number; readonly unseen: Unseen | null;
-	readonly seenSegment: number; readonly seenBeat: number;
+	readonly seenSegment: number; readonly seenPage?: number; readonly seenBeat: number;
 	readonly seenId: string; readonly seenProgress: number;
 	/** 전환을 그리고 있는 동안에만 나가는 구간의 마지막 정지 자리 */
 	readonly transitionFrom?: number;
@@ -159,7 +160,7 @@ export type DeckPlayer = {
 	halt(): void;
 	/** 지금 덱에서 선 자리. 연 덱이 없으면 null 이다 */
 	position(): DeckPosition | null;
-	/** 몇째 구간(1부터)의 도착 자리. 덱에 없는 번호면 null 이다 */
+	/** 표시 번호에 해당하는 슬라이드의 도착 자리. 덱에 없는 번호면 null 이다 */
 	arrival(slide: number): number | null;
 	/** 그 구간의 자리 가운데 진행도가 가장 가까운 자리. 구간이 덱에 없으면 null 이다 */
 	find(place: DeckPlace): number | null;
@@ -264,6 +265,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		moveProgress: o.moveProgress,
 		ease: o.ease,
 		sceneMode: o.sceneMode,
+		onlyCurrent: !!o.onlyCurrent,
 		readiness: o.readiness,
 		begin: () => o.begin(),
 		release: () => o.release(),
@@ -439,7 +441,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 					return;
 				}
 				answer(current.showing, stopJson(current.showing.message.seq, at));
-				o.watch.arrived(at.value);
+				// 도착 직후에도 장면 시각은 흐를 수 있어 standing()으로는 이 그림을 얻지 못한다.
+				o.watch.arrived(at.value, objectStage(drawing, current.showing, at.value));
 			}
 		}
 		if (session !== current) return;
@@ -588,7 +591,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		// 첫 이동을 시작한 뒤에 알려야 그 다음 이동에서 안내를 거둘 수 있다.
 		if (session === opened && o.watch.missingScenes) {
 			const missing = plan.segments.flatMap(({ scene, index }) =>
-				message.scenes.find(scene) ? [] : [{ number: index.value + 1, scene: scene.text }]);
+				message.scenes.find(scene) ? [] : [{ number: index.value + (timeline.firstPage ?? 1), scene: scene.text }]);
 			if (missing.length) o.watch.missingScenes(missing);
 		}
 	};
@@ -681,16 +684,21 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				at: place.value, total: stops.length, time, segment: stops[place.value]?.segment.value ?? 0,
 				seen, unseen: audience.unseen(),
 				...(seen === place.value && !session.settled && session.transitionFrom !== null && { transitionFrom: session.transitionFrom }),
-				seenSegment, seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment),
+				seenSegment, ...(timeline.firstPage && { seenPage: timeline.firstPage + seenSegment }), seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment),
 				seenId: timeline.segments[seenSegment]?.id ?? '', seenProgress: stops[seen]?.progress.value ?? 0
 			};
 		},
 		arrival: (slide) => {
-			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === slide - 1) ?? -1;
+			const index = slide - (session?.showing.timeline.firstPage ?? 1);
+			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === index) ?? -1;
 			return at < 0 ? null : at;
 		},
 		find: (place) => (session === null ? null : findPlace(session.showing.timeline, place)),
-		slide: (segment) => (session?.showing.timeline.segments.findIndex(({ id }) => id === segment) ?? -1) + 1 || null,
+		slide: (segment) => {
+			const timeline = session?.showing.timeline;
+			const index = timeline?.segments.findIndex(({ id }) => id === segment) ?? -1;
+			return index < 0 ? null : index + (timeline?.firstPage ?? 1);
+		},
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {
@@ -701,6 +709,6 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		},
 		forget,
 		clear: () => drawing.clear(),
-		fit: () => { drawing.fit(); editing.fit(); }
+		fit: () => { drawing.fit(); editing.fit(); o.watch.fitted?.(); }
 	};
 }

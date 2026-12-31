@@ -9,7 +9,7 @@
 	let { theme, spec }: { theme: ThemeMeta; spec: ThemeSpec } = $props();
 	const text = (name: SpecName) => specText(spec.value(name));
 	const align = (name: SpecName) => alignText(spec.value(name));
-	const languages = $derived(languagesText(theme) || `적지 않음 (견본은 ${languageName(specimenLanguage(theme))})`);
+	const languages = $derived(languagesText(theme) || `미확인 (견본은 ${languageName(specimenLanguage(theme))})`);
 
 	const fonts = $derived([['제목', spec.fonts.heading], ['본문', spec.fonts.body], ['고정폭', spec.fonts.mono]] as const);
 	const fontText = ({ value, families }: SpecFont) => value.state === 'read' ? families[0]?.name ?? value.text : specText(value);

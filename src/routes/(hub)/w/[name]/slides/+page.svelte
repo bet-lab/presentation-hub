@@ -6,9 +6,10 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { DeckOfSlides } from '../../../../../slices/deck-catalog/index.ts';
-	import { createDeckFile, deckIdIssue, SlideList } from '../../../../../slices/deck-editing/index.ts';
+	import { createDeckFile, deckIdIssue, provideThemeLanguages, SlideList } from '../../../../../slices/deck-editing/index.ts';
 	import { createSlideView } from '../../../../../slices/hub-shell/index.ts';
 	import { openEvents } from '../../../../../slices/references/index.ts';
+	import { themeLanguages } from '../../../../../slices/themes/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -26,6 +27,7 @@
 		};
 	});
 	const view = createSlideView((search, options) => goto(resolve(`/(hub)/w/[name]/slides${search}`, { name: data.workspace.name }), options));
+	provideThemeLanguages(themeLanguages);
 </script>
 
 <svelte:head>
@@ -44,6 +46,7 @@
 		themesUrl: resolve('/api/w/[name]/themes', { name: place.name }),
 		ports: {
 			workspace: place.name,
+			languages: themeLanguages,
 			deckIdIssue,
 			createDeckFile: (input) => createDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
 			openEditor: place.openEditor,

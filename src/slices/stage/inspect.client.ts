@@ -256,13 +256,15 @@ function describe(at: number, sight: Sight, visible: Shown, frame: StageFrame, s
 	};
 }
 
-/** 쪽 번호와 출처 줄은 장면이 아니라 무대가 그려 고를 수 있는 요소에 들지 않는다 */
+/** 쪽 번호와 출처, 바닥글은 장면이 아니라 무대가 그려 고를 수 있는 요소에 들지 않는다 */
 const isPageFrame = (scale: Scale, { x, y }: { readonly x: number; readonly y: number }): boolean =>
-	[...scale.root.shadowRoot?.querySelectorAll('.ph-page-source > span, .ph-page-number') ?? []].some((line) => {
+	[...scale.root.shadowRoot?.querySelectorAll('.ph-page-source, .ph-page-footer, .ph-page-number') ?? []].some((line) => {
 		const range = line.ownerDocument.createRange();
 		range.selectNodeContents(line);
-		const box = scale.boxOf(range.getBoundingClientRect());
-		return x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4;
+		return [...range.getClientRects()].some(rect => {
+			const box = scale.boxOf(rect);
+			return x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4;
+		});
 	});
 
 export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQueryJson['pick']): InspectionJson {
@@ -282,9 +284,10 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 		}));
 		// 차례는 온 목록에서 센다. 보이는 것이 달라져도 고른 요소의 차례는 그대로다
 		const pickable: Sight = { ...sight, choices: sight.choices.filter(({ element }) => visible.has(element)) };
-		const chosen = pick === null ? -1 : 'at' in pick ? pick.at : sight.choices.findIndex(({ element }) =>
+		const page = pick !== null && 'x' in pick && isPageFrame(scale, pick);
+		const chosen = pick === null || page ? -1 : 'at' in pick ? pick.at : sight.choices.findIndex(({ element }) =>
 			element === elementAt(pickable, scale.ruler, { x: (pick.x - offset.x) / scale.times, y: (pick.y - offset.y) / scale.times }));
-		const missed = pick !== null && 'x' in pick && isPageFrame(scale, pick) ? 'page-frame' : 'empty';
+		const missed = page ? 'page-frame' : 'empty';
 		const found: InspectionJson = {
 			guides: guidesOf(sight, visible, frame, scale, canvas),
 			elements: sight.choices.map(({ element, picture }) => {
@@ -296,5 +299,23 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 		};
 		bench.calm();
 		return found;
+	});
+}
+
+/** 전체 비교는 검사 고르개와 같은 차례로 줄 수만 읽는다. 글자 값의 출처를 찾기 위해 스타일을 바꿀 필요가 없다. */
+export function inspectLines({ segment }: ObjectStage) {
+	const { frame } = segment.placed;
+	const { props } = frame.overlay;
+	if (!props) throw new Error('장면이 없습니다.');
+	const sight = readSight(frame.target, props);
+	const scale = scaleOf(frame, createBench(frame.target.closest<HTMLElement>('.ph-theme') ?? frame.target));
+	return sight.choices.flatMap(({ element, picture }, at) => {
+		const seen = sight.seenOf(element);
+		if (picture || !seen || !scale.ruler.isShown(element)) return [];
+		const text = sight.wordsOf(seen);
+		const count = baselinesOf(element, scale).length;
+		if (!text) return [];
+		if (!count) throw new Error('글자의 줄 수를 읽지 못했습니다.');
+		return [{ at, name: nameOf(sight, seen), text, count, element }];
 	});
 }

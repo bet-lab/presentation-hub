@@ -672,6 +672,33 @@ it('비율이 달라 만든 비율을 새로 적은 구간을 붙였을 때만 �
 	await vi.waitFor(() => expect(pasted).toHaveBeenCalledTimes(2));
 });
 
+it('다른 덱에서 온 구간을 붙이면 그 덱의 언어를 알리고, 이 덱에서 복사했거나 언어를 모르면 알리지 않는다', async () => {
+	const t = await pasting('paper');
+	const brought = vi.fn();
+	t.unbind();
+	stops.push(bindEditorKeys(document.body, t, vi.fn(), () => false, undefined, undefined, undefined, undefined, undefined, undefined, undefined, brought));
+	const written = (id: string, language: string, ref = photo('1')) => foreign(id, ref).replace('"segments"', `"language":"${language}","segments"`);
+	paste(foreign('x', photo('1')));
+	paste(written('y', 'fr'));
+	paste(written('z', 'en').replace('"deckId":"other"', '"deckId":"demo"'));
+	expect(brought).not.toHaveBeenCalled();
+	paste(written('w', 'en'));
+	expect(brought).toHaveBeenCalledExactlyOnceWith('en');
+	// 그림이 있는지 묻고 넣은 것도 알린다
+	paste(written('v', 'mixed', photo('8')).replace('"workspace":"paper"', '"workspace":"other"'));
+	t.responses.push(t.answer([]));
+	await vi.waitFor(() => expect(brought).toHaveBeenLastCalledWith('mixed'));
+	// 이름이 같아도 다른 작업 공간의 덱은 다른 덱이다
+	paste(written('u', 'en', photo('9')).replace('"deckId":"other"', '"deckId":"demo"').replaceAll('"workspace":"paper"', '"workspace":"other"'));
+	t.responses.push(t.answer([]));
+	await vi.waitFor(() => expect(brought).toHaveBeenLastCalledWith('en'));
+
+	const english = tab();
+	await english.open(read({ ...original, language: 'en' }));
+	expect(copyText(english.view)).toContain('"language":"en"');
+	expect(copyText(t.view)).not.toContain('"language"');
+});
+
 it.each([
 	['다른 허브 주소에서', 'http://127.0.0.1:9'],
 	['허브 주소 없이', undefined]

@@ -24,9 +24,11 @@
 	import InspectorInput from './InspectorInput.svelte';
 	import type { PictureTurns } from './picture-turns.client.ts';
 	import SceneMigration from './SceneMigration.svelte';
+	import { bodyTexts } from './segment-search.client.ts';
 	import type { MigrationReport } from './migrate-scenes.client.ts';
 	import SegmentFit from './SegmentFit.svelte';
 	import { lookOwner } from './take-view.client.ts';
+	import { themeLanguages } from './theme-languages.svelte.ts';
 
 	let { view, actions, resuming, pins, regions, tool, turns, undo, picked = $bindable() }: EditorPart & {
 		pins: PinPanel; regions: number; tool: ElementTool; turns: PictureTurns; undo(): void; picked: BoxPick | null;
@@ -59,7 +61,10 @@
 		...part, library, picked, pick, at: lead.picks === tool.picks && lead.segment === segment?.id ? lead.at : tool.picked?.place.at,
 		picks: tool.picks + lead.count, tool, turns
 	});
-	const themes = $derived(library ? themeOptions(library, view.generation) : []);
+	const languages = themeLanguages();
+	const UNSET = 'unset';
+	const language = $derived(view.deck.language);
+	const themes = $derived(library ? themeOptions(library, view.generation, language, languages) : []);
 	const currentTheme = $derived(library?.themes.find((entry) => entry.id === view.deck.theme));
 	const asset = $derived(library?.assets.find((entry) => entry.id === view.asset));
 	const space = $derived(view.workspace);
@@ -125,6 +130,24 @@
 		});
 	});
 
+	function footerField(key: 'text' | 'date', value: string, preview?: boolean) {
+		const footer = { ...actions.current().deck.footer };
+		if (value.trim()) footer[key] = value;
+		else delete footer[key];
+		return submit(part, { kind: 'setDeck', footer: footer.text || footer.date ? footer : null }, preview);
+	}
+
+	/** 슬라이드에 적은 본문. 발표자 노트와 덱의 제목은 언어를 짐작하는 데 쓰지 않는다 */
+	const written = () => view.deck.segments.flatMap(({ scene: id, props }) =>
+		bodyTexts(props, view.generation.sceneMetas.scenes.find((meta) => meta.id === id)?.fields));
+
+	/** 맞지 않는 테마는 새로 적용하지 않고 까닭과 쓸 수 있는 테마를 알린다. 이미 쓰는 테마는 그대로 둔다 */
+	function chooseTheme(next: string): string {
+		const theme = library?.themes.find(({ id }) => id === next);
+		if (!library || !theme || !themes.some(({ value }) => value === next) || actions.current().library !== view.library) return '테마 목록을 다시 확인하세요.';
+		return languages?.refusal(language, theme, library.themes) || submit(part, { kind: 'setDeck', theme: next });
+	}
+
 	function pick(index: number) {
 		if (segment) picked = { segment: segment.id, index, by: 'list' };
 	}
@@ -170,14 +193,22 @@
 			<InspectorInput {part} shared at="title" label="덱 제목" value={view.deck.title}
 				change={(title, preview) => submit(part, { kind: 'setDeck', title: String(title) }, preview)} />
 			<DeckRatio deck={view.deck} writable={view.writable} {ratio} {search} />
-			<InspectorChoice label="테마" name="theme" options={themes} disabled={!view.writable || !library}
-				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 사용 안 함' : view.deck.theme}
-				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library
-					? submit(part, { kind: 'setDeck', theme }) : '테마 목록을 다시 확인하세요.'} />
+			{#if languages}
+				<InspectorChoice label="언어" name="language" disabled={!view.writable} value={language ?? UNSET}
+					options={[{ value: UNSET, label: '미확인' }, ...languages.choices.map(({ id, name }) => ({ value: id, label: name }))]}
+					description={language ? '' : languages.suggestion(written())}
+					choose={(next) => submit(part, { kind: 'setDeck', language: languages.choices.find(({ id }) => id === next)?.id ?? null })} />
+			{/if}
+			<!-- 언어를 바꾸면 앞의 언어로 거절한 까닭을 걷는다. -->
+			{#key language}
+				<InspectorChoice label="테마" name="theme" options={themes} disabled={!view.writable || !library}
+					value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 사용 안 함' : view.deck.theme}
+					description={currentTheme && languages?.warning(language, currentTheme)} choose={chooseTheme} />
+			{/key}
 			{#if !view.peek && view.deck.segments.length}
 				<DeckScreenLink {view} {actions} to="themes" variant="outline">이 덱으로 테마 비교</DeckScreenLink>
 			{/if}
-			<label class="flex min-h-8 items-center gap-2">
+			<label class="flex min-h-8 items-center gap-2 [@media(hover:none)]:min-h-11">
 				<input type="checkbox" disabled={!view.writable} checked={view.deck.pageFrame === true}
 					onchange={(event) => {
 						issue = submit(part, { kind: 'setDeck', pageFrame: event.currentTarget.checked || null });
@@ -186,6 +217,21 @@
 				쪽 번호와 출처 표시
 			</label>
 			{#if issue}<Field.Error>{issue}</Field.Error>{/if}
+			{#if view.deck.pageFrame}
+				<div class="grid min-w-0 gap-3 [@media(hover:none)]:[&_input]:min-h-11 [@media(hover:none)]:[&_textarea]:min-h-11" data-deck-footer>
+					<InspectorInput {part} shared at="footer.text" label="공통 바닥글" breaks value={view.deck.footer?.text ?? ''}
+						change={(text, preview) => footerField('text', String(text), preview)} />
+					<div class="grid min-w-0 grid-cols-[minmax(0,1fr)_6rem] gap-2">
+						<InspectorInput {part} shared at="footer.date" label="날짜" value={view.deck.footer?.date ?? ''}
+							change={(date, preview) => footerField('date', String(date), preview)} />
+						<InspectorInput {part} shared at="firstPage" label="첫 쪽 번호" value={view.deck.firstPage ?? 1}
+							number={{ kind: 'number', label: '첫 쪽 번호', description: null, min: 1, max: 9999, step: 1, unit: null }}
+							change={(page, preview) => Number.isSafeInteger(page)
+								? submit(part, { kind: 'setDeck', firstPage: page === 1 ? null : Number(page) }, preview)
+								: '첫 쪽 번호는 1부터 9999까지의 정수로 입력하세요.'} />
+					</div>
+				</div>
+			{/if}
 			<DeckType {view} {actions} />
 		{:else if segment}
 			<!-- 쓰는 버전이 바뀌면 칸을 새로 만든다. 쓰던 글이 다른 버전에 들어가지 않고, 적지 못한 글은 따로 남는다. -->
@@ -204,7 +250,7 @@
 				{:else}
 					<ElementPanel {view} {actions} {tool} {undo} {pins} />
 					{#if segment.scene !== 'free-layout'}<ColumnPanel {tool} />{/if}
-					<AdjustList {view} {tool} />
+					<AdjustList {view} {actions} {tool} />
 					<div class="grid min-w-0 gap-1.5 border-b pb-3">
 						<h2 class="flex items-start gap-2 text-sm font-semibold wrap-anywhere">
 							<PanelsTopLeft class="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

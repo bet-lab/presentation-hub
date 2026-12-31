@@ -99,7 +99,7 @@ export function ownFamilyName(doc: Document, theme: ThemeName | NoTheme, familie
 }
 
 /** 덱 전체 글자를 테마 뿌리의 변수로 건다. 테마에 없는 글꼴을 돌려준다 */
-function wearType(o: OverlayOptions, type: DeckType): MissingValueJson[] {
+function wearType(o: Pick<OverlayOptions, 'root' | 'theme'>, type: DeckType): MissingValueJson[] {
 	const { root } = o;
 	const theme = getComputedStyle(root);
 	const read = (name: string): string => theme.getPropertyValue(name).trim();
@@ -128,6 +128,14 @@ function wearType(o: OverlayOptions, type: DeckType): MissingValueJson[] {
 	}
 	for (const [name, value] of values) if (value !== null) root.style.setProperty(name, value);
 	return missing;
+}
+
+/** 캡처에서 테마 변수가 바뀌면 원래 배율과 글꼴 역할을 새 값 위에 다시 건다. 앞서 계산한 크기를 거둬야 배율이 누적되지 않는다. */
+export function refreshType(root: HTMLElement, theme: OverlayOptions['theme'], type: DeckType): void {
+	if (type.scale) for (const name of SIZE_STEPS) root.style.removeProperty(name);
+	if (type.title?.font) root.style.removeProperty('--font-heading');
+	if (type.body?.font) root.style.removeProperty('--font-sans');
+	wearType({ root, theme }, type);
 }
 
 const descendants = (seen: Seen): readonly Seen[] => seen.children.flatMap((child) => [child, ...descendants(child)]);

@@ -3,11 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as v from 'valibot';
 import { runJsonChild } from '../../platform/child-json.server.ts';
-import type { createDeckPdf, ReadDeck } from './deck-pdf.server.ts';
+import type { createDeckPrint, ReadDeck } from './deck-pdf.server.ts';
 import { deckFile, plainText } from './serve.server.ts';
 
-// 덱 목록의 「내보내기」가 받을 때마다 만드는 파일. 라이브의 HTML 과 ZIP 은 저장할 때 구워 두므로(live-bakes) 여기서는 PDF 만 만든다. 굽지 않는
-// 실험은 세 형식을 모두 만든다.
+// 덱 목록의 「내보내기」가 받을 때마다 만드는 파일. 라이브의 HTML 과 ZIP 은 저장할 때 구워 두므로(live-bakes) 여기서는 PDF와 슬라이드 한 장의 PNG를 만든다. 굽지 않는
+// 실험은 네 형식을 모두 만든다.
 
 /** PDF 창에서 본 누락이다. 빈 배열이면 누락을 보지 못했다. 이 칸을 보내지 않는 기존 호출은 그대로 찍는다. */
 const missing = v.array(v.strictObject({
@@ -16,14 +16,22 @@ const missing = v.array(v.strictObject({
 
 /** 만들 파일. PDF 는 쪽을 가르는 단위를, HTML 과 ZIP 은 발표자 노트를 넣을지를 함께 적는다 */
 const Wanted = v.union([
+	v.strictObject({
+		format: v.literal('png'), generation: v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/)),
+		segment: v.pipe(v.string(), v.nonEmpty()), beat: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
+		source: v.union([
+			v.strictObject({ tag: v.pipe(v.string(), v.regex(/^"[a-f0-9]{64}"$/)) }),
+			v.strictObject({ copy: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)) })
+		])
+	}),
 	v.strictObject({ format: v.literal('pdf'), pages: v.picklist(['slide', 'stop']), missing: v.exactOptional(missing) }),
 	v.strictObject({ format: v.picklist(['html', 'zip']), notes: v.boolean() })
 ]);
-type Baked = Exclude<v.InferOutput<typeof Wanted>, { format: 'pdf' }>;
+type Baked = Exclude<v.InferOutput<typeof Wanted>, { format: 'pdf' | 'png' }>;
 
 /** 파일을 만드는 데 받는 것. live 와 workspace(이름) 는 라이브와 그 실험의 세대와 내용 폴더를 함께 읽는 구간이다. signal 이 끊기면 실험을 열지 않는다 */
 type DeckExportPorts = {
-	pdf: ReturnType<typeof createDeckPdf>;
+	print: ReturnType<typeof createDeckPrint>;
 	hubRoot: string;
 	deckIdIssue(id: string): unknown;
 	live: ReadDeck;
@@ -71,7 +79,7 @@ const unlessAborted = <T>(signal: AbortSignal, work: Promise<T>): Promise<T> => 
 });
 
 /**
- * 덱을 파일로 만들어 내려주는 함수. 셋째 인자가 실험의 이름이고, 없으면 라이브의 덱이다. 라이브와 실험, 세 형식을 통틀어 한 번에 하나만 만들고
+ * 덱을 파일로 만들어 내려주는 함수. 셋째 인자가 실험의 이름이고, 없으면 라이브의 덱이다. 라이브와 실험, 모든 형식을 통틀어 한 번에 하나만 만들고
  * 그동안 온 요청은 429 로 답한다. 받는 쪽이 끊으면 덱을 읽을 차례를 기다리는 중이어도 자리를 바로 비우고, 읽거나 만들기 시작했으면 그 일이 모두
  * 멈춘 뒤에 비운다
  */
@@ -80,7 +88,7 @@ export function createDeckExport(o: DeckExportPorts) {
 	return async (request: Request, id: string, workspace?: string): Promise<Response> => {
 		const { signal } = request;
 		const wanted = await wantedFile(request);
-		if (wanted === null || o.deckIdIssue(id) || (workspace === undefined && wanted.format !== 'pdf')) return plainText(400, '내보낼 덱과 형식을 읽지 못했습니다.');
+		if (wanted === null || o.deckIdIssue(id) || (workspace === undefined && wanted.format !== 'pdf' && wanted.format !== 'png')) return plainText(400, '내보낼 덱과 형식을 읽지 못했습니다.');
 		if (busy) return plainText(429, '다른 파일을 만드는 중입니다. 끝난 뒤 다시 받아 주세요.');
 		busy = true;
 		/** 차례가 와서 시작한 일 */
@@ -93,7 +101,7 @@ export function createDeckExport(o: DeckExportPorts) {
 			return work;
 		}));
 		try {
-			if (wanted.format === 'pdf') return await o.pdf(id, wanted.pages, signal, read, wanted.missing);
+			if (wanted.format === 'pdf' || wanted.format === 'png') return await o.print(id, wanted, signal, read, workspace);
 			// 실험을 닫아도 파일을 모두 읽을 때까지 고정 사본이 남아야 한다
 			return await read((_, root) => bakeFile(o.hubRoot, root, id, wanted, signal));
 		} catch (error) {
