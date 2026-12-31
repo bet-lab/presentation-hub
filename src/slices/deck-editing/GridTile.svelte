@@ -49,7 +49,12 @@
 			<span class="truncate font-medium">{row.title}</span>
 		</span>
 		{#if excerpt}<span class="truncate text-2xs text-muted-foreground" data-excerpt>{excerpt.place} · <MarkedText parts={excerpt.parts} /></span>{/if}
-		{#if facts}<span class={['truncate text-2xs', row.missing ? 'text-warning' : 'text-muted-foreground']}>{facts}</span>{/if}
+		{#if row.segment.skip || facts}
+			<span class="flex min-w-0 gap-1.5 text-2xs text-muted-foreground">
+				{#if row.segment.skip}<span class="shrink-0 font-medium">제외</span>{/if}
+				{#if facts}<span class={['truncate', row.missing && 'text-warning']}>{facts}</span>{/if}
+			</span>
+		{/if}
 	</button>
 </li>
 

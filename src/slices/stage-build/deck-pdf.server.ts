@@ -2,7 +2,7 @@ import { failedCaptureStop } from '../../platform/capture-browser.server.ts';
 import { deckIsMissing, sceneMetasOf, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
 import { stopPlaces } from './stop-places.server.ts';
 import { preparePdf, type PreparedPdf, type ExpandPrintDeck, type PdfEngineJson, type PdfPagesJson, type PdfRequestJson, type PdfResultJson } from './pdf-request.server.ts';
-import { deckFile, plainText } from './serve.server.ts';
+import { deckFile, NO_SLIDES_TO_EXPORT, plainText } from './serve.server.ts';
 
 // 허브가 요청을 받을 때마다 덱의 PDF 를 찍어 내려준다. 라이브의 HTML 과 ZIP 은 저장할 때 구워 두지만(live-bakes), PDF 는 받는 사람이
 // 있을 때만 만든다. 찍는 동안에는 쓰기를 막지 않는다: 덱과 세대를 읽는 구간만 그 읽기(ReadDeck) 안에서 돈다.
@@ -32,6 +32,7 @@ const prepare = (o: DeckPdfPorts, id: string, pages: PdfPagesJson, signal: Abort
 		segment !== seen[i].segment || number !== seen[i].number || scene !== seen[i].scene))) {
 		return Response.json({ missing }, { status: 409, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
 	}
+	if (!opened.ok && opened.errors[0]?.rule === 'deck-empty') return plainText(409, NO_SLIDES_TO_EXPORT);
 	const prepared = await preparePdf({
 		id, generation, opened, derived, pages, engine: o.engine, contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
 	});
@@ -51,7 +52,7 @@ export function createDeckPdf(o: DeckPdfPorts) {
 			if (result.ok) return deckFile(id, 'pdf', { bytes: Buffer.from(result.pdf), size: result.pdf.length });
 			console.error(`${id} 덱의 PDF 를 찍지 못했다(${result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop + 1}`}): ${result.message}`);
 			const stop = result.stop === null ? null : failedCaptureStop(ready.segments, result.stop, result.segmentId);
-			const place = stop === null ? null : stopPlaces(ready.segments, new Set([stop + 1]))[0];
+			const place = stop === null ? null : stopPlaces(ready.segments, new Set([stop + 1]), ready.sourceIndices)[0];
 			return plainText(409, !place
 				? '덱을 열지 못해 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.'
 				: `${place.label}의 그림이나 글꼴을 읽지 못해 PDF를 만들지 못했습니다. 편집기에서 확인해 주세요.`);

@@ -183,6 +183,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	}
 
 	const presenting = mode instanceof PresentMode;
+	const stops = presenting && mode.deck instanceof BootDeck ? mode.deck.references?.sourceStops : null;
 	const screen = presenting && mode.deck instanceof BootDeck ? mode.deck.screen : null;
 	let started = false;
 	let notice: HTMLElement | undefined;
@@ -304,7 +305,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			forgotten: () => o.capture.forgotten()
 		},
 		linkSource: {
-			state,
+			...(stops && { sourceStops: stops.values }), state,
 			onCommand: (order) => {
 				if (!presenting || !started) return;
 				awake?.renew();
@@ -372,7 +373,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), room: (taken) => { side = taken.right; o.room(taken); },
+						root: o.root, effects: o.effects, requests, onlyShown: !!stops, deck: o.decks, hold: (on) => hold('request', on), room: (taken) => { side = taken.right; o.room(taken); },
 						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {
 							leaving?.close();

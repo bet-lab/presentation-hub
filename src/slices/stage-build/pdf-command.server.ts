@@ -132,7 +132,7 @@ async function buildAndPrint(
 			for (const { rule, path, message } of opened.warnings) {
 				if (rule !== 'unknown-scene') continue;
 				const at = placeOf(path);
-				if (at.segment !== null && at.path === '/scene') process.stderr.write(`pdf: 덱 ${read.deck} · ${at.segment + 1}번 · ${message}\n`);
+				if (at.segment !== null && at.path === '/scene') process.stderr.write(`pdf: 덱 ${read.deck} · ${(opened.sourceIndices?.[at.segment] ?? at.segment) + 1}번 · ${message}\n`);
 			}
 		}
 		const { path } = prepared.request;
@@ -140,8 +140,9 @@ async function buildAndPrint(
 		if (!result.ok) {
 			// 슬라이드마다 찍을 때는 쪽이 정지 자리와 어긋난다. 찍지 않는 첫 자리에서 멈추면 쪽이 없다
 			const page = path === null ? result.stop : path.indices.indexOf(result.stop ?? -1);
+			const original = result.stop !== null && opened.ok ? opened.sourceStops?.[result.stop] : undefined;
 			const where = result.stop === null ? '덱을 열지 못했다'
-				: `정지 자리 ${result.stop + 1}${page === null || page < 0 ? '' : `(PDF ${page + 1}쪽)`}에서 멈췄다`;
+				: `정지 자리 ${(original ?? result.stop) + 1}${page === null || page < 0 ? '' : `(PDF ${page + 1}쪽)`}에서 멈췄다`;
 			return fail([`${where}: ${result.message}`, `pdf: ${read.deck} 덱을 찍지 못했다. 파일을 쓰지 않았다`]);
 		}
 		const out = roots.out(read.deck);

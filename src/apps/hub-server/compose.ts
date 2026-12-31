@@ -409,7 +409,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		requests: {
 			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
 			picture: savedPicture({
-				deck: review.deck,
+				deck: review.presentation,
 				live: async (source) => settledDrawingNames(await liveBuild(source)),
 				workspace: async (name, source) => settledDrawingNames(await pool.settled(await requireWorkspace(gate, name), source))
 			}),

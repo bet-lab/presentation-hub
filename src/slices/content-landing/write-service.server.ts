@@ -705,7 +705,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot, ports.finals?.withoutNotes) };
 	const scenes = createSceneRemoval(access, ports.scenes, ports.requests);
 	const { noteRequests, noteCommand } = createNoteRequests(access, {
-		settings: options.noteRequests, idIssue: ports.decks?.idIssue, deck: ports.review?.deck, scenes: ports.decks?.noteScenes,
+		settings: options.noteRequests, idIssue: ports.decks?.idIssue, deck: ports.review?.presentation ?? ports.review?.deck, scenes: ports.decks?.noteScenes,
 		separate: () => !!target && separateStorage(target, roots, ports.cleanup)
 	});
 	const { requests, requestReply } = createRequestService(access, {

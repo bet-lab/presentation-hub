@@ -405,3 +405,13 @@ it('질문에 이어진 요청은 이전 답을 유지하며 대상 문장이 �
 	});
 	expect(await (await agent({ action: 'show', id })).json()).toMatchObject({ item: { state: 'reply', proposal, stale: true } });
 });
+
+it('발표에서 제외한 장의 요청은 덱에 남고 다시 포함하면 같은 요청이 원래 멈춤에 나타난다', async () => {
+	const { browser, send, agent, save } = await open();
+	expect((await browser(first, send)).ok).toBe(true);
+	const tag = await save(send.tag, [{ ...slide, skip: true }]);
+	expect(await (await browser(first)).json()).toMatchObject({ items: [], titles: [] });
+	expect((await agent({ action: 'show', id: send.id })).status).toBe(404);
+	await save(tag, [slide]);
+	expect(await (await browser(first)).json()).toMatchObject({ items: [{ id: send.id, segmentId: slide.id, beat: 1 }] });
+});

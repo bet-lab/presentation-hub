@@ -12,6 +12,9 @@
 	import Shapes from '@lucide/svelte/icons/shapes';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
+	import { missingMedia } from './editor-clipboard.client.ts';
+	import { mediaRefs } from './media.client.ts';
+	import { deckUrl } from './save-api.wire.ts';
 	import { dragSensors } from './drag.client.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import { changedWord } from './history.client.ts';
@@ -58,6 +61,19 @@
 		['crossfade', Blend], ['fade', Contrast], ['push', GalleryHorizontalEnd], ['zoom', ZoomIn], ['morph', Shapes], ['continue', Link]
 	]);
 	const EntryIcon = $derived(icons.get(entry.kind) ?? Layers);
+	let missingFile = $state(false);
+	$effect(() => {
+		missingFile = false;
+		if (!row.segment.skip) return;
+		const hashes = [...mediaRefs([row.segment])].map((ref) => ref.slice(6));
+		const url = deckUrl({ id: view.deck.id, workspace: view.workspace });
+		if (!url || !hashes.length) return;
+		const abort = new AbortController();
+		void missingMedia(url, hashes, fetch, abort.signal).then((lost) => {
+			if (!abort.signal.aborted) missingFile = !!lost?.length;
+		});
+		return () => abort.abort();
+	});
 	const issues = $derived(view.warnings.filter(({ path }) => path.startsWith('/segments/' + row.index + '/')));
 	/** Shift를 누른 채 누르면 브라우저가 앞서 누른 자리부터 글을 고른다. 그러면 복사와 복제 키를 브라우저가 받는다. */
 	const keepSelection = (event: MouseEvent) => { if (event.shiftKey) event.preventDefault(); };
@@ -109,12 +125,12 @@
 				</button>
 			{/if}
 			<h3>
-				<button type="button" class="card grid w-full text-left" class:cursor-grab={view.writable} data-segment-id={row.id}
+				<button type="button" class={['card grid w-full text-left', { excluded: row.segment.skip }]} class:cursor-grab={view.writable} data-segment-id={row.id}
 					tabindex={stop ? 0 : -1} aria-current={selected ? 'true' : undefined} aria-pressed={chosen}
 					aria-describedby={marked && !small ? instruction + ' ' + uid : instruction}
 					title={row.title + ' · ' + row.scene} onclick={(event) => pick(event, row)}
 					onmousedown={keepSelection} {@attach view.writable ? drag.attach : undefined}>
-					<span class="number text-2xs tabular-nums text-muted-foreground">{row.index + 1}</span>
+					<span class="number text-2xs tabular-nums text-muted-foreground">{row.index + 1}{#if row.segment.skip}<span class="block whitespace-nowrap font-medium">제외</span>{/if}</span>
 					<SlidePicture {shot} source={copiedPicture.get(row.segment)} canvas={view.deck.canvas} />
 					<span class={['name font-medium', small ? 'line-clamp-2' : 'truncate']}>{row.title}</span>
 					{#if small && (marked || (points.length > 1 && !stepped))}
@@ -163,6 +179,9 @@
 				</span>
 			</div>
 		{/if}
+		{#if row.segment.skip && (row.segment.scene === 'placeholder' || missingFile)}
+			<p class="issue text-2xs text-warning">{missingFile ? '그림이나 영상이 없습니다.' : '비워 둔 칸이 있습니다.'}</p>
+		{/if}
 		{#if row.missing || issues.length}
 			<p class="issue text-2xs wrap-anywhere text-warning" title={issues.map((issue) => issue.message).join('\n')}>
 				{row.missing ? '컴포넌트 없음 · ' + row.scene : issues[0]?.message}
@@ -191,7 +210,9 @@
 	}
 	/* 이 구간으로 들어오는 전환. 번호 아래의 여백에 두어 구간의 높이를 늘리지 않는다. */
 	.turn { z-index: 1; top: 1.875rem; left: 0.375rem; width: var(--gutter); height: 1.375rem; border: 1px solid transparent; }
+	.head:has(.excluded) .turn { top: 2.875rem; }
 	.turn[aria-pressed='true'] { border-color: var(--selected); color: var(--selected); }
+	.excluded :global(.picture) { opacity: 0.5; }
 	.number { text-align: right; line-height: 1rem; }
 	.name { grid-column: 2; padding: 0.375rem 1.875rem 0 0; }
 	.excerpt { grid-column: 2; line-height: 1rem; padding-top: 0.25rem; }

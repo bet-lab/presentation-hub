@@ -140,7 +140,7 @@
 							</span>
 							<span class="grid min-w-0 gap-0.5">
 								<span class="line-clamp-2 font-medium text-pretty wrap-anywhere">{deckName(deck)}</span>
-								<span class="text-2xs text-muted-foreground tabular-nums">슬라이드 {deck.segmentCount}장</span>
+								<span class="text-2xs text-muted-foreground tabular-nums">{#if deck.excluded}발표 {deck.segmentCount}장 · 제외 {deck.excluded}장{:else}슬라이드 {deck.segmentCount}장{/if}</span>
 							</span>
 						</button>
 					</li>

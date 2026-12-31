@@ -4,7 +4,7 @@
 // 어느 칸에 있든(목록 안, 객체 안) 가리키는 것으로 센다.
 
 /** 구간 하나가 가리키는 매체 하나. segment 는 구간 id(글로 적지 않았으면 null)다 */
-export type DeckMediaRefJson = { segment: string | null; sha256: string };
+export type DeckMediaRefJson = { segment: string | null; skipped?: true; sha256: string };
 
 // 매체 참조 꼴. props.values.ts 와 scene-kit 의 것과 같다
 const MEDIA_REF = /^media:([0-9a-f]{64})$/;
@@ -41,7 +41,7 @@ const refsOfDeck = (deck: unknown): DeckMediaRefJson[] => {
 	for (const segment of segments) {
 		if (!isObject(segment)) continue;
 		const id = typeof segment.id === 'string' ? segment.id : null;
-		for (const sha256 of mediaHashesIn(propsOf(segment))) refs.push({ segment: id, sha256 });
+		for (const sha256 of mediaHashesIn(propsOf(segment))) refs.push({ segment: id, sha256, ...(segment.skip === true && { skipped: true }) });
 	}
 	return refs;
 };

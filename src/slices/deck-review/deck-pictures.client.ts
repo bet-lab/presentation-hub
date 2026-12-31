@@ -37,7 +37,9 @@ export async function openDeckPictures(place: DeckPlace): Promise<DeckPictures |
 				if (dropped.has(segment.id)) return null;
 				const before = missing.slice(0, Math.max(0, missing.findIndex(({ id }) => id === segment.id)));
 				const gone = before.reduce((sum, { id, beats }) => sum + (dropped.has(id) ? 1 + beats.length : 0), 0);
-				return path + '/thumbnails/' + (first - gone + Math.min(stop, count - 1)) + query;
+				const original = first - gone + Math.min(stop, count - 1);
+				const at = stops.sourceStops?.indexOf(original) ?? original;
+				return at < 0 ? null : path + '/thumbnails/' + at + query;
 			}
 		};
 	} catch {
