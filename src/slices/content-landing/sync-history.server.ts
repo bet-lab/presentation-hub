@@ -7,7 +7,7 @@ import { readTransferCommandResponse } from './command-transfer.wire.ts';
 import { advances } from './objects.server.ts';
 import { freshSync, locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
 import { syncChecks } from './sync-checks.server.ts';
-import { bindSync, tracking } from './sync-refs.server.ts';
+import { bindSync, remoteName, tracking } from './sync-refs.server.ts';
 import { afterCheck, checkInterrupted, checkRejected, retryingFetch, type CheckBackoff, type ScheduledReport } from './sync-schedule.server.ts';
 import type { SyncReport } from './sync-flow.server.ts';
 import { publishFile, regularFile, replacedFile } from './worktree.server.ts';
@@ -81,8 +81,8 @@ function resultKey({ state, stage, problem, retry, head, remote, experiment }: S
 /** 시작 복구가 끝난 큐 안에서 연다. 다른 프로세스나 사람이 바꾼 기록은 원래 값과 대조해 보존한다. */
 export async function openSyncHistory(live: WriterCheckout, remote: string, now = Date.now, revision = revisionOfBuild): Promise<SyncHistory> {
 	const site = await bindCheckout(live);
-	/** 원격 이름이 틀렸으면 여기서만 실패한다. 기록은 열려, 회차가 받기에 실패한 까닭을 남길 수 있다. */
-	const tracked = async () => (await tracking(await bindSync({ live, remote }))).get('main');
+	/** 이름이 틀린 원격에는 추적 브랜치가 없다. 기록은 그대로 열어, 받기에 실패한 까닭을 남기고 보낼 변경도 센다. */
+	const tracked = async () => remoteName(remote) ? (await tracking(await bindSync({ live, remote }))).get('main') : undefined;
 	const slot = createHash('sha256').update(remote).digest('hex');
 	const path = join(site.gitDir, 'hub-sync-' + slot + '.json');
 	const check = join(site.gitDir, 'hub-check-' + slot + '.json');

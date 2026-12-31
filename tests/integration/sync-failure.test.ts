@@ -541,11 +541,16 @@ it('서버를 끄는 동안 끝까지 마친 회차는 기록한다. 다시 켠 
 });
 
 it('쓸 수 없는 원격 이름은 실행하지 못한 까닭으로 남고 다음 상태도 읽힌다', async () => {
-	const { open, base, head, config } = await fixture();
+	const { open, a, first, base, head, config } = await fixture();
 	const server = open({ ...config, remote: 'my.remote' });
 	expect(await server.run()).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'manual' });
-	expect(await server.status()).toMatchObject({ sync: { report: { state: 'stopped' } } });
+	const failed = { state: 'stopped', stage: 'fetch', problem: 'fetch' };
+	expect(await server.status()).toMatchObject({ sync: { pending: false, report: failed } });
 	expect(await head()).toBe(base);
+	// 뒤이어 저장해도 보내지 못한 변경이 있다고만 더하고 멈춘 까닭은 남긴다.
+	await writeFile(join(first, 'article.txt'), '이 기기');
+	await a('commit', '-qam', '이 기기');
+	expect(await server.status()).toMatchObject({ sync: { pending: true, report: failed } });
 });
 
 it('연결하기 전에 드러난 원격 설정 오류는 주기로 되풀이하지 않고 사람이 다시 요청할 때까지 멈춘다', async () => {
