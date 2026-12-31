@@ -226,15 +226,15 @@ export type ExpandedDeckJson = {
 		readonly progress: number;
 		readonly at: number;
 		/** 그 구간의 쪽 틀: 쪽 번호(1부터)와 출처 줄(없으면 null). 쪽 틀을 그리지 않는 자리는 null 이다 */
-		readonly pageFrame: { readonly page: number; readonly source: string | null } | null;
+		readonly pageFrame: { readonly page: number | null; readonly source: string | null } | null;
 	}[];
 };
 
-/** 정지 자리의 쪽 틀을 읽는다. null 은 쪽 틀을 그리지 않는다는 뜻이다. 쪽 번호가 1 이상의 정수가 아니거나 출처 줄이 빈 글이면 값이 아니다 */
+/** 정지 자리의 쪽 틀을 읽는다. null 은 쪽 틀을 그리지 않는다는 뜻이다. 제외한 장의 미리보기는 쪽 번호 없이 출처만 보인다 */
 function readPageFrame(raw: unknown): PageFrame | NoPageFrame | InvalidValue {
 	if (raw === null) return new NoPageFrame();
 	if (typeof raw !== 'object' || !('page' in raw) || !('source' in raw)) return new InvalidValue();
-	const page = PageNumber.parse(raw.page);
+	const page = raw.page === null && raw.source !== null ? null : PageNumber.parse(raw.page);
 	const source = raw.source === null ? new NoSourceLine() : SourceText.parse(raw.source);
 	return page instanceof InvalidValue || source instanceof InvalidValue ? new InvalidValue() : new PageFrame(page, source);
 }

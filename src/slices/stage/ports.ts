@@ -41,7 +41,7 @@ export type SceneMetaJson = {
 export type SceneMetaListJson = { scenes: SceneMetaJson[] };
 
 /** 정지 자리에 그릴 쪽 틀. page 는 쪽 번호(구간 차례, 1부터)이고, 출처 줄을 적지 않은 구간은 source 가 null 이다 */
-export type PageFrameJson = { page: number; source: string | null };
+export type PageFrameJson = { page: number | null; source: string | null };
 
 /**
  * 정지 자리 하나. segment 는 구간 번호(0부터), at 은 기준 시각(초), dur 는 앞 자리에서 여기까지의 이동 시간(ms)이다.

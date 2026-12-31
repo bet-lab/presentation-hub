@@ -17,6 +17,7 @@ import {
 	OtherEnter,
 	PartSegment,
 	SegmentBody,
+	SourceOnly,
 	StandaloneSegment,
 	Unset,
 	WrittenMove,
@@ -582,6 +583,13 @@ const beatOf = (raw: ReadSegmentJson['beats'][number]): Beat => {
 	return raw.auto === undefined ? new ManualBeat(at, move) : new AutoBeat(at, move, must(Millis.parse(raw.auto)));
 };
 
+const frameOf = (raw: ReadSegmentJson) => {
+	if (raw.pageFrame === false) return new HidesFrame();
+	const source = optional(raw.source, SourceLine.parse);
+	if (!raw.skip) return new FollowsDeckFrame(source);
+	return source instanceof Unset ? new HidesFrame() : new SourceOnly(source);
+};
+
 const segmentOf = (raw: ReadSegmentJson): Segment => {
 	const range = raw.range === undefined ? ProgressRange.full() : must(ProgressRange.parse(raw.range[0], raw.range[1]));
 	const body = new SegmentBody(
@@ -593,8 +601,7 @@ const segmentOf = (raw: ReadSegmentJson): Segment => {
 		range,
 		raw.beats.map(beatOf),
 		enterOf(raw.enter),
-		// 꼴이 false 만 받으므로 pageFrame 을 적은 구간은 쪽 틀을 끈 구간이다
-		raw.pageFrame === undefined ? new FollowsDeckFrame(optional(raw.source, SourceLine.parse)) : new HidesFrame(),
+		frameOf(raw),
 		optional(raw.canvas, Overlaid.parse),
 		(raw.adjust ?? []).map((item) => must(Overlaid.parse(item)))
 	);

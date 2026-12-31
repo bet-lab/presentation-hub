@@ -63,7 +63,9 @@ export class PresenterState {
 		readonly unseen: Unseen | null = null,
 		readonly spot: SeenSpot | null = null,
 		readonly screen: DeckScreen | null = null,
-		readonly media: MediaUnread | null = null
+		readonly media: MediaUnread | null = null,
+		/** 발표를 다시 열 때 쓸 파일의 정지 자리. 이 값을 보내지 않는 옛 화면만 null이다. */
+		readonly sourceAt: StopIndex | null = null
 	) {}
 }
 

@@ -153,8 +153,8 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	if (role instanceof PresenterRole && presenter === null) return INERT_STAGE;
 	if (presenter !== null) enteredSavedPage(win);
 	let token = role instanceof StageRole ? role.token : SessionToken.random();
-	// 발표자 창에서 다시 열 때만 발표 순번을 받는다. 주소에는 파일의 정지 자리를 남긴다.
-	const marker = o.sourceStops ? '&shown=1' : '';
+	// 옛 발표자 창이 넘긴 shown=1만 발표 순번이다. 새 주소와 상태는 파일의 정지 자리를 쓴다.
+	const originalAt = (at: StopIndex) => StopIndex.parse(o.sourceStops?.[at.value] ?? at.value);
 	const address = (at: number) => {
 		if (!o.sourceStops || win.location.hash.split('&').includes('shown=1')) return at;
 		const next = o.sourceStops.findIndex((stop) => stop >= at);
@@ -190,14 +190,16 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		if (unseen instanceof InvalidNumber) return null;
 		const screen = s.screen === undefined ? null : DeckScreen.parse(s.screen);
 		if (screen instanceof InvalidId) return null;
-		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null));
+		const sourceAt = originalAt(at);
+		if (sourceAt instanceof InvalidNumber) return null;
+		return new StateMessage(new PresenterState(restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, sourceAt));
 	};
 
 	// 새로고침해도 같은 세션과 자리를 잇도록 해시에 토큰과 지금 자리를 적는다. 보내기와 따로 둔다: 다시 불러온 문서가
 	// 복원할 것은 첫 상태를 보내기 전에도 있어야 한다. 막히면(Safari 의 횟수 제한 등) 그냥 둔다.
 	// 주소는 문서 주소를 앞에 붙인 절대 주소로 넘긴다. 조각만 넘기면 <base> 기준으로 풀려 경로가 바뀐다.
 	const writeHash = (at: StopIndex): void => {
-		const original = StopIndex.parse(o.sourceStops?.[at.value] ?? at.value);
+		const original = originalAt(at);
 		if (original instanceof InvalidNumber) return;
 		const next = stageHash(token, original);
 		if (next === shownHash) return;
@@ -340,7 +342,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			// 발표자 보기는 이 토큰으로 이어진다. 첫 상태를 보내기 전에 다시 불러와도 같은 토큰으로 서게 먼저 적는다
 			remember();
 			// 토큰마다 이름이 하나라 이미 열린 발표자 보기가 있으면 새 창을 더 만들지 않고 그 창을 쓴다
-			return popup.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token) + marker, presenterName(token));
+			return popup.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), presenterName(token));
 		},
 		remember,
 		publish,
@@ -400,7 +402,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 	const role = parseHash(win.location.hash);
 	if (!(role instanceof PresenterRole)) return { send: () => {}, reopen: () => {}, close: () => {} };
 
-	const marker = win.location.hash.split('&').includes('shown=1') ? '&shown=1' : '';
+	const legacyMarker = win.location.hash.split('&').includes('shown=1') ? '&shown=1' : '';
 	let { token } = role;
 	const me = WindowId.random();
 	let seq = 0;
@@ -484,7 +486,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 		transport = connect();
 		win.name = presenterName(token);
 		try {
-			win.history.replaceState(null, '', withoutHash(win.location.href) + presenterHash(token) + marker);
+			win.history.replaceState(null, '', withoutHash(win.location.href) + presenterHash(token) + (last?.sourceAt ? '' : legacyMarker));
 		} catch {
 			// 주소를 못 고쳐도 이어진다
 		}
@@ -522,11 +524,12 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			}
 			// 새 토큰으로 연다. 가려져 느려졌을 뿐인 앞의 발표 화면이 남아 있으면 같은 토큰은 그 화면이 지킨다.
 			// 새 창은 연 창의 sessionStorage 를 복사해 받는다. 시계가 0이던 때를 여기 적어 두면 다시 연 발표 화면이 지난 시간을 잇는다
-			const { at, elapsed } = last;
+			const { at, sourceAt, elapsed } = last;
 			const fresh = SessionToken.random();
+			const hash = sourceAt ? stageHash(fresh, sourceAt) : stageHash(fresh, at) + legacyMarker;
 			sessionClock(win, fresh).follow(elapsed instanceof ClockWaiting ? null : elapsed.value + (Date.now() - takenAt));
 			const name = win.location.href.startsWith('file:') ? `ph-stage-${WindowId.random().value}` : '_blank';
-			const stage = win.open(stageAddress(win.location.href) + stageHash(fresh, at) + marker, name, '');
+			const stage = win.open(stageAddress(win.location.href) + hash, name, '');
 			if (stage === null || stage === undefined) return;
 			// 시계와 달리 복구용 이름은 청중 창과 그 창이 P로 열 발표자 창에 물려주지 않는다.
 			if (name !== '_blank') {

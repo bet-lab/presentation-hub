@@ -13,8 +13,8 @@ const slide = (view: Page) => view.getByRole('textbox', { name: '슬라이드 �
 const beat = (view: Page) => view.getByRole('textbox', { name: '2번째 장면 노트' });
 const linked = (view: Page) => expect(view.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', { timeout: 10_000 });
 
-async function open(stage: Page, base: string, query = '') {
-	await stage.goto(base + '/decks/demo/present' + query + '#s=' + token + '&at=1');
+async function open(stage: Page, base: string, query = '', at = 1) {
+	await stage.goto(base + '/decks/demo/present' + query + '#s=' + token + '&at=' + at);
 	await stage.evaluate(() => window.__deck.ready());
 	const [view] = await Promise.all([stage.waitForEvent('popup'), stage.keyboard.press('p')]);
 	await linked(view);
@@ -416,3 +416,36 @@ test('발표에서 제외한 장의 글·노트·영상 이름은 저장 전 사
 	}
 	expect(await (await page.request.get(site.url + api)).json()).toEqual(site.original);
 });
+
+for (const restore of [true, false]) {
+	test(`제외한 장을 ${restore ? '다시 포함한 뒤' : '새로 정하고 두 창을 새로고침한 뒤'} 발표 화면을 다시 열어도 같은 장이다`, async ({ page, site }) => {
+		const [board, first, last] = site.original.segments;
+		const tail = { ...first, id: 'tail', props: { title: '끝 장' } };
+		delete tail.enter;
+		const deck = (skip: boolean) => ({
+			...site.original, segments: [first, skip ? { ...board, skip: true as const } : board, last, ...(restore ? [] : [tail])]
+		});
+		const save = async (before: typeof site.original, skip: boolean) => {
+			const response = await page.request.put(site.url + api, {
+				headers: { origin: site.url, 'if-match': tag(before), 'x-deck-operations': 'setDeck' }, data: deck(skip)
+			});
+			expect(response.status(), await response.text()).toBe(204);
+		};
+		await save(site.original, restore);
+		const at = restore ? 5 : 6;
+		const view = await open(page, site.url, '', at);
+		await save(deck(restore), !restore);
+		if (!restore) {
+			await page.reload();
+			await page.evaluate(() => window.__deck.ready());
+			await view.reload();
+			await linked(view);
+		}
+		await expect(view.locator('.ph-presenter-place-now')).toHaveText(restore ? '2' : '3');
+		await page.close();
+		const [again] = await Promise.all([view.waitForEvent('popup'), button(view, '발표 화면 다시 열기').click()]);
+		await again.evaluate(() => window.__deck.ready());
+		await expect(again).toHaveURL(new RegExp('&at=' + at + '$'));
+		await expect(again.locator('body')).toContainText(restore ? String(last.props.title) : '끝 장');
+	});
+}

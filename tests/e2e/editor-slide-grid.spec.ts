@@ -589,3 +589,18 @@ test.describe('손가락 화면', () => {
 		await expect(row(page, 'e')).toHaveAttribute('aria-current', 'true');
 	});
 });
+
+test.describe('발표에서 제외한 장', () => {
+	const excluded = { ...letters, segments: letters.segments.map((row) => row.id === 'b' ? { ...row, skip: true as const } : row) };
+	test.use({ more: { decks: [excluded] } });
+	test('전체 보기에서 고르기 전과 뒤에 모두 제외 표시와 장면 수가 보인다', async ({ page, site }) => {
+		await open(page, site, excluded);
+		await spread(page);
+		const card = tile(page, 'b');
+		await expect(card.getByText('제외', { exact: true })).toBeVisible();
+		await expect(card).toContainText('장면 2개');
+		await card.click();
+		await expect(card.getByText('제외', { exact: true })).toBeVisible();
+		await expect(tile(page, 'a')).not.toContainText('제외');
+	});
+});

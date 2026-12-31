@@ -58,6 +58,6 @@ it('제외 때문에 첫 장이 된 모핑만 풀고 제외한 장의 한 장 �
 	const morph = { ...segment('c'), enter: { kind: 'morph' } };
 	const deck = { ...abc, pageFrame: true, segments: [abc.segments[1], morph] };
 	expect.soft(outputDeck(deck).segments[0].enter).toBeUndefined();
-	expect.soft(previewDeckFor(deck, 'b').pageFrame).toBeFalsy();
+	expect(previewDeckFor(deck, 'b')).toMatchObject({ pageFrame: true, segments: [{ skip: true }] });
 	expect(outputDeck({ ...deck, segments: [morph, abc.segments[1]] }).segments[0].enter).toEqual(morph.enter);
 });

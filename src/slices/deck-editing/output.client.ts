@@ -57,10 +57,9 @@ export function previewDeckFor(deck: DeckJson, id: string): DeckJson {
 	const row = deck.segments.find((row) => row.id === id);
 	if (!row?.skip) return outputDeck(deck);
 	const single = { ...row };
-	delete single.skip;
 	delete single.enter;
 	delete single.part;
-	return { ...deck, ...(deck.pageFrame && { pageFrame: false }), segments: [single] };
+	return { ...deck, segments: [single] };
 }
 
 /** 원본의 진단 위치도 함께 옮긴다. 제외한 장의 경고는 편집기에만 남는다. */

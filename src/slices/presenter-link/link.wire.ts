@@ -55,6 +55,7 @@ const StateShape = v.object({
 	restart: v.string(),
 	rev: v.number(),
 	at: v.number(),
+	sourceAt: v.optional(v.number()),
 	total: v.number(),
 	// 아직 재지 않는다. 그때 elapsedMs 는 0 이라, 이 칸을 모르는 앞 문서도 상태를 읽는다
 	clockWaiting: v.optional(v.literal(true)),
@@ -117,6 +118,8 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const restart = RestartId.parse(raw.restart);
 	const rev = Revision.parse(raw.rev);
 	const at = StopIndex.parse(raw.at);
+	const sourceAt = raw.sourceAt === undefined ? null : StopIndex.parse(raw.sourceAt);
+	if (sourceAt instanceof InvalidNumber) return new InvalidMessage();
 	const total = StopIndex.parse(raw.total);
 	const time = SceneTime.parse(raw.time);
 	const elapsed = raw.clockWaiting === true ? new ClockWaiting() : Elapsed.parse(raw.elapsedMs);
@@ -131,7 +134,7 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	if (spot instanceof InvalidNumber) return new InvalidMessage();
 	const unseen = raw.unseen === undefined ? null : readUnseen(raw.unseen);
 	if (unseen instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null);
+	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, sourceAt);
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -228,6 +231,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				restart: s.restart.value,
 				rev: s.rev.value,
 				at: s.at.value,
+				...(s.sourceAt && { sourceAt: s.sourceAt.value }),
 				total: s.total.value,
 				time: s.time.value,
 				...(s.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: s.elapsed.value }),

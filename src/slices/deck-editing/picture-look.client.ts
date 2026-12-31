@@ -59,11 +59,13 @@ const linkedBefore = ({ segments }: DeckJson, { part }: SegmentJson, index: numb
 
 /** 구간의 멈춘 그림들의 이름. 같으면 덱을 고쳐 저장했어도 같은 그림이다 */
 export function lookName({ deck, generation }: Pictured, { segment, index }: Placed): string {
-	const page = numbered(deck, segment) && !deck.segments[index]?.skip;
-	const before = deck.segments[index]?.skip ? [] : linkedBefore(deck, segment, index);
+	const skipped = deck.segments[index]?.skip;
+	const page = numbered(deck, segment) && !skipped;
+	const before = skipped ? [] : linkedBefore(deck, segment, index);
 	const start = before.findLastIndex((row) => row.skip) + 1;
 	return print([
 		generation.id, deck.theme, deck.canvas, deck.type ?? null, page ? deck.segments.slice(0, index).filter((row) => !row.skip).length : null,
+		...(skipped && numbered(deck, segment) && segment.source ? ['source'] : []),
 		before.slice(start).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
 	]);
 }
@@ -118,9 +120,10 @@ export function pictureDeck(
 	if (lookName({ deck, generation }, { segment, index }) !== want.look || want.beat > segment.beats.length) return 'changed';
 	const shown = previewDeckFor(deck, home.id);
 	const place = shown.segments.findIndex((row) => row.id === segment.id);
+	const picture = take && !take.use ? { ...segment, ...(home.skip && { skip: home.skip }) } : shown.segments[place];
 	const before = numbered(shown, segment) ? shown.segments.slice(0, place) : linkedBefore(shown, shown.segments[place], place);
 	return {
-		deck: withoutTakes({ ...shown, segments: [...before, take && !take.use ? segment : shown.segments[place]] }),
+		deck: withoutTakes({ ...shown, segments: [...before, picture] }),
 		stop: before.reduce((sum, { beats }) => sum + 1 + beats.length, want.beat)
 	};
 }

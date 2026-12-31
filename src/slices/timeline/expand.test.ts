@@ -179,6 +179,13 @@ describe('쪽 틀', () => {
 		expect(frames(deck(segment('a', 'quote-card', { source: '기상청, 2024', pageFrame: false })))).toEqual([[0, null]]);
 	});
 
+	it('제외한 장을 미리 볼 때 출처만 싣고 쪽 번호를 매기지 않는다', () => {
+		const one = segment('a', 'quote-card', { skip: true, source: '출처 A' });
+		expect(frames(framed(true, one))).toEqual([[0, { page: null, source: '출처 A' }]]);
+		expect(frames(framed(false, one))).toEqual([[0, null]]);
+		expect(frames(framed(true, segment('b', 'quote-card', { skip: true })))).toEqual([[0, null]]);
+	});
+
 	it('쪽 틀을 켠 덱은 정지 자리마다 그 구간의 쪽 번호(구간 차례, 1부터)와 출처 줄을 싣는다', () => {
 		const timeline = framed(
 			true,
