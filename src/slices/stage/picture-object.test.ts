@@ -214,3 +214,33 @@ it('편집기에서 실제로 멈춘 구간에만 겹친 물체 목록을 답하
 	expect(radii).toHaveLength(2);
 	expect(h.replies).not.toContainEqual(expect.objectContaining({ type: 'object-found', serial: 5 }));
 });
+
+it('여백과 글자는 준비가 끝난 지금 정지 자리의 캡처만 재고, 캔버스가 다르거나 재는 기능이 없으면 답하지 않는다', async () => {
+	const read = { guides: { margins: null, title: null, columns: null }, elements: [], picked: null };
+	const asked: unknown[] = [];
+	const h = start({ boot: deckBoot('capture'), objects: { ...objects(), inspect: (_on, pick) => { asked.push(pick); return read; } } });
+	const inspect = { type: 'picture-inspect', stop: 0, serial: 1, w: 1280, h: 800, pick: null };
+	h.begin(null);
+	h.send(inspect);
+	await h.deck.ready();
+	h.send({ ...inspect, serial: 2, stop: 1 });
+	h.send({ ...inspect, serial: 3, h: 720 });
+	h.send({ ...inspect, serial: 4, pick: { at: 2 } });
+	const moving = h.deck.seek(1);
+	h.send({ ...inspect, serial: 5 });
+	await moving;
+	await h.deck.ready();
+	h.send({ ...inspect, serial: 6, stop: 1 });
+	expect(h.replies).toEqual([
+		{ type: 'picture-inspected', serial: 4, stop: 0, ...read }, { type: 'picture-inspected', serial: 6, stop: 1, ...read }
+	]);
+	expect(asked).toEqual([{ at: 2 }, null]);
+
+	for (const options of [{ boot: deckBoot('capture'), objects: objects() }, { boot: deckBoot('present'), objects: { ...objects(), inspect: () => read } }]) {
+		const other = start(options);
+		other.begin(null);
+		await other.deck.ready();
+		other.send(inspect);
+		expect(other.replies).toEqual([]);
+	}
+});
