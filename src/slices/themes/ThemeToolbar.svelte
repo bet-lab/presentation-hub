@@ -6,6 +6,7 @@
 	import Grid from '@lucide/svelte/icons/grid-2x2';
 	import Left from '@lucide/svelte/icons/chevron-left';
 	import Right from '@lucide/svelte/icons/chevron-right';
+	import Ruler from '@lucide/svelte/icons/ruler';
 	import Search from '@lucide/svelte/icons/search';
 	import X from '@lucide/svelte/icons/x';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
@@ -18,7 +19,7 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 
 	let {
-		selection, themes, directory, decks, duplicateDecks = new Set<string>(), deck, set, pair, detail, large, total, stop, places, usable, status,
+		selection, themes, directory, decks, duplicateDecks = new Set<string>(), deck, set, pair, detail, large, inspecting, applying, total, stop, places, usable, status,
 		canFind = false, finding = false, findButton = $bindable<HTMLElement | null>(null),
 		height = $bindable(0), toolbarElement = $bindable<HTMLElement | null>(null),
 		update, choose, jump, close, toggleFind, copyButton
@@ -31,6 +32,10 @@
 		deck: string; set: string; pair: boolean;
 		/** 한 테마의 견본과 스펙을 본다 */
 		detail: boolean; large: boolean;
+		/** 크게 보며 여백과 글꼴을 잰다 */
+		inspecting: boolean;
+		/** 덱의 글자 설정까지 둔 적용 결과를 크게 본다 */
+		applying: boolean;
 		total: number; stop: number; places: readonly StopPlace[] | null;
 		/** 견본을 보고 있고, 덱을 고르면 그 덱의 테마를 바꿀 수 있다 */
 		usable: boolean;
@@ -161,6 +166,13 @@
 			<Button variant="outline" size="icon" class="[@media(hover:none)]:min-w-11" aria-label="다음 장면" disabled={stop >= total - 1} onclick={() => jump(stop + 1)}><Right /></Button>
 		</div>
 		{#if large}
+			{#if deck}
+				<div role="group" aria-label="보는 기준" class="flex gap-1 max-sm:w-full max-sm:*:flex-1">
+					<ToggleButton pressed={applying} onclick={() => update({ basis: null })}>내 덱에 적용한 결과</ToggleButton>
+					<ToggleButton pressed={!applying} onclick={() => update({ basis: 'theme' })}>테마 자체</ToggleButton>
+				</div>
+			{/if}
+			<ToggleButton pressed={inspecting} onclick={() => update({ inspect: inspecting ? null : '1' })}><Ruler />여백·글꼴 검사</ToggleButton>
 			<Button variant="outline" id="close-stage" class="max-sm:ml-auto" onclick={close}><X />닫기</Button>
 		{:else}
 			<div role="group" aria-label="보기 방식" class="flex gap-1">
