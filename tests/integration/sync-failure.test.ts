@@ -540,9 +540,11 @@ it('서버를 끄는 동안 끝까지 마친 회차는 기록한다. 다시 켠 
 	expect(await server.status()).toMatchObject({ sync: { report: { state: 'synced' }, lastSyncedAt: expect.any(String) } });
 });
 
-it('쓸 수 없는 원격 이름은 실행하지 못한 까닭으로 남고 다음 상태도 읽힌다', async () => {
+it.each(['my.remote', 'origin/main'])('쓸 수 없는 원격 이름 %s은 실행하지 못한 까닭으로 남고 다음 상태도 읽힌다', async (remote) => {
 	const { open, a, first, base, head, config } = await fixture();
-	const server = open({ ...config, remote: 'my.remote' });
+	// 이름이 경로로 쓰이면 이 파일 아래를 읽으려다 실패한다.
+	await a('update-ref', 'refs/remotes/origin/main', base);
+	const server = open({ ...config, remote });
 	expect(await server.run()).toMatchObject({ state: 'stopped', stage: 'fetch', problem: 'fetch', retry: 'manual' });
 	const failed = { state: 'stopped', stage: 'fetch', problem: 'fetch' };
 	expect(await server.status()).toMatchObject({ sync: { pending: false, report: failed } });

@@ -177,12 +177,13 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	}
 	let lastRead: { key: string; result: Promise<boolean> } | undefined;
 	async function pending(): Promise<boolean> {
-		const remoteRef = 'refs/remotes/' + remote + '/main';
+		// 틀린 이름은 다른 ref의 자리를 가리킬 수 있어 경로로 쓰지 않는다.
+		const known = () => remoteName(remote) ? loose('refs/remotes/' + remote + '/main') : null;
 		for (let attempt = 0; attempt < 3; attempt++) {
 			checkAnchor(site);
 			const head = loose(site.ref);
 			if (head && head === sent) return false;
-			const tip = loose(remoteRef);
+			const tip = known();
 			const key = [head, tip, sent].join('/');
 			if (lastRead?.key !== key) lastRead = { key, result: compare() };
 			const read = lastRead;
@@ -196,7 +197,7 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 			// 묶인 ref는 진행 중인 조회만 공유한다. Git을 기다리는 동안 저장이나 받기가 끝났으면 새 판을 확인한다.
 			if ((!head || !tip) && lastRead === read) lastRead = undefined;
 			checkAnchor(site);
-			if (key === [loose(site.ref), loose(remoteRef), sent].join('/')) return value;
+			if (key === [loose(site.ref), known(), sent].join('/')) return value;
 		}
 		throw new Error('라이브 커밋이 다시 바뀌었습니다.');
 	}
