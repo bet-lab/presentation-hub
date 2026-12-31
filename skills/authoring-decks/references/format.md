@@ -64,9 +64,9 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | `two-column` | `title`, `points` (array of strings), `image` (image media), `caption` | Points beside an image. The image fills the column width and shrinks when it would push the caption past the bottom margin |
 | `big-number` | `value`, `unit`, `description` | Keep the unwrapped value short |
 | `chart` (version 4) | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers), `showValues` (boolean), `focus` (number counted from 1, 0 for none), `xName`, `yName`, `unit`, `yNamePlace` (`auto`, `beside` or `above`), `legendPlace` (`top` or `right`) | Bars or lines. See the chart paragraph below |
-| `full-image` (version 2) | `image` (image media), `caption`, `fit` (`fill` or `whole`) | `fill` fills to the top and sides and crops the rest. `whole` shows the whole picture inside the margins with its caption, so use it for charts and paper figures |
+| `full-image` (version 3) | `image` (image media), `caption`, `fit` (`fill` or `whole`), then `zoom`, `centerX` and `centerY` ([framing](#frame-a-picture)) | `fill` fills to the top and sides and crops the rest. `whole` shows the whole picture inside the margins with its caption, so use it for charts and paper figures |
 | `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
-| `free-layout` | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
+| `free-layout` (version 2) | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
 | `placeholder` | `name`, `note` | Reserve a scene still in development |
 | `key-question` | `label`, `question` | One question to put to the audience |
 | `comparison` | `title`, then `leftName`, `leftText`, `leftPicture` (tagged object), `leftConclusion`, `leftColor` (color) and the same five for `right` | Two options in matching rows |
@@ -76,7 +76,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 
 A line break in `title` breaks the line at that place on the slide, so write `"앞줄\n뒷줄"` to split a title by meaning. Leave a title without line breaks to let the hub balance the lines. It never splits a Korean word. The `question` of `key-question` takes no line breaks.
 
-A segment still at version 1 of `full-image` draws as `fill`, but its fields stay locked in the editor and the deck cannot be baked. Add `"fit": "fill"` and set `sceneVersion` to 2 together.
+A segment still at version 1 or 2 of `full-image` draws as before, but its fields stay locked in the editor and the deck cannot be baked. Press `새 판으로 옮기기` in the editor, or edit the file: add `"zoom": 1, "centerX": 0.5, "centerY": 0.5`, add `"fit": "fill"` when coming from version 1, and set `sceneVersion` to 3 together.
 
 In a pan board, the current step stands out by its number and a border on all sides. The text of neighboring steps is visible from the start, so order the steps so that reading ahead does no harm. After changing the theme, check in both the presentation and the smaller editor stage that numbers and text stand out from the card background.
 
@@ -104,11 +104,23 @@ Give every box a `kind`, upper-left `x` and `y`, positive `width` and `height` i
 | --- | --- |
 | `text` | `text`, `color` and `font` (`--font-heading`, `--font-sans` or `--font-mono`) |
 | `shape` | `shape` (`rect` or `ellipse`), `fill` and `stroke` |
-| `image` or `video` | `src` with the original media reference and `alt` describing it |
+| `image` | `src` with the original media reference, `alt` describing it, `fit` (`whole` or `fill`), `zoom`, `centerX` and `centerY` ([framing](#frame-a-picture)) |
+| `video` | `src` with the original media reference and `alt` describing it |
 
-A picture or video keeps its proportions inside its box, and the scene paints nothing behind it. The boxes behind it show in the space left over and through the transparent pixels of a picture. A video is always opaque because the hub plays a copy without transparency. To tuck a title behind a building, list the text box first, then an image box with the building cut out.
+A video, or a picture with `fit` set to `whole`, keeps its proportions inside its box. `fill` covers the box and crops the rest. The scene paints nothing behind it. The boxes behind it show in the space left over and through the transparent pixels of a picture. A video is always opaque because the hub plays a copy without transparency. To tuck a title behind a building, list the text box first, then an image box with the building cut out.
 
 The gallery starts at arrival and uses default beats at 0.17, 0.83 and 1. Write those beats into the segment to use them in a deck. A video appears at the frame for its scene time and plays muted. Captures and PDF pages use the frame at the stop.
+
+A segment still at version 1 draws as before with the same locks as an old `full-image`. Add `"fit": "whole", "zoom": 1, "centerX": 0.5, "centerY": 0.5` to every image box and set `sceneVersion` to 2 together, even when the segment has no image box.
+
+### Frame a picture
+
+`full-image` and the image boxes of `free-layout` take the same framing. It applies only when `fit` is `fill`.
+
+- `zoom` runs from 1 to 8. At 1 the picture is the smallest size that covers its frame.
+- `centerX` and `centerY` run from 0 to 1 and place the center of the visible part as a share of the original width and height. `0.5` and `0.5` keep the middle. Near an edge the view stops where the picture ends.
+
+Write all three numbers even when nothing is cropped. The original file and other segments that use it stay as they are. HTML and ZIP exports still contain the whole original, so use a separately redacted file when a cropped part must stay private. Check `caption` or `alt` after changing the part that shows.
 
 ## Choose the transition and timeline
 

@@ -182,7 +182,7 @@ it('제안하는 화면 칸은 글 목록의 낱줄과 자유 배치의 글 상�
 	const columns = screenAt(segment, scenes);
 	expect(columns.labels).toEqual({ 'points[0]': '요점 1', 'points[1]': '요점 2', title: '제목', caption: '그림 설명' });
 	const boxes: Record<string, string>[] = [{ kind: 'text', text: '말풍선' }, { kind: 'image', alt: '그림', text: '무시' }];
-	const free = screenAt({ ...segment, scene: 'free-layout', props: { boxes } }, scenes);
+	const free = screenAt({ ...segment, scene: 'free-layout', sceneVersion: 2, props: { boxes } }, scenes);
 	expect(free.labels).toEqual({ 'boxes[0].text': '글 상자 1' });
 	expect(free.props).toEqual({ 'boxes[0].text': '말풍선' });
 	const current: NoteDeck = {

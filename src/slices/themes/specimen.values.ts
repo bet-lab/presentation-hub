@@ -192,12 +192,12 @@ export function specimenDeck(height: 720 | 800, images: SpecimenPictures, langua
 				source: words.growth.source
 			},
 			{
-				id: 'sum', scene: 'free-layout', sceneVersion: 1, seed: 6, beats: [{ at: 0.5 }, { at: 1 }],
+				id: 'sum', scene: 'free-layout', sceneVersion: 2, seed: 6, beats: [{ at: 0.5 }, { at: 1 }],
 				props: { boxes }, source: words.sum.source
 			},
 			{
-				id: 'figure', scene: 'full-image', sceneVersion: 2, seed: 7, beats: [],
-				props: { image: images.growth, caption: words.figure.caption, fit: 'whole' }, source: words.figure.source
+				id: 'figure', scene: 'full-image', sceneVersion: 3, seed: 7, beats: [],
+				props: { image: images.growth, caption: words.figure.caption, fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 }, source: words.figure.source
 			},
 			{
 				id: 'shapes', scene: 'image-grid', sceneVersion: 1, seed: 8, beats: [],

@@ -22,13 +22,14 @@
 	import InspectorFields from './InspectorFields.svelte';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorInput from './InspectorInput.svelte';
+	import type { PictureTurns } from './picture-turns.client.ts';
 	import SceneMigration from './SceneMigration.svelte';
 	import type { MigrationReport } from './migrate-scenes.client.ts';
 	import SegmentFit from './SegmentFit.svelte';
 	import { lookOwner } from './take-view.client.ts';
 
-	let { view, actions, resuming, pins, regions, tool, undo, picked = $bindable() }: EditorPart & {
-		pins: PinPanel; regions: number; tool: ElementTool; undo(): void; picked: BoxPick | null;
+	let { view, actions, resuming, pins, regions, tool, turns, undo, picked = $bindable() }: EditorPart & {
+		pins: PinPanel; regions: number; tool: ElementTool; turns: PictureTurns; undo(): void; picked: BoxPick | null;
 	} = $props();
 	const part = $derived({ view, actions, resuming });
 	const segment = $derived(view.segment);
@@ -56,7 +57,7 @@
 	let lead = $state.raw<{ segment: string | null; at: string; picks: number; count: number }>({ segment: null, at: '', picks: -1, count: 0 });
 	const context = $derived({
 		...part, library, picked, pick, at: lead.picks === tool.picks && lead.segment === segment?.id ? lead.at : tool.picked?.place.at,
-		picks: tool.picks + lead.count
+		picks: tool.picks + lead.count, tool, turns
 	});
 	const themes = $derived(library ? themeOptions(library, view.generation) : []);
 	const currentTheme = $derived(library?.themes.find((entry) => entry.id === view.deck.theme));

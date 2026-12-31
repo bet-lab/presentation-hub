@@ -210,7 +210,7 @@ test('애셋 화면에서 보낸 그림을 「큰 그림」에 담아 넣고, �
 	await settled(page);
 	await saved(page);
 	const deck: DeckJson = await (await page.request.get(hub.url + api)).json();
-	expect(deck.segments[length]).toMatchObject({ scene: 'full-image', props: { image: asset.detail.value, caption: asset.title, fit: 'fill' } });
+	expect(deck.segments[length]).toMatchObject({ scene: 'full-image', props: { image: asset.detail.value, caption: asset.title, fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 } });
 	await drawn(page, deck.segments[length].id);
 	const picture = page.frameLocator('[data-editor-stage] iframe').locator('.ph-stage:not([inert]) img');
 	await expect.poll(() => picture.evaluate((img) => img instanceof HTMLImageElement && img.naturalWidth > 0), READ).toBe(true);

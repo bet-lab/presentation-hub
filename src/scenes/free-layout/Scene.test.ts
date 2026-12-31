@@ -5,7 +5,7 @@ import Scene from './Scene.svelte';
 import type { Props } from './scene.ts';
 
 const area = { x: 5, y: 7, width: 80, height: 30, rotation: 20, appear: 0 };
-const picture = { ...area, kind: 'image', src: `media:${'a'.repeat(64)}`, alt: '나비' } as const;
+const picture = { ...area, kind: 'image', src: `media:${'a'.repeat(64)}`, alt: '나비', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } as const;
 const nextPicture = { ...picture, src: `media:${'b'.repeat(64)}`, alt: '잠자리' };
 const target = document.createElement('div');
 
@@ -28,7 +28,7 @@ describe('자유 배치', () => {
 		// jsdom에는 영상 디코더와 캔버스가 없다. 첫 프레임이 준비된 뒤에는 같은 시각에서 등장만 바꾼다.
 		vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
 		vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
-		const scene = input([{ ...picture, kind: 'video', appear: 0.5 }]);
+		const scene = input([{ ...area, kind: 'video', src: picture.src, alt: picture.alt, appear: 0.5 }]);
 		const mounted = svelteScene(Scene)(target, scene);
 		const drawings: HTMLCanvasElement[] = [];
 		const inputs: (void | Promise<void>)[] = [];
@@ -108,6 +108,25 @@ describe('자유 배치', () => {
 				expect(boxes.map((el) => el.dataset.kind), String(progress)).toEqual(expected);
 				expect(boxes[0]?.style.transform).toBe('rotate(20deg)');
 			}
+		} finally {
+			mounted.destroy();
+		}
+	});
+
+	it.each([
+		['여럿을 고르기 전의 무대', { pick: 0, grid: false, scale: 0.5, serial: 3 }, ['0'], 4],
+		['고른 것이 없는 옛 무대', { pick: null, grid: true, scale: 0.5, serial: 3 }, [], 0],
+		['지금 무대', { picks: [1, 0], grid: false, handles: false, area: null, guides: [], scale: 0.5, serial: 3 }, ['1', '0'], 0]
+	])('%s가 보낸 도구를 그린다', async (_, tool, selected, handles) => {
+		const shape = { ...area, kind: 'shape', shape: 'rect', fill: '--color-accent', stroke: '--color-border' } as const;
+		const scene = input([shape, shape], 'edit');
+		const mounted = svelteScene(Scene)(target, scene);
+		try {
+			await mounted.update({ ...scene, props: { ...scene.props, [Symbol.for('presentation-hub.free-layout-tool')]: tool } });
+			expect([...target.querySelectorAll<HTMLElement>('[data-layout-selection]')].map((node) => node.dataset.layoutSelection)).toEqual(selected);
+			expect(target.querySelectorAll('[data-layout-handle]')).toHaveLength(handles);
+			expect(target.querySelectorAll('[data-layout-guide], [data-layout-area]')).toHaveLength(0);
+			for (const index of selected) expect(target.querySelector<HTMLElement>(`[data-box="${index}"]`)?.dataset.layoutSerial).toBe('3');
 		} finally {
 			mounted.destroy();
 		}

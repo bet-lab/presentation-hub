@@ -45,7 +45,11 @@
 			"rotation": 0,
 			"appear": 0,
 			"src": "media:9a04f0d0027a98b9717c5a27a61fdf16320f3ee550c3dbeb093bc268de8a73dc",
-			"alt": "왼쪽은 줄무늬, 오른쪽은 불규칙한 파란 삼각형 무늬"
+			"alt": "왼쪽은 줄무늬, 오른쪽은 불규칙한 파란 삼각형 무늬",
+			"fit": "whole",
+			"zoom": 1,
+			"centerX": 0.5,
+			"centerY": 0.5
 		},
 		{
 			"kind": "text",

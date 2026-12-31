@@ -52,6 +52,12 @@ export function logicalPoint({ s, ox, oy }: Pick<PreviewLayoutJson, 's' | 'ox' |
 	return { x: (u - ox) / s, y: (v - oy) / s };
 }
 
+/**
+ * 화면에서 플레이어의 1px이 몇 px인지. 칸의 폭은 소수이고 안쪽 문서의 폭은 정수로 반올림되지만 내용은 늘지 않는다. 그래서 1px이 안 되는 차이는
+ * 배율이 아니다. 그것까지 나누면 끈 거리가 화면 너비마다 조금씩 달라진다.
+ */
+export const frameZoom = (outer: number, inner: number) => Math.abs(outer - inner) < 1 ? 1 : outer / inner;
+
 /** 논리 좌표를 덮개의 내용 영역 CSS px로 옮긴다. DPR은 이미 무대의 여백에 반영됐다. */
 export function projectPoint({ s, ox, oy }: PreviewLayoutJson, x: number, y: number) {
 	return { x: ox + x * s, y: oy + y * s };

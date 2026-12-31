@@ -90,6 +90,7 @@ export function createEditorSession(options: Options) {
 	let rested: PreviewTargetJson | null = null;
 	let revision = 0;
 	let acts = 0;
+	let outside = 0;
 	let confirming = false;
 	const drafts = new Set<symbol>();
 	/** 저장이 끝나기를 기다리는 곳. 저장 상태가 바뀔 때마다 다시 본다. */
@@ -149,6 +150,7 @@ export function createEditorSession(options: Options) {
 			}
 			const index = history?.deck.segments.findIndex((row) => row.id === selected?.segment);
 			history = startHistory(deck);
+			outside++;
 			// 합치면서 빠진 복원을 아직 모를 수 있다. 이력을 새로 시작하면 되돌릴 칸이 없으니 여기서 걷는다.
 			dismissRestore();
 			warnings = checked.ok ? checked.warnings : checked.errors;
@@ -175,6 +177,7 @@ export function createEditorSession(options: Options) {
 					const index = mine.segments.findIndex((row) => row.id === target?.segment);
 					history = rebaseHistory(history, deck, (state) => join(state)?.deck ?? null,
 						(before, after) => steps.set(after, recorded(before)), dropPast);
+					outside++;
 					({ warnings } = joined);
 					stored = theirs;
 					if (peeked || leavesView(mine, deck, target?.segment ?? null)) publish();
@@ -214,7 +217,7 @@ export function createEditorSession(options: Options) {
 		return {
 			deck, followDesigns, peek: peeked && { ...peeked, now: history.deck }, segment, chosen, target, generation, previews, workspace, asset,
 			writable: !closed && save.writable && !peeked, readOnly: save.readOnly,
-			warnings: peeked?.warnings ?? warnings, preview, missing, revision, acts, library, savedTag,
+			warnings: peeked?.warnings ?? warnings, preview, missing, revision, acts, outside, library, savedTag,
 			stored: peeked ? { deck: peeked.deck, at: peeked.commit } : stored ? { deck: stored } : undefined
 		};
 	}
@@ -342,6 +345,8 @@ export function createEditorSession(options: Options) {
 			next = moved.target;
 		}
 		history = result.history;
+		const op = typeof change === 'string' ? moved?.op : change;
+		if (op && RESTORES.has(op.kind)) outside++;
 		warnings = result.warnings;
 		const landed = landing(deck, next, index);
 		// 새 구간만 넣었거나 비율과 맞춤만 바꿨고 고른 자리가 같으면 편집하던 것은 그대로다. 열어 둔 설정 창과 확인 중인 파일이 이어진다.
@@ -636,6 +641,7 @@ export function createEditorSession(options: Options) {
 			if (closed || !history) return;
 			const index = history.deck.segments.findIndex((row) => row.id === target?.segment);
 			dismissRestore();
+			outside++;
 			stored = result.history.deck;
 			warnings = result.warnings;
 			if (formatDeck(after) === formatDeck(stored)) history = startHistory(stored);

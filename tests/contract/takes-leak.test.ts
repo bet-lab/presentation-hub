@@ -82,7 +82,7 @@ const marked = (id: string, over: { title?: string; hidden?: string; old?: strin
 			]
 		},
 		excluded,
-		{ id: 'last', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + PICTURE, caption: '쓰는 그림', fit: 'whole' }, beats: [] }
+		{ id: 'last', scene: 'full-image', sceneVersion: 3, seed: 1, props: { image: 'media:' + PICTURE, caption: '쓰는 그림', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 }, beats: [] }
 	]
 });
 

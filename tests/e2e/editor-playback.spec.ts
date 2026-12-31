@@ -123,7 +123,7 @@ test('전환을 보고 있으면 들어오는 전환만 보이고, 움직일 것
 test('자유 배치에서도 재생하는 동안에는 상자를 고르지 않고, 무대의 지우기가 슬라이드에 닿지 않으며, 멈추면 다시 상자를 고친다', async ({ page, controls }) => {
 	await controls.open((deck) => {
 		const box = { kind: 'shape', x: 200, y: 200, width: 300, height: 200, rotation: 0, appear: 0, shape: 'rect', fill: '--color-accent', stroke: '--color-accent' };
-		const slide = { scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: [box, { ...box, x: 700, appear: 1 }] }, beats: [{ at: 1, dur: 4000 }] };
+		const slide = { scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: [box, { ...box, x: 700, appear: 1 }] }, beats: [{ at: 1, dur: 4000 }] };
 		deck.segments = [{ id: 'boxes', ...slide }, { id: 'after', ...slide }];
 	});
 	const cover = page.locator('[data-editor-stage] [data-slot="covered-frame-cover"]');
