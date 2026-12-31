@@ -15,5 +15,5 @@
 	<title>버전 고르기 · {params.id} · {data.workspace.name} · 발표 허브</title>
 </svelte:head>
 
-<EditorEntry Editor={TakeChooser} id={params.id} workspace={data.workspace.name} screen={data.screen}
+<EditorEntry Editor={TakeChooser} id={params.id} workspace={data.workspace.name} screen={data.screen} unbuilt={data.unbuilt}
 	eventsUrl={resolve('/w/[name]/events', { name: data.workspace.name })} {openEvents} />

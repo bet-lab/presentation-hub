@@ -37,7 +37,11 @@ const INTERRUPTIONS: Record<string, string> = {
 	network: '슬라이드를 준비하는 데 필요한 파일을 내려받지 못했습니다.'
 };
 
-function failureOf(data: object): BuildFailure | null {
+const FRAME = /\n[^\S\n]*╭─\[[^\S\n]*(.+?)[^\S\n]*\][^]*?(?:\n[^\S\n]*─*╯|$)/g;
+/** 번들러의 오류 글에서 코드 조각을 걷고 파일과 줄만 남긴다. 고칠 사람에게는 자리만 있으면 되고, 코드의 글을 화면에 옮기지 않는다. */
+const said = (message: string) => message.replace(/^Build failed with \d+ errors?:\s*/, '').replace(FRAME, ' ($1)').replace(/\n{2,}/g, '\n').trim();
+
+export function failureOf(data: object): BuildFailure | null {
 	if (!('ok' in data) || data.ok !== false) return null;
 	if ('interrupted' in data && typeof data.interrupted === 'string') {
 		return { retrying: INTERRUPTIONS[data.interrupted] ?? '기기가 바빠 슬라이드를 준비하지 못했습니다.' };
@@ -45,7 +49,7 @@ function failureOf(data: object): BuildFailure | null {
 	const errors: unknown[] = 'errors' in data && Array.isArray(data.errors) ? data.errors : [];
 	return { errors: errors.flatMap((error) => {
 		if (!error || typeof error !== 'object' || !('message' in error) || typeof error.message !== 'string') return [];
-		return [{ scene: 'scene' in error && typeof error.scene === 'string' ? error.scene : null, message: error.message }];
+		return [{ scene: 'scene' in error && typeof error.scene === 'string' ? error.scene : null, message: said(error.message) }];
 	}) };
 }
 
@@ -62,6 +66,8 @@ type Watch = {
 	saved(tag: string | null): void;
 	/** 새 세대를 만들지 못했다. 이미 연 편집기는 앞 세대로 이어 간다 */
 	unbuilt(failure: BuildFailure): void;
+	/** 알림의 연결이 끊겼거나 다시 이어졌다. 끊긴 동안에는 허브가 무엇을 하는지 모른다 */
+	connected(on: boolean): void;
 	failed(message: string | null): void;
 };
 
@@ -116,9 +122,13 @@ export function watchEditor(o: Watch) {
 		if (opened || disconnected) reconnect();
 		opened = true;
 		disconnected = false;
+		o.connected(true);
+		// 다른 부품과 나눠 쓰는 연결에 늦게 붙으면 앞서 온 빌드 결과를 듣지 못했다. 아직 열지 못한 화면은 자료를 다시 읽어 맞춘다.
+		if (o.known() === undefined) void reload();
 	}, { signal });
 	source.addEventListener('error', () => {
 		disconnected = true;
+		o.connected(false);
 		if (source.readyState === 2) o.failed('파일 변경 알림이 끊겼습니다.');
 	}, { signal });
 	browser.addEventListener('online', reconnect, { signal });

@@ -57,6 +57,8 @@ export type EntryProps<G extends { id: string }, P> = {
 	/** 같은 주소를 듣는 요청 부품과 연결 하나를 나눠 쓴다. */
 	openEvents: (url: string) => Events;
 	screen: { generation: G; previews: P } | null;
+	/** 세대가 아직 없을 때 마지막 빌드의 실패. 알림이 전하는 것과 같은 꼴이다 */
+	unbuilt?: object | null;
 	/** 지금 그 덱이 없다. 처음부터 없으면 편집기 대신 없는 덱이라고 말한다 */
 	missing?: boolean;
 	Editor: Component<{

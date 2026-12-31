@@ -27,7 +27,7 @@ else await import(${JSON.stringify(BUILDER)});
 		});
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.goto(hub.url + '/decks/demo/edit');
-		const wait = page.getByRole('status').filter({ hasText: '허브가 다시 시도하고 있습니다. 준비되면 편집 화면이 저절로 열립니다.' });
+		const wait = page.getByRole('status').filter({ hasText: '허브가 다시 시도하고 있습니다. 준비되면 화면이 저절로 열립니다.' });
 		await expect(wait).toContainText('슬라이드를 준비하는 데 시간이 오래 걸립니다.', WAIT);
 		await expect(reconnect(page)).toHaveCount(0);
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
@@ -48,13 +48,23 @@ test('장면 코드의 오류로 첫 빌드가 거절되면 오류를 보이고,
 	try {
 		const scene = join(content.root, 'scenes/sample-card/scene.ts');
 		const original = await readFile(scene, 'utf8');
-		const broken = original + '\nconst broken: = ;\n';
+		const broken = original + '\nconst broken: = "적은 코드";\n';
 		await writeFile(scene, broken);
 		hub = await startHub({ content: content.root });
-		await page.goto(hub.url + '/decks/demo/edit');
-		const refused = page.getByRole('alert').filter({ hasText: '슬라이드 코드에 오류가 있어 편집 화면을 열지 못했습니다. 오류를 고치면 저절로 열립니다.' });
+		// 목록에서 건너온 편집 화면은 목록과 연결을 나눠 써서 앞서 온 알림을 듣지 못한다. 그래도 까닭을 보인다
+		await page.goto(hub.url + '/decks');
+		await page.locator('a[href="/decks/demo/edit"]').first().click();
+		const refused = page.getByRole('alert').filter({ hasText: '오류가 있어 슬라이드를 준비하지 못했습니다. 오류를 고치면 화면이 저절로 열립니다.' });
 		await expect(refused).toBeVisible(WAIT);
 		await expect(refused.getByRole('listitem').first()).toContainText('sample-card');
+		await expect(refused.getByRole('listitem').first()).toContainText('scenes/sample-card/scene.ts:');
+		await expect(refused).not.toContainText('적은 코드');
+		expect(await (await page.request.get(hub.url + '/decks/demo/edit')).text()).toContain('오류가 있어 슬라이드를 준비하지 못했습니다.');
+		const lost = await page.context().newPage();
+		await lost.goto(hub.url + '/decks/nowhere/edit');
+		await expect(lost.getByTestId('lost')).toContainText('없는 덱입니다.');
+		await expect(lost.getByText('저절로 열립니다')).toHaveCount(0);
+		await lost.close();
 		await expect(reconnect(page)).toHaveCount(0);
 		await writeFile(scene, original);
 		await opened(page);
