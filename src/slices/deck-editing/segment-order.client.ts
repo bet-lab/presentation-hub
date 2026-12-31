@@ -83,7 +83,7 @@ export function placeText(rows: Rows, ids: readonly string[], gap: number, shown
 	const before = rows.slice(0, gap).findLastIndex(stays);
 	const next = rows.slice(gap).findIndex(stays);
 	const after = next < 0 ? -1 : gap + next;
-	const place = before < 0 ? '맨 앞' : after < 0 ? `맨 뒤, ${before + 1}번 다음` : `${before + 1}번과 ${after + 1}번 사이`;
+	const place = before < 0 ? '맨 앞' : after < 0 ? `${before + 1}번 다음 맨 뒤` : `${before + 1}번과 ${after + 1}번 사이`;
 	const hidden = [before, after].filter((index) => index >= 0 && !shown.some(({ id }) => id === rows[index]?.id));
 	return `${place}에 놓습니다.` + (hidden.length ? ` ${hidden.map((index) => index + 1 + '번').join('과 ')}은 검색에 가려져 있습니다.` : '');
 }

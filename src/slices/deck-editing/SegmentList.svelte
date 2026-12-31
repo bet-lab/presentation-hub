@@ -501,16 +501,19 @@
 					<Button variant="outline" size="sm" aria-label="슬라이드로 돌아가기" class="shrink-0 [@media(hover:none)]:min-h-11"
 						onclick={() => { if (current) showStage(panel, current); }}>돌아가기</Button>
 				{/if}
-				<Button size="icon-sm" variant="ghost" class={touch} bind:ref={toggle} aria-expanded={replacing}
-					aria-label={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} title={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} onclick={toggleReplace}>
-					{#if replacing}<X aria-hidden="true" />{:else}<Replace aria-hidden="true" />{/if}
-				</Button>
-				{#if !replacing}
-					<Button size="icon-sm" variant="ghost" class={touch} bind:ref={expander} disabled={!entries.count || !!view.peek} aria-label="전체 보기" title="전체 보기" onclick={expand} data-expand>
-						<LayoutGrid aria-hidden="true" />
+				<!-- 여는 단추끼리 붙이고, 목록의 모양을 고르는 묶음과는 더 띄운다 -->
+				<div class={['flex shrink-0 gap-1 [@media(hover:none)]:gap-0', !replacing && 'mr-2 [@media(hover:none)]:mr-3']}>
+					<Button size="icon-sm" variant="ghost" class={touch} bind:ref={toggle} aria-expanded={replacing}
+						aria-label={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} title={replacing ? '바꾸기 닫기' : '찾아 바꾸기'} onclick={toggleReplace}>
+						{#if replacing}<X aria-hidden="true" />{:else}<Replace aria-hidden="true" />{/if}
 					</Button>
-					<ListLookToggle bind:look />
-				{/if}
+					{#if !replacing}
+						<Button size="icon-sm" variant="ghost" class={touch} bind:ref={expander} disabled={!entries.count || !!view.peek} aria-label="전체 보기" title="전체 보기" onclick={expand} data-expand>
+							<LayoutGrid aria-hidden="true" />
+						</Button>
+					{/if}
+				</div>
+				{#if !replacing}<ListLookToggle bind:look />{/if}
 			</div>
 			<label class="flex items-center gap-1.5 text-xs">
 				{#if replacing}<span class="shrink-0">찾을 말</span>{/if}
