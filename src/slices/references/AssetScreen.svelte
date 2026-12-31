@@ -276,7 +276,7 @@
 <div class="flex min-h-body min-w-0 flex-col wrap-anywhere break-keep" data-library>
 {#if !adding && !(learning && (example !== null || assets.length))}
 	<Toolbar wrap bind:height={toolbar} status={message || (catalog && !catalog.writable ? '읽기 전용' : '')}
-		class={locked ? 'max-sm:[&>[role=status]]:flex-none' : undefined} endClass={locked ? 'max-sm:w-full max-sm:[&>button]:flex-1' : undefined}>
+		class={locked ? 'max-sm:[&>[role=status]]:flex-none' : undefined} endClass={locked ? 'max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&>button]:transition-colors' : undefined}>
 		<SearchField label="애셋 검색" placeholder="제목, 태그, 원본 검색" bind:value={text} />
 		<div role="group" aria-label="애셋 종류" class="flex flex-wrap gap-1">
 			<ToggleButton variant="ghost" pressed={!filter} onclick={() => filter = ''}>전체</ToggleButton>
