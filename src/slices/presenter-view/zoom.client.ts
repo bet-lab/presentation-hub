@@ -7,6 +7,7 @@ import { button, element } from './parts.client.ts';
 // 영역은 덱 캔버스의 좌표로 보내고, 비율과 가장자리와 배율의 한도는 발표 화면이 맞춘다.
 
 type Zoom = NonNullable<LinkState['zoom']>;
+type Seen = Pick<LinkState, 'at' | 'zoom' | 'zoomTurn' | 'cover'>;
 type Point = { readonly x: number; readonly y: number };
 type Canvas = { readonly w: number; readonly h: number };
 
@@ -24,7 +25,7 @@ export type ZoomView = {
 	/** 고르는 동안의 안내. 고를 그림을 가리지 않게 그림 밖에 둔다 */
 	readonly tip: HTMLElement;
 	/** 받은 상태를 그린다. 명령을 보낼 수 없는 때면 null 이다 */
-	draw(state: Pick<LinkState, 'at' | 'zoom' | 'cover'> | null): void;
+	draw(state: Seen | null): void;
 	/** 원래 크기면 고르기를 시작하고, 고르거나 확대하는 중이면 원래 크기로 되돌린다 */
 	toggle(): void;
 	/** 고르거나 확대하는 중이다 */
@@ -49,7 +50,7 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 	layer.append(box);
 	preview.append(layer);
 
-	let state: Pick<LinkState, 'at' | 'zoom' | 'cover'> | null = null;
+	let state: Seen | null = null;
 	let picking = false;
 	/** 누른 채로 있는 포인터. first 는 옮기기 시작한 때의 영역이고, 새로 두르는 중이면 null 이다 */
 	let press: { readonly id: number; readonly from: Point; readonly first: Zoom | null; moved: boolean; area: Zoom | null } | null = null;
@@ -165,13 +166,15 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 		button: control,
 		tip: hint,
 		draw: (next) => {
-			// 자리가 바뀌거나 가리거나 끊기면 앞 그림에서 고르던 것을 버린다
-			if (next === null || next.cover !== undefined || (state !== null && next.at !== state.at)) {
+			// 자리가 바뀌거나 가리거나 끊기면 앞 그림에서 고르거나 옮기던 것을 버린다. 다른 곳에서 확대하거나 되돌리거나 요청 도구를 열면
+			// 차례가 바뀐다. 차례를 모르는 발표 화면이면 고르는 중에 확대되었는지, 옮기는 중에 원래 크기가 되었는지로 안다
+			if (
+				next === null || next.cover !== undefined || (state !== null && (next.at !== state.at || next.zoomTurn !== state.zoomTurn))
+				|| (picking ? next.zoom !== undefined : next.zoom === undefined)
+			) {
 				forget();
 				pick(false);
-			} else if (next.zoom !== undefined) pick(false);
-			// 청중 화면이 원래 크기로 돌아갔다. 옮기던 끌기가 다시 확대하지 않게 한다
-			else if (press !== null && press.first !== null) forget();
+			}
 			state = next;
 			render();
 		},

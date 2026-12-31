@@ -83,6 +83,41 @@ describe('발표자 보기의 확대', () => {
 		expect(v.sent).toEqual([]);
 	});
 
+	it('네모를 끄는 동안 다른 창이 확대하거나 차례가 바뀌면 누른 것과 틀을 함께 버린다. 되돌아온 뒤에 떼도 보내지 않는다', () => {
+		const ends: Record<string, Parameters<View['state']>[0][]> = {
+			'다른 창의 확대': [{ at: 1, zoomTurn: 5, zoom: MIDDLE }],
+			'다른 창의 확대와 복귀': [{ at: 1, zoomTurn: 5, zoom: MIDDLE }, { at: 1, zoomTurn: 6 }],
+			'차례를 모르는 발표 화면의 확대와 복귀': [{ at: 1, zoom: MIDDLE }, { at: 1 }],
+			'요청 도구': [{ at: 1, zoomTurn: 5 }],
+			'가렸다가 걷음': [{ at: 1, zoomTurn: 5, cover: 'black' }, { at: 1, zoomTurn: 6 }]
+		};
+		for (const [name, states] of Object.entries(ends)) {
+			const v = open(name.startsWith('차례를 모르는') ? { at: 1 } : { at: 1, zoomTurn: 4 });
+			v.key('KeyZ');
+			pointer(layer(v), 'pointerdown', 100, 100);
+			pointer(document, 'pointermove', 200, 160);
+			for (const state of states) v.state(state);
+			const zoom = states.at(-1)?.zoom;
+			expect([name, layer(v).dataset.mode, box(v).hidden, box(v).style.left]).toEqual([name, zoom ? 'move' : '', !zoom, zoom ? '25%' : box(v).style.left]);
+			pointer(document, 'pointermove', 220, 160);
+			pointer(document, 'pointerup', 220, 160);
+			vi.advanceTimersByTime(3000);
+			expect([name, v.sent]).toEqual([name, [['aim', 1]]]);
+			closeView();
+		}
+	});
+
+	it('끌어 옮기는 동안 다른 창이 되돌렸다가 새로 확대한 것만 보여도 앞 영역을 옮기던 것을 버린다', () => {
+		const v = open({ at: 1, zoomTurn: 4, zoom: MIDDLE });
+		pointer(layer(v), 'pointerdown', 320, 180);
+		pointer(document, 'pointermove', 340, 180);
+		v.state({ at: 1, zoomTurn: 6, zoom: { x: 0, y: 0, w: 320, h: 180 } });
+		expect([box(v).style.left, box(v).style.width]).toEqual(['0%', '25%']);
+		pointer(document, 'pointerup', 360, 180);
+		vi.advanceTimersByTime(500);
+		expect(v.sent).toEqual([]);
+	});
+
 	it('고르는 안내는 그림 밖의 머리줄에 적고, 고르기를 마치면 거둔다', () => {
 		const v = open();
 		const tip = v.q<HTMLElement>('.ph-zoom-tip');

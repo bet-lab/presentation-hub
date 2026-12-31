@@ -219,7 +219,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			time: position.time,
 			elapsedMs: elapsedMs ?? 0,
 			...(color === null ? {} : { cover: color }),
-			...(region !== null && { zoom: region })
+			...(region !== null && { zoom: region }),
+			...(zoom !== null && { zoomTurn: zoom.turn() })
 		};
 	};
 	/** 해시에 자리를 적는 함수. 발표 문서가 시작한 뒤에만 있다 */
@@ -331,10 +332,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
 				else if (order.action === 'aim') {
-					if (order.at !== undefined) zoom?.aim(order.win, order.at);
-				} else if (order.action === 'unzoom') zoom?.cancel(order.win);
+					if (order.at !== undefined) zoom?.aim(order.win, order.at, order.turn);
+				} else if (order.action === 'unzoom') zoom?.cancel(order.win, order.turn);
 				else if (order.action === 'zoom') {
-					if (order.at !== undefined && order.zoom !== undefined) zoom?.order(order.win, order.at, order.zoom);
+					if (order.at !== undefined && order.zoom !== undefined) zoom?.order(order.win, order.at, order.zoom, order.turn);
 				}
 				// 자리가 없는 「자리로」 명령은 버린다
 				else if (order.at !== undefined) jump(order.at);
@@ -409,7 +410,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), took: lens.end, room: (taken) => { side = taken.right; o.room(taken); },
+						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), took: lens.yield, room: (taken) => { side = taken.right; o.room(taken); },
 						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {
 							leaving?.close();

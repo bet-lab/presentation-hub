@@ -167,6 +167,16 @@ export class SeenSpot {
 	}
 }
 
+/** 확대의 차례. 확대하거나 되돌리거나, 고르던 것이 무효가 될 때마다 발표 화면이 올린다. 명령이 앞 차례의 것이면 늦은 것이다 */
+export class ZoomTurn {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: number): ZoomTurn | InvalidNumber {
+		return wholeNumber(raw) ? new ZoomTurn(raw) : new InvalidNumber();
+	}
+}
+
 /** 확대해 보는 영역(덱 캔버스 px). 캔버스 안에 드는지는 발표 화면이 맞춘다 */
 export class ZoomArea {
 	declare private readonly nominal: void;

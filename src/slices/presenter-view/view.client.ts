@@ -49,6 +49,8 @@ export type LinkState = {
 	unseen?: UnseenState;
 	/** 청중 화면이 확대해 보이는 영역. 덱 캔버스의 좌표(px)다 */
 	zoom?: { x: number; y: number; w: number; h: number };
+	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
+	zoomTurn?: number;
 };
 export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom';
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */

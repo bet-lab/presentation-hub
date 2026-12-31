@@ -406,6 +406,69 @@ describe('그림 위의 끌기를 갖는 도구는 하나다', () => {
 	});
 });
 
+describe('끝난 확대에 딸린 늦은 명령', () => {
+	const turn = (h: Harness): number | undefined => h.linkSource.state().zoomTurn;
+	const other = { x: 0, y: 0, w: 640, h: 400 };
+
+	it('요청 칸을 열면 발표자 보기에서 고르던 것이 끝났다고 바로 알리고, 그 고르기에서 온 명령은 받지 않는다', async () => {
+		const h = await present(1, { boot: REQUESTS, hub: {} });
+		const old = turn(h);
+		h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1', turn: old });
+		const told = h.remembered.length;
+		press('KeyR');
+		expect([turn(h) === old, h.remembered.length > told]).toEqual([false, true]);
+		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: MIDDLE, win: 'w1', turn: old });
+		expect([zoom(h), h.root.querySelector<HTMLElement>('.ph-request')?.hidden]).toEqual([undefined, false]);
+		// 그 뒤에 새로 고른 것은 받는다
+		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: MIDDLE, win: 'w1', turn: turn(h) });
+		expect(zoom(h)).toEqual(MIDDLE);
+	});
+
+	it('다른 곳에서 확대하거나 되돌리거나 넘기거나 가린 뒤에는, 그 전에 시작한 고르기와 옮기기와 되돌리기를 받지 않는다', async () => {
+		const ends: Record<string, (h: Harness) => Promise<void> | void> = {
+			확대: (h) => enlarge(h),
+			'확대했다가 복귀': (h) => { enlarge(h); press('KeyZ'); },
+			'확대했다가 복귀하고 다시 확대': (h) => { enlarge(h); press('KeyZ'); enlarge(h); },
+			'넘겼다가 돌아옴': async () => { press('ArrowRight'); await flush(); press('ArrowLeft'); await flush(); },
+			'가렸다가 걷음': () => { press('KeyB'); press('KeyB'); }
+		};
+		for (const [name, end] of Object.entries(ends)) {
+			const h = await present(1, { expandDeck: () => PLAN });
+			const old = turn(h);
+			h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1', turn: old });
+			await end(h);
+			const now = zoom(h);
+			h.linkSource.onCommand({ action: 'aim', at: 1, win: 'w1', turn: old });
+			expect([name, h.timers().includes(3500)]).toEqual([name, false]);
+			h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: other, win: 'w1', turn: old });
+			h.linkSource.onCommand({ action: 'unzoom', win: 'w1', turn: old });
+			expect([name, zoom(h)]).toEqual([name, now]);
+			h.close();
+		}
+	});
+
+	it('확대한 그림을 옮기는 동안에는 차례가 그대로라, 두 창이 이어서 옮긴다', async () => {
+		const h = await present();
+		enlarge(h);
+		const now = turn(h);
+		drag(stage(h), [600, 400], [500, 400]);
+		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: other, win: 'w1', turn: now });
+		h.linkSource.onCommand({ action: 'zoom', at: 1, zoom: MIDDLE, win: 'w2', turn: now });
+		expect([turn(h), zoom(h)]).toEqual([now, MIDDLE]);
+	});
+
+	it('발표자 보기에서 거의 전체를 둘러 확대할 것이 없으면, 이 화면에서 고르던 것과 요청 칸을 그대로 둔다', async () => {
+		const whole = { action: 'zoom', at: 1, zoom: { x: 0, y: 0, w: 1280, h: 800 }, win: 'w1' } as const;
+		const h = await present(1, { boot: REQUESTS, hub: {} });
+		press('KeyZ');
+		h.linkSource.onCommand(whole);
+		expect(picking(h)).toBe(true);
+		press('KeyR');
+		h.linkSource.onCommand(whole);
+		expect(h.root.querySelector<HTMLElement>('.ph-request')?.hidden).toBe(false);
+	});
+});
+
 describe('발표자 보기의 확대 명령', () => {
 	it('보고 있던 자리에서 고른 영역이면 확대하고, 늦게 온 앞 자리의 것은 버린다', async () => {
 		const h = await present();

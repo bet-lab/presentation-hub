@@ -384,6 +384,57 @@ test('두 발표자 창 가운데 하나가 그만둬도 다른 창이 고르는
 	await stop(page, 3);
 });
 
+/** 발표자 창에서 고르기 시작해 네모를 끄는 데까지 한다. 손은 떼지 않는다 */
+async function hold(presenter: Page): Promise<void> {
+	await presenter.keyboard.press('z');
+	const { x, y, width, height } = await boxOf(presenter.locator('.ph-zoom-layer'));
+	await presenter.mouse.move(x + width * 0.1, y + height * 0.1);
+	await presenter.mouse.down();
+	await presenter.mouse.move(x + width * 0.3, y + height * 0.35, { steps: 4 });
+	await expect(presenter.locator('.ph-zoom-box')).toBeVisible();
+}
+
+test('발표자 창에서 네모를 끄는 동안 다른 곳에서 확대했다 되돌리면, 손을 떼도 확대가 되살아나지 않는다', async ({ page }) => {
+	await open(page, 1, '4');
+	const first = await desk(page, '4', DESK);
+	const second = await desk(page, '4', DESK);
+	for (const other of [second, page]) {
+		await hold(first);
+		await other.keyboard.press('z');
+		if (other === page) await page.mouse.click(720, 450);
+		else await other.locator('.ph-zoom-layer').click();
+		await expect(first.locator('.ph-presenter-zoom')).toHaveText('200% 원래 크기');
+		// 끌던 네모가 아니라 청중이 보는 영역을 두른다
+		expect((await boxOf(first.locator('.ph-zoom-box'))).width).toBeCloseTo((await boxOf(first.locator('.ph-zoom-layer'))).width / 2, -1);
+		await other.keyboard.press('Escape');
+		await expect(first.locator('.ph-presenter-zoom')).toHaveText('확대');
+		await expect(first.locator('.ph-zoom-box')).toBeHidden();
+		await first.mouse.up();
+		await page.waitForTimeout(300);
+		expect(await zoomed(page)).toBeNull();
+		await expect(first.locator('.ph-presenter-zoom')).toHaveText('확대');
+	}
+});
+
+test('발표자 창에서 처음 고르는 중에 청중 화면에서 요청 칸을 열면 고르기가 끝나고, 손을 떼도 요청 칸이 남는다', async ({ page }) => {
+	await open(page, 1, '5', DESK, 'auto');
+	const presenter = await desk(page, '5', DESK, 'auto');
+	await hold(presenter);
+	await page.keyboard.press('r');
+	await expect(page.locator('.ph-pointing')).toBeVisible();
+	await expect(presenter.locator('.ph-presenter-zoom')).toHaveText('확대');
+	await expect(presenter.locator('.ph-zoom-box')).toBeHidden();
+	await presenter.mouse.up();
+	await page.waitForTimeout(300);
+	await expect(page.locator('.ph-pointing')).toBeVisible();
+	expect(await zoomed(page)).toBeNull();
+	// 그 뒤에 새로 고르면 확대가 그림을 받는다
+	await presenter.keyboard.press('z');
+	await presenter.locator('.ph-zoom-layer').click();
+	await expect.poll(() => zoomed(page)).toBe('on');
+	await expect(page.locator('.ph-pointing')).toBeHidden();
+});
+
 test('발표자 창에서 끌던 손을 떼도 그사이 청중 화면에 연 요청 칸이 닫히지 않는다', async ({ page }) => {
 	await open(page, 1, '2');
 	const presenter = await desk(page, '2', DESK);

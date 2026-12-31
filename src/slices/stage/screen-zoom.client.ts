@@ -11,10 +11,14 @@ import { moveRegion, regionAt, regionOver } from './zoom.decide.ts';
 // 앱의 주석 도구가 켜져 있으면 끌기는 그 도구의 것이라, 확대한 그림은 그대로 두고 옮기지 않는다.
 // 끌지 않고 누른 것은 장면의 것이다. 확대하지 않았을 때처럼 장면의 단추가 받는다. 값을 끌어 정하는 입력 칸과 영상의 조작 막대도 그대로다.
 // 발표자 보기에서 고르는 동안에도 대기를 붙든다. 창마다 따로 세고, 소식 없이 사라진 창의 것은 스스로 놓는다(aim).
+// 확대하거나 되돌리거나 다른 도구가 그림을 받아 가면 차례(turn)를 올린다. 발표자 보기는 앞 차례에 시작한 고르기와 옮기기를 버리고, 이 화면은
+// 그사이 길에 있던 앞 차례의 명령을 받지 않는다.
 // 슬라이드나 멈춤점이 바뀌면 원래 크기로 돌아온다(began, seen). 문서를 다시 불러와도 원래 크기로 연다.
 
 /** 발표자 보기의 이름. 이름 없이 온 명령은 한 창의 것으로 친다 */
 type Win = string | undefined;
+/** 명령을 보낸 창이 보고 있던 차례. 차례를 모르는 앞 문서의 명령에는 없다 */
+type Turn = number | undefined;
 
 /** 이보다 적게 움직이고 떼면 누른 것이다(화면 px) */
 const STILL = 4;
@@ -32,6 +36,8 @@ export type ZoomLook = { readonly picking: boolean; readonly zoom: number | null
 export type ScreenZoom = {
 	/** 확대해 보는 영역. 원래 크기면 null 이다 */
 	region(): ZoomJson | null;
+	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
+	turn(): number;
 	look(): ZoomLook;
 	/** 고르거나 확대하는 중이다 */
 	active(): boolean;
@@ -39,14 +45,16 @@ export type ScreenZoom = {
 	toggle(): void;
 	/** 고르기를 그만두고 원래 크기로 되돌린다. 화면을 가린 동안에는 걷을 때까지 그대로 둔다 */
 	restore(): void;
-	/** 덱이 움직이기 시작했거나 다른 도구가 그림을 받아 간다. 원래 크기로 돌아온다 */
+	/** 덱이 움직이기 시작했다. 원래 크기로 돌아온다 */
 	end(): void;
+	/** 다른 도구가 그림을 받아 간다. 원래 크기로 돌아오고, 발표자 보기에서 고르던 것도 끝났다고 알린다 */
+	yield(): void;
 	/** 발표자 보기 win 이 자리 at 을 보며 확대할 곳을 고르고 있다. 자동 진행만 멈추고 화면에는 드러내지 않는다 */
-	aim(win: Win, at: number): void;
+	aim(win: Win, at: number, turn: Turn): void;
 	/** 발표자 보기 win 이 고르기를 그만두었거나 원래 크기로 되돌린다. 이 화면이나 다른 창에서 고르던 것은 그대로다 */
-	cancel(win: Win): void;
+	cancel(win: Win, turn: Turn): void;
 	/** 발표자 보기 win 이 자리 at 을 보고 고른 영역. 그사이 자리가 바뀌었으면 버린다 */
-	order(win: Win, at: number, box: ZoomJson): void;
+	order(win: Win, at: number, box: ZoomJson, turn: Turn): void;
 	/** 청중이 보는 자리가 바뀌었을 수 있다. 앞 그림에서 고른 확대면 되돌린다 */
 	seen(): void;
 	/** 화면을 가렸다. 고르기와 끌기를 그만둔다. 확대한 자리는 걷을 때까지 그대로다 */
@@ -97,6 +105,8 @@ export function createScreenZoom(o: {
 	layer.append(frame, hint);
 
 	let region: ZoomRegion | null = null;
+	let turn = 0;
+	const late = (seen: Turn): boolean => seen !== undefined && seen !== turn;
 	/** 확대한 때 청중이 보던 자리 */
 	let stood: number | null = null;
 	let picking = false;
@@ -151,6 +161,8 @@ export function createScreenZoom(o: {
 		const before = region;
 		picking = next.picking;
 		region = next.region;
+		// 확대한 그림을 옮기는 것은 같은 차례다
+		if ((before === null) !== (region === null)) turn += 1;
 		stood = region === null && !picking ? null : o.at();
 		press = grip = null;
 		frame.hidden = true;
@@ -170,6 +182,11 @@ export function createScreenZoom(o: {
 		if (before !== region) tell();
 	};
 	const restore = (here: boolean): void => set({ picking: false, region: null }, here);
+	const end = (): void => {
+		turn += 1;
+		restore(false);
+		unaimAll();
+	};
 
 	const down = (event: PointerEvent): void => {
 		if (event.button !== 0 || !event.isPrimary || press !== null) return;
@@ -284,6 +301,7 @@ export function createScreenZoom(o: {
 
 	return {
 		region: () => region && { x: region.x, y: region.y, w: region.w, h: region.h },
+		turn: () => turn,
 		look: () => {
 			const canvas = o.canvas();
 			return { picking, zoom: region && canvas && canvas.width / region.w };
@@ -299,33 +317,37 @@ export function createScreenZoom(o: {
 		restore: () => {
 			if (!o.blocked()) restore(true);
 		},
-		end: () => {
-			restore(false);
-			unaimAll();
+		end,
+		yield: () => {
+			const enlarged = region !== null;
+			end();
+			if (!enlarged) tell();
 		},
-		aim: (win, at) => {
-			if (at !== o.at() || o.blocked() || region !== null) return;
+		aim: (win, at, seen) => {
+			if (late(seen) || at !== o.at() || o.blocked() || region !== null) return;
 			aims.get(win)?.cancel();
 			aims.set(win, { at, cancel: o.effects.after(AIM_LEFT_MS, () => unaim([win])) });
 			hold();
 		},
-		cancel: (win) => {
-			if (region !== null && !o.blocked()) restore(true);
+		cancel: (win, seen) => {
+			if (region !== null && !o.blocked() && !late(seen)) restore(true);
 			unaim([win]);
 		},
-		order: (win, at, box) => {
+		order: (win, at, box, seen) => {
 			const canvas = o.canvas();
-			if (canvas === null || at !== o.at() || o.blocked()) return;
+			if (canvas === null || late(seen) || at !== o.at() || o.blocked()) return;
+			const next = regionOver(CanvasBox.of(box.x, box.y, box.w, box.h), canvas);
+			// 거의 전체를 둘렀으면 확대할 것이 없다. 이 창의 고르기만 끝나고, 이 화면에서 고르던 것과 요청 칸은 그대로다
+			if (next === null && region === null) return unaim([win]);
 			o.took();
-			set({ picking: false, region: regionOver(CanvasBox.of(box.x, box.y, box.w, box.h), canvas) }, false);
-			// 거의 전체를 둘렀으면 확대한 것이 없다. 이 창의 고르기만 끝난다
-			unaim([win]);
+			set({ picking: false, region: next }, false);
 		},
 		seen: () => {
 			if (stood !== null && stood !== o.at()) restore(false);
 			unaim([...aims].filter(([, { at }]) => at !== o.at()).map(([win]) => win));
 		},
 		covered: () => {
+			turn += 1;
 			if (picking) restore(false);
 			unaimAll();
 			grip = null;

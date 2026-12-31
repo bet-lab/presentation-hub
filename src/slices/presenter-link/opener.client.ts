@@ -3,7 +3,7 @@
 import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
 import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
-import { coverJson, parseHash, presenterHash, readCover, readUnseen, spotJson, stageHash, unseenJson, zoomJson } from './link.wire.ts';
+import { coverJson, parseHash, presenterHash, readCover, readTurn, readUnseen, spotJson, stageHash, turnJson, unseenJson, zoomJson } from './link.wire.ts';
 import { CommandMessage, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
 import { claimToken } from './claim.client.ts';
@@ -47,8 +47,8 @@ export type LinkWindow = TransportWindow & PopupOpener & {
 /** 확대해 보는 영역. 덱 캔버스의 좌표(px)다 */
 export type Zoom = { x: number; y: number; w: number; h: number };
 export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom';
-/** win 은 확대에 딸린 명령(aim, zoom, unzoom)을 보낸 발표자 보기다 */
-export type StageOrder = { action: Action; at?: number; zoom?: Zoom; win?: string };
+/** win 은 확대에 딸린 명령(aim, zoom, unzoom)을 보낸 발표자 보기이고, turn 은 그 창이 보고 있던 확대의 차례다 */
+export type StageOrder = { action: Action; at?: number; zoom?: Zoom; win?: string; turn?: number };
 export type StageSnapshot = {
 	at: number;
 	total: number;
@@ -68,6 +68,8 @@ export type StageSnapshot = {
 	unseen?: { at: number; failed: boolean; next: number | null; blank: boolean };
 	/** 확대해 보이고 있으면 그 영역 */
 	zoom?: Zoom;
+	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
+	zoomTurn?: number;
 };
 export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string; run?: string };
 
@@ -113,9 +115,9 @@ const orderOf = ({ action, win: { value: win } }: Command): StageOrder => {
 	if (action instanceof ResetClock) return { action: 'resetClock' };
 	if (action instanceof CoverBlack) return { action: 'coverBlack' };
 	if (action instanceof CoverWhite) return { action: 'coverWhite' };
-	if (action instanceof ZoomAim) return { action: 'aim', at: action.at.value, win };
-	if (action instanceof ZoomTo) return { action: 'zoom', at: action.at.value, zoom: zoomJson(action.area), win };
-	if (action instanceof ZoomOut) return { action: 'unzoom', win };
+	if (action instanceof ZoomAim) return { action: 'aim', at: action.at.value, win, ...turnJson(action.turn) };
+	if (action instanceof ZoomTo) return { action: 'zoom', at: action.at.value, zoom: zoomJson(action.area), win, ...turnJson(action.turn) };
+	if (action instanceof ZoomOut) return { action: 'unzoom', win, ...turnJson(action.turn) };
 	const unreachable: never = action;
 	return unreachable;
 };
@@ -193,9 +195,10 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		const screen = s.screen === undefined ? null : DeckScreen.parse(s.screen);
 		if (screen instanceof InvalidId) return null;
 		const zoom = s.zoom === undefined ? null : ZoomArea.parse(s.zoom);
-		if (zoom instanceof InvalidNumber) return null;
+		const turn = readTurn(s.zoomTurn);
+		if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber) return null;
 		return new StateMessage(new PresenterState(
-			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom
+			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn
 		));
 	};
 
@@ -440,6 +443,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			...(last.spot && { spot: spotJson(last.spot), run: last.restart.value }),
 			...(last.unseen === null ? {} : { unseen: unseenJson(last.unseen) }),
 			...(last.zoom && { zoom: zoomJson(last.zoom) }),
+			...(last.turn && { zoomTurn: last.turn.value }),
 			connected
 		});
 	};
@@ -512,7 +516,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 		send(action, at, zoom) {
 			// 끊겨 있으면 버린다. 나중에 한꺼번에 적용되지 않게 한다.
 			if (end === null || last === null) return;
-			const order = actionOf(action, at, zoom);
+			const order = actionOf(action, at, zoom, last.turn);
 			const next = CommandSeq.parse(seq + 1);
 			if (order === null || next instanceof InvalidNumber) return;
 			seq += 1;
@@ -555,7 +559,8 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 	};
 }
 
-const actionOf = (action: Action, at: number | undefined, zoom: Zoom | undefined): Command['action'] | null => {
+/** turn 은 마지막으로 받은 확대의 차례다 */
+const actionOf = (action: Action, at: number | undefined, zoom: Zoom | undefined, turn: PresenterState['turn']): Command['action'] | null => {
 	switch (action) {
 		case 'next':
 			return new Next();
@@ -568,15 +573,15 @@ const actionOf = (action: Action, at: number | undefined, zoom: Zoom | undefined
 		case 'coverWhite':
 			return new CoverWhite();
 		case 'unzoom':
-			return new ZoomOut();
+			return new ZoomOut(turn);
 		case 'aim': {
 			const index = at === undefined ? new InvalidNumber() : StopIndex.parse(at);
-			return index instanceof InvalidNumber ? null : new ZoomAim(index);
+			return index instanceof InvalidNumber ? null : new ZoomAim(index, turn);
 		}
 		case 'zoom': {
 			const index = at === undefined ? new InvalidNumber() : StopIndex.parse(at);
 			const area = zoom === undefined ? new InvalidNumber() : ZoomArea.parse(zoom);
-			return index instanceof InvalidNumber || area instanceof InvalidNumber ? null : new ZoomTo(index, area);
+			return index instanceof InvalidNumber || area instanceof InvalidNumber ? null : new ZoomTo(index, area, turn);
 		}
 		case 'goto': {
 			const index = at === undefined ? new InvalidNumber() : StopIndex.parse(at);

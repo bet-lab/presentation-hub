@@ -25,6 +25,19 @@ describe('확대의 메시지', () => {
 		}
 	});
 
+	it('확대의 차례를 상태와 세 명령에 실어 그대로 전하고, 차례가 아닌 것은 버린다', () => {
+		const wires = (turn: number): [object, object, object, object] => [
+			{ t: 'state', state: { ...state, zoomTurn: turn } }, { t: 'cmd', cmd: { ...sender, kind: 'aim', at: 2, turn } },
+			{ t: 'cmd', cmd: { ...sender, kind: 'zoom', at: 2, area, turn } }, { t: 'cmd', cmd: { ...sender, kind: 'unzoom', turn } }
+		];
+		for (const wire of wires(3)) {
+			const message = parseMessage(wire);
+			if (!(message instanceof StateMessage || message instanceof CommandMessage)) throw new Error('읽지 못했다');
+			expect(serializeMessage(message)).toEqual(wire);
+		}
+		for (const bad of [-1, 0.5]) for (const wire of wires(bad)) expect(parseMessage(wire)).toBeInstanceOf(InvalidMessage);
+	});
+
 	it.each([
 		{ ...area, w: 0 }, { ...area, h: -1 }, { ...area, x: Number.NaN }, { x: 0, y: 0 }
 	])('영역이 아닌 것 %o 은 버린다', (bad) => {
