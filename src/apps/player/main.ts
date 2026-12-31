@@ -10,9 +10,10 @@
 import { overflowsInPage, stageGaps } from '../../slices/scene-check/index.ts';
 import { offCenter, tooClose } from '../../slices/stage-build/index.ts';
 import { startPresenterView } from '../../slices/presenter-view/index.ts';
-import { hubMediaResolver, requestPins, startPlayer } from '../../slices/stage/index.ts';
+import { hubMediaResolver, ownTouchDrags, requestPins, startPlayer } from '../../slices/stage/index.ts';
 import { linkStage, playback, presenterOptions } from './runtime.ts';
 
+ownTouchDrags(document);
 const player = startPlayer(document.body, window, { ...playback, checks: { overflowsInPage, stageGaps, offCenter, tooClose }, media: hubMediaResolver() });
 const link = linkStage(player.linkSource, player.presenter, player.input);
 player.start(link.initialAt, link.publish, link.openPresenter, link.initialElapsedMs, link.relay);
