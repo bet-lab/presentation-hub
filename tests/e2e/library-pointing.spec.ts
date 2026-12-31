@@ -75,7 +75,11 @@ test('공용 컴포넌트의 SVG 막대와 테마의 실제 표지 글을 서로
 	await expect(start).toBeVisible(ready);
 	await start.press('Shift+r');
 	await expect(page.locator('[data-request-picture]')).toHaveCount(0);
-	await start.press('r');
+	// 한글 입력 상태에서 R 자리를 누른 키. Playwright 의 키보드는 key 를 code 와 따로 정하지 못한다
+	await start.focus();
+	const hangul = await page.context().newCDPSession(page);
+	await hangul.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ㄱ', code: 'KeyR', windowsVirtualKeyCode: 82 });
+	await hangul.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ㄱ', code: 'KeyR', windowsVirtualKeyCode: 82 });
 	await expect(page.getByRole('dialog')).toContainText('모든 덱에 반영됩니다.');
 	await pickObject(page, '[data-object-from="/values/0/0"]', '한 칸에서 시작 · 규칙 30 · 26.1');
 	const row = page.locator('[data-focus-row="1"]');
