@@ -73,7 +73,31 @@ export const bodyInPage = (): BodyClipJson | null => {
 	return height > 0 ? { x: Math.round(box.left), y: from, width: Math.round(box.width), height, scale: 1 / scale } : null;
 };
 
-/** 전체 비교 전용 무대다. 장면을 복제하면 영상과 캔버스가 비므로, 그린 무대를 한 프레임만 캔버스에 넣어 같은 화소를 읽는다. */
+// drawElementImage는 안쪽 캔버스의 화소를 빼고 그린다. 같은 자리에 읽어 둔 그림을 넣어 크기·변환·가림과 겹치는 순서를 유지한다.
+async function canvasPicture(inner: HTMLCanvasElement) {
+	if (!inner.checkVisibility({ opacityProperty: true, visibilityProperty: true }) || !inner.width || !inner.height) return null;
+	// 화면 표시 뒤 버퍼가 지워진 WebGL은 투명한 그림과 구별할 수 없다.
+	if (!inner.getContext('2d')) {
+		const gl = inner.getContext('webgl2') ?? inner.getContext('webgl');
+		if (!gl?.getContextAttributes()?.preserveDrawingBuffer) throw new Error('캔버스의 화소가 보존되지 않았습니다.');
+	}
+	const picture = new Image();
+	picture.src = inner.toDataURL();
+	await picture.decode();
+	const css = getComputedStyle(inner);
+	for (const property of css) picture.style.setProperty(property, css.getPropertyValue(property), 'important');
+	const box = inner.getBoundingClientRect();
+	return {
+		show() { inner.replaceWith(picture); },
+		restore() { picture.replaceWith(inner); },
+		matches() {
+			const now = picture.getBoundingClientRect();
+			return box.x === now.x && box.y === now.y && box.width === now.width && box.height === now.height;
+		}
+	};
+}
+
+/** 전체 비교에서만 무대를 잠시 옮겨 그린다. 화소를 읽지 못하면 본문 쏠림만 미확인으로 남긴다. */
 export async function stageGaps() {
 	const clip = bodyInPage();
 	if (!clip) return null;
@@ -87,19 +111,23 @@ export async function stageGaps() {
 	canvas.height = stage.offsetHeight;
 	canvas.setAttribute('content', 'drawable');
 	canvas.setAttribute('layoutsubtree', '');
+	const pictures = await Promise.all([...stage.querySelectorAll('canvas')].map(canvasPicture));
 	const footer = stage.querySelector('.ph-theme')?.shadowRoot?.querySelector<HTMLElement>('.ph-page-frame');
 	const was = footer?.style.visibility ?? '';
 	if (footer) footer.style.visibility = 'hidden';
 	stage.before(canvas);
 	stage.setAttribute('drawable', '');
 	try {
+		for (const picture of pictures) picture?.show();
+		if (pictures.some((picture) => picture && !picture.matches())) throw new Error('캔버스의 자리가 바뀌었습니다.');
 		canvas.moveBefore(stage, null);
 		await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 		pen.drawElementImage(stage, 0, 0, canvas.width, canvas.height);
 		const { x, y, width, height } = clip;
 		return pixelGaps({ width, height, rgba: pen.getImageData(x, y, width, height).data }, clip);
 	} finally {
-		canvas.parentElement?.moveBefore(stage, canvas);
+		if (stage.parentElement === canvas) canvas.parentElement?.moveBefore(stage, canvas);
+		for (const picture of pictures) picture?.restore();
 		stage.removeAttribute('drawable');
 		if (footer) footer.style.visibility = was;
 		canvas.remove();

@@ -21,7 +21,9 @@
 		}
 		return list;
 	});
-	const unchanged = $derived(diff.results.filter(({ changes }) => !changes.length).length);
+	const missed = $derived(diff.results.filter(({ balanceMiss }) => balanceMiss));
+	const unsupported = $derived(missed.some(({ balanceMiss }) => balanceMiss === 'browser'));
+	const unchanged = $derived(diff.results.filter(({ changes, balanceMiss }) => !changes.length && !balanceMiss).length);
 	const counts = $derived.by(() => {
 		const kinds = ['새로 생김', '전부터 있음', '풀림', '달라짐', '확인하지 못함'];
 		const reasons = rows.flatMap(({ changes }) => changes);
@@ -42,8 +44,10 @@
 	function show(result: Result, button: HTMLButtonElement) {
 		opener = button;
 		selected = result;
-		before = result.changes.every(({ kind }) => kind === '풀림');
-		inspection.select(result.changes.find(({ kind, at }) => kind === '새로 생김' && at !== undefined)?.at ?? result.changes.find(({ at }) => at !== undefined)?.at);
+		const picked = result.changes.find(({ kind, at }) => kind === '새로 생김' && at !== undefined)
+			?? result.changes.find(({ at }) => at !== undefined) ?? result.changes[0];
+		before = picked.kind === '풀림' || !!picked.currentOnly;
+		inspection.select(picked.at);
 		opened = true;
 	}
 	$effect(() => { if (diff.blocked) opened = false; });
@@ -60,11 +64,15 @@
 
 <section data-diff={status ?? 'idle'} aria-label="덱 전체 비교" class="min-w-0 space-y-2 text-xs [@media(hover:none)]:[&_button]:min-h-11">
 	<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+		<!-- 취소 직후 덱을 다시 읽는 동안에도 같은 단추에 초점을 둔다. -->
+		<Button data-diff-start variant="outline" aria-disabled={!running && !enabled}
+			class="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+			onclick={running ? diff.cancel : enabled ? diff.start : undefined}>
+			{running ? '비교 취소' : status ? '다시 비교' : '덱 전체 비교'}
+		</Button>
 		{#if running}
-			<Button variant="outline" onclick={diff.cancel}>비교 취소</Button>
 			<span role="status" class="tabular-nums">{diff.progress}</span>
 		{:else}
-			<Button data-diff-start variant="outline" disabled={!enabled} onclick={diff.start}>{status ? '다시 비교' : '덱 전체 비교'}</Button>
 			{#if status}
 				<Button variant="ghost" onclick={diff.clear}>결과 닫기</Button>
 			{:else}
@@ -83,9 +91,9 @@
 				{#if counts.length}
 					<p class="flex flex-wrap gap-x-4 font-medium">
 						{#each counts as count (count)}<span>{count}</span>{/each}
-						<span>변화 없음 {unchanged}개 장면</span>
+						{#if unchanged}<span>변화 없음 {unchanged}개 장면</span>{/if}
 					</p>
-				{:else if status === 'done'}
+				{:else if status === 'done' && !missed.length}
 					<p>전체 {diff.results.length}개 장면에서 바뀐 줄 수나 문제가 없습니다.</p>
 				{/if}
 			{/if}
@@ -112,6 +120,9 @@
 					{/if}
 				{/each}
 			</div>
+		{/if}
+		{#if missed.length && status !== 'stale'}
+			<p role="status">본문 쏠림을 재지 못한 장면 {missed.length}곳{unsupported ? ' · 이 브라우저는 화면의 화소 읽기를 지원하지 않습니다.' : ''}</p>
 		{/if}
 	{/if}
 </section>

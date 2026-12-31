@@ -1,5 +1,5 @@
 import { onDestroy } from 'svelte';
-import { comparisonPlaces, deckRevision, measurePlaces, type Comparison, type Place, type Result } from './theme-diff.client.ts';
+import { comparisonPlaces, deckRevision, measurePlaces, visibleTime, type Comparison, type Place, type Result } from './theme-diff.client.ts';
 
 type Status = 'running' | 'done' | 'cancelled' | 'stale' | 'failed';
 type Snapshot = { tag: string; slides: number };
@@ -44,12 +44,11 @@ export function themeDiff(input: () => Comparison | undefined, reload: () => num
 		status = 'running';
 		progress = '덱을 읽고 있습니다.';
 		try {
-			const request = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
-			const { tag, skipped, theme } = await deckRevision(target.deckUrl, request);
+			const { tag, skipped, theme } = await visibleTime(signal, () => deckRevision(target.deckUrl, signal));
 			signal.throwIfAborted();
 			if (target.using !== theme) return stale();
 			snapshot = { tag, slides: skipped.length };
-			const plan = await comparisonPlaces(target, skipped, request);
+			const plan = await visibleTime(signal, () => comparisonPlaces(target, skipped, signal));
 			signal.throwIfAborted();
 			places = plan;
 			await measurePlaces(target, plan, signal, (phase, slide, result) => {
@@ -58,7 +57,10 @@ export function themeDiff(input: () => Comparison | undefined, reload: () => num
 			});
 			if (!signal.aborted) status = 'done';
 		} catch {
-			if (!signal.aborted) status = 'failed';
+			if (!signal.aborted) {
+				controller.abort();
+				status = 'failed';
+			}
 		}
 	}
 	return {

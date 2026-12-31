@@ -31,7 +31,7 @@ import { createPictureSearch, objectsAt } from './picture-object.client.ts';
 import { PreviewClose, PreviewConnect, PreviewPlay, PreviewRequest } from './preview.model.ts';
 import { migratePreview, migrationRequest } from './preview-migrate.client.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
-import { documentEffects, firstFrames, type StageEffects } from './effects.client.ts';
+import { documentEffects, firstFrames, foregroundEffects, type StageEffects } from './effects.client.ts';
 import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
 import { ChangeProgress, Load, LoadRejected, ReplyTarget } from './load.model.ts';
 import {
@@ -212,7 +212,9 @@ export function createPlayer(o: PlayerOptions): Player {
 	let moving = new AbortController();
 	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
 	let moves = 0;
-	const readiness = createReadiness(o.effects);
+	const onlyCurrent = o.mode instanceof CaptureMode && new URLSearchParams(doc.location?.search).has('inspect');
+	const effects = onlyCurrent ? foregroundEffects(o.effects) : o.effects;
+	const readiness = createReadiness(effects);
 	const timing = o.mode instanceof PresentMode && o.observeFrames ? createFrameTiming(o.effects) : undefined;
 	if (timing) o.observeFrames?.(timing.snapshot);
 
@@ -259,7 +261,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	const page = createDeckDocument({
 		root: o.root,
 		mode: o.mode,
-		effects: o.effects,
+		effects,
 		fullscreen: o.fullscreen,
 		files: {
 			importChunk: (url) => o.importChunk(url),
@@ -311,7 +313,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		styleLoaded: (link) => o.styleLoaded(link),
 		fontLoaded: (link, url) => o.fontLoaded(link, url),
 		dropFonts: (link, urls) => o.dropFonts(link, urls),
-		effects: o.effects,
+		effects,
 		fontTimeout: o.fontTimeout,
 		motions: (root) => o.motions(root),
 		expandDeck: o.expandDeck,
@@ -321,6 +323,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,
 		sceneMode: page.sceneMode,
+		onlyCurrent,
 		advances: page.advances,
 		retries: page.retries,
 		readiness,
@@ -775,8 +778,8 @@ export function startPlayer(
 				stand: (deck) => standObjects(win, picker, deck),
 				check: (deck, fontFailed) => {
 					Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true });
-					Object.defineProperty(win, '__deckLayout', { value: (balance: boolean) =>
-						fontFailed() ? '글꼴을 불러오지 못했습니다.' : checkLayout(deck.standing(), balance, ports.checks), configurable: true });
+					Object.defineProperty(win, '__deckLayout', { value: (balance: boolean, measured?: (reading: object) => void) =>
+						fontFailed() ? '글꼴을 불러오지 못했습니다.' : checkLayout(deck.standing(), balance, ports.checks, measured), configurable: true });
 				}
 			},
 			dropFonts: (link, urls) => {

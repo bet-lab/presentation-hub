@@ -111,9 +111,13 @@ test('취소·글꼴 실패는 확인하지 못한 장면으로 남고 덱이나
 		await held.promise;
 		await route.abort();
 	}, { times: 1 });
-	await compare.click({ timeout: WAIT });
+	await expect(compare).toBeEnabled({ timeout: WAIT });
+	await compare.focus();
+	await page.keyboard.press('Enter');
 	await expect(page.locator('[data-diff]')).toContainText('후보 테마 · 7 / 8장', { timeout: WAIT });
-	await button(page, '비교 취소').click();
+	await expect(button(page, '비교 취소')).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(compare).toBeFocused();
 	held.resolve();
 	await expect(frame).toHaveCount(0);
 	await expect(page.locator('[data-diff="cancelled"]')).toContainText('확인하지 못함 3');
@@ -121,12 +125,14 @@ test('취소·글꼴 실패는 확인하지 못한 장면으로 남고 덱이나
 	await page.route('**/themes/paper-register/fonts/**', (route) => route.abort());
 	await compare.click();
 	await expect(done).toContainText('확인하지 못함 12', { timeout: WAIT });
+	await expect(compare).toBeFocused();
 	await expect(done).toContainText('글꼴을 불러오지 못했습니다.');
 	await page.unroute('**/themes/paper-register/fonts/**');
 	await page.route('**/*fffa7f97b54be645*', (route) => route.abort());
 	await compare.click();
 	await expect(done).toBeVisible({ timeout: WAIT });
 	await expect(page.locator('[data-diff-stop="7"]')).toContainText('확인하지 못함');
+	await expect(done).toContainText('확인하지 못함 1개 장면');
 	await page.unroute('**/*fffa7f97b54be645*');
 	await page.getByRole('combobox', { name: '테마 선택' }).selectOption('night-field');
 	await expect(stale).toBeVisible();
@@ -162,4 +168,73 @@ test('글꼴이 없는 후보와 마지막 장면의 본문 쏠림을 함께 알
 	await expect(last).toContainText('글꼴 누락 · pretendard');
 	await expect(last).toContainText('쏠렸습니다.');
 	await expect(page.locator('[data-diff-stop="2"]')).not.toContainText('쏠렸습니다.');
+});
+
+test('캔버스 화소와 테마에 따라 달라지는 글을 따로 재고 편집기 순번으로 표시한다', async ({ page, library }) => {
+	test.setTimeout(150_000);
+	await prepare(library.repo, 720);
+	const deck = JSON.parse(await readFile(file(library.repo), 'utf8'));
+	deck.segments.splice(1, 0, deck.segments.pop());
+	await writeFile(file(library.repo), JSON.stringify(deck));
+	const scene = join(library.repo.root, 'scenes/sample-card/Scene.svelte');
+	await writeFile(scene, (await readFile(scene, 'utf8'))
+		.replace('</script>', `
+		const hide = (el: HTMLElement) => { if (el.closest('[data-theme="paper-register"]')) el.remove(); };
+		const paint = (el: HTMLCanvasElement) => el.getContext('2d')?.fillRect(0, 0, 100, 60);
+	</script>`)
+		.replace('<p>{title}', '<span {@attach hide}>첫 설명</span><p>{title}')
+		.replace('</article>', '{#if progress === 1}<canvas width="100" height="60" {@attach paint}></canvas>{/if}</article>')
+		.replace('</style>', 'canvas { position: absolute; top: 240px; left: 120px; }</style>'));
+	await library.repo.git('commit', '--quiet', '-am', 'canvas');
+	const hub = await library.start();
+	await page.goto(hub.url + query);
+	const run = page.locator('[data-diff-start]');
+	await run.click({ timeout: WAIT });
+	const done = page.locator('[data-diff="done"]');
+	await expect(done).toBeVisible({ timeout: WAIT });
+	await expect(page.locator('[data-diff-skip]')).toContainText('슬라이드 2 · 장면 2');
+	const middle = page.locator('[data-diff-stop="3"]').first();
+	await expect(middle).toContainText('슬라이드 4 · 장면 2');
+	await expect(middle).toContainText('현재 테마에만 있음');
+	await expect(middle).toContainText('1줄에서 2줄로');
+	await expect(middle).toContainText('전부터 있음');
+	await expect(middle).not.toContainText('풀림');
+	if (await page.evaluate(() => 'drawElementImage' in CanvasRenderingContext2D.prototype)) {
+		await expect(page.locator('[data-diff-stop="4"]').first()).toContainText('쏠렸습니다.');
+	}
+	await page.addInitScript(() => Reflect.deleteProperty(CanvasRenderingContext2D.prototype, 'drawElementImage'));
+	await page.reload();
+	await run.click({ timeout: WAIT });
+	await expect(done).toBeVisible({ timeout: WAIT });
+	await expect(done).toContainText('본문 쏠림을 재지 못한 장면 12곳');
+	await expect(done).not.toContainText('확인하지 못함');
+	await expect(middle).toContainText('글자 넘침');
+	await expect(middle).toContainText('1줄에서 2줄로');
+});
+
+test('본문을 그리다가 시간을 넘기면 다음 장면부터 새 문서에서 잰다', async ({ page, library }) => {
+	test.setTimeout(100_000);
+	test.skip(!await page.evaluate(() => 'drawElementImage' in CanvasRenderingContext2D.prototype), '본문 화소를 읽는 브라우저에서만 확인한다.');
+	await prepare(library.repo, 720);
+	const hub = await library.start();
+	await page.addInitScript(() => {
+		if (window === window.top || !location.search.includes('inspect=show') || !location.search.includes('theme=default')) return;
+		const frames = window.requestAnimationFrame.bind(window);
+		window.requestAnimationFrame = (callback) => {
+			if (document.querySelector('canvas[layoutsubtree]')) return 0;
+			return frames(callback);
+		};
+	});
+	const opened: string[] = [];
+	page.on('request', (request) => {
+		if (request.url().includes('/capture?') && request.url().includes('inspect=show') && request.url().includes('theme=default')) opened.push(request.url());
+	});
+	await page.goto(hub.url + query);
+	await page.locator('[data-diff-start]').click({ timeout: WAIT });
+	const done = page.locator('[data-diff="done"]');
+	await expect(done).toBeVisible({ timeout: 60_000 });
+	expect(opened).toHaveLength(2);
+	await expect(done).toContainText('본문 쏠림을 재지 못한 장면 1곳');
+	await expect(done).not.toContainText('확인하지 못함');
+	await expect(page.locator('iframe[title="덱 전체 비교"]')).toHaveCount(0);
 });

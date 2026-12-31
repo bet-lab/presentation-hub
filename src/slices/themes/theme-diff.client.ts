@@ -6,11 +6,12 @@ type Problem = { id: string; text: string; at?: number };
 export type Layout = {
 	lines: { at: number; text: string; name: string; count: number }[];
 	problems: Problem[];
+	balanceMiss?: 'browser' | 'pixels';
 };
 type Reading = Layout | string;
 export type Difference = {
 	kind: '새로 생김' | '전부터 있음' | '풀림' | '달라짐' | '확인하지 못함';
-	text: string; at?: number;
+	text: string; at?: number; currentOnly?: true;
 };
 
 export function compareLayouts(before: Reading, after: Reading): Difference[] {
@@ -19,24 +20,31 @@ export function compareLayouts(before: Reading, after: Reading): Difference[] {
 		const text = [typeof before === 'string' && '현재 테마 · ' + before, typeof after === 'string' && '후보 테마 · ' + after];
 		return [{ kind: '확인하지 못함', text: text.filter(Boolean).join(' / ') }];
 	}
-	const left = new Map(before.problems.map((item) => [item.id, item]));
-	const changes: Difference[] = after.problems.map(({ id, text, at }) => ({
+	const available = (item: Problem) => item.id !== 'body' || (!before.balanceMiss && !after.balanceMiss);
+	const left = new Map(before.problems.filter(available).map((item) => [item.id, item]));
+	const changes: Difference[] = after.problems.filter(available).map(({ id, text, at }) => ({
 		kind: left.delete(id) ? '전부터 있음' : '새로 생김', text, at
 	}));
 	for (const { text, at } of left.values()) changes.push({ kind: '풀림', text, at });
-	const earlier = new Map(before.lines.map((line) => [line.at, line]));
-	for (const { at, name, text, count } of after.lines) {
-		const line = earlier.get(at);
-		if (!line || line.name !== name || line.text !== text || line.count === count) continue;
-		const label = text.length > 18 ? text.slice(0, 18).trimEnd() + '…' : text;
-		changes.push({ kind: '달라짐', text: name + ' 「' + label + '」 ' + line.count + '줄에서 ' + count + '줄로', at });
+	const key = (line: Layout['lines'][number]) => JSON.stringify([line.name, line.text]);
+	const earlier = Map.groupBy(before.lines, key);
+	const label = ({ name, text }: Layout['lines'][number]) =>
+		name + ' 「' + (text.length > 18 ? text.slice(0, 18).trimEnd() + '…' : text) + '」';
+	for (const line of after.lines) {
+		const old = earlier.get(key(line))?.shift();
+		if (old?.count === line.count) continue;
+		const reason = old ? old.count + '줄에서 ' + line.count + '줄로' : '후보 테마에만 있음';
+		changes.push({ kind: '달라짐', text: label(line) + ' ' + reason, at: line.at });
+	}
+	for (const lines of earlier.values()) for (const line of lines) {
+		changes.push({ kind: '달라짐', text: label(line) + ' 현재 테마에만 있음', at: line.at, currentOnly: true });
 	}
 	return changes;
 }
 
 export type Comparison = { base: string; deckUrl: string; using: string; candidate: string; info: Positions };
 export type Place = StopPlace & { skipped: boolean; balance: boolean; current: string; candidate: string };
-export type Result = { place: Place; changes: Difference[] };
+export type Result = { place: Place; changes: Difference[]; balanceMiss?: Layout['balanceMiss'] };
 
 export async function deckRevision(url: string, signal: AbortSignal) {
 	const response = await fetch(url, { signal, cache: 'no-store', redirect: 'error' });
@@ -51,20 +59,21 @@ export async function deckRevision(url: string, signal: AbortSignal) {
 export async function comparisonPlaces(input: Comparison, skipped: boolean[], signal: AbortSignal) {
 	const { base, info, using, candidate } = input;
 	const places: Place[] = [];
+	const shown = skipped.flatMap((skip, index) => skip ? [] : [index + 1]);
 	for (const scope of skipped.includes(true) ? ['show', 'all'] : ['show']) {
 		const params = new URLSearchParams({ generation: info.generation, inspect: scope });
 		if (scope === 'show') params.set('comparison', info.input);
 		const { info: plan } = await loadStops(base + '/stops?' + params, signal);
 		const rows = slidePlaces(plan?.slideStops, plan?.stops ?? 0);
 		if (!plan || !rows || !plan.balance || plan.canvas.h !== info.canvas.h || rows[0].totalSlides !==
-			(scope === 'all' ? skipped.length : skipped.filter((skip) => !skip).length)) throw new Error('슬라이드가 바뀌었습니다.');
+			(scope === 'all' ? skipped.length : shown.length)) throw new Error('슬라이드가 바뀌었습니다.');
 		params.set('comparison', plan.input);
 		params.set('applied', '1');
 		const src = (theme: string) => base + '/capture?' + params + '&theme=' + encodeURIComponent(theme);
 		for (const row of rows) {
 			if (scope === 'all' && !skipped[row.slide - 1]) continue;
 			places.push({
-				...row, skipped: scope === 'all', current: src(using), candidate: src(candidate),
+				...row, slide: scope === 'all' ? row.slide : shown[row.slide - 1], skipped: scope === 'all', current: src(using), candidate: src(candidate),
 				balance: row.scene === row.sceneCount && !!plan.balance?.includes(row.slide - 1)
 			});
 		}
@@ -73,18 +82,51 @@ export async function comparisonPlaces(input: Comparison, skipped: boolean[], si
 }
 
 type Stage = { ready(): Promise<void>; seek(at: number): Promise<void>; stops(): number };
-type WindowWithStage = Window & { __deck?: Stage; __deckLayout?(balance: boolean): Promise<Reading> };
+type WindowWithStage = Window & { __deck?: Stage; __deckLayout?(balance: boolean, measured: (layout: Layout) => void): Promise<Reading> };
 
-async function within<T>(signal: AbortSignal, task: Promise<T>): Promise<T> {
+// 숨은 문서는 프레임을 받지 못한다. 다시 보일 때까지 새 장면을 열지 않고, 대기 시간도 세지 않는다.
+export async function visibleTime<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
 	signal.throwIfAborted();
 	const stop = Promise.withResolvers<never>();
 	const cancel = () => stop.reject(signal.reason);
+	const shown = Promise.withResolvers<void>();
+	let remaining = 20_000;
+	let since = 0;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let frame = 0;
+	function update() {
+		cancelAnimationFrame(frame);
+		if (timer !== undefined) {
+			clearTimeout(timer);
+			remaining -= performance.now() - since;
+			timer = undefined;
+		}
+		if (document.hidden) {
+			// visibilitychange가 생략된 경우에도 새 프레임에서 다시 확인한다.
+			frame = requestAnimationFrame(update);
+			return;
+		}
+		shown.resolve();
+		since = performance.now();
+		timer = setTimeout(() => {
+			if (!document.hidden) stop.reject(new Error('시간 초과'));
+			else {
+				timer = undefined;
+				update();
+			}
+		}, remaining);
+	}
 	signal.addEventListener('abort', cancel);
-	const timer = setTimeout(() => stop.reject(new Error('시간 초과')), 20_000);
+	document.addEventListener('visibilitychange', update);
 	try {
-		return await Promise.race([task, stop.promise]);
+		update();
+		await Promise.race([shown.promise, stop.promise]);
+		signal.throwIfAborted();
+		return await Promise.race([start(), stop.promise]);
 	} finally {
 		clearTimeout(timer);
+		cancelAnimationFrame(frame);
+		document.removeEventListener('visibilitychange', update);
 		signal.removeEventListener('abort', cancel);
 	}
 }
@@ -101,6 +143,11 @@ export async function measurePlaces(input: Comparison, places: Place[], signal: 
 	const close = () => frame.remove();
 	signal.addEventListener('abort', close);
 	const before = new Map<Place, Reading>();
+	function result(place: Place, after: Reading): Result {
+		const current = before.get(place) ?? '읽기 실패';
+		const balanceMiss = typeof current !== 'string' && typeof after !== 'string' ? current.balanceMiss ?? after.balanceMiss : undefined;
+		return { place, changes: compareLayouts(current, after), balanceMiss };
+	}
 	try {
 		for (const phase of ['current', 'candidate'] as const) {
 			let src = '';
@@ -114,34 +161,47 @@ export async function measurePlaces(input: Comparison, places: Place[], signal: 
 					view = null;
 					const loaded = Promise.withResolvers<void>();
 					frame.onload = () => loaded.resolve();
-					frame.src = src;
-					if (!frame.isConnected) document.body.append(frame);
 					try {
-						await within(signal, loaded.promise);
+						await visibleTime(signal, () => {
+							frame.src = src;
+							if (!frame.isConnected) document.body.append(frame);
+							return loaded.promise;
+						});
 						if (frame.contentWindow?.location.href === frame.src) view = frame.contentWindow;
-					} catch { signal.throwIfAborted(); }
+					} catch {
+						signal.throwIfAborted();
+						close();
+						src = '';
+					}
 				}
 				let reading: Reading = '그림을 불러오지 못했습니다.';
 				const stage = view?.__deck;
-				if (stage && view?.__deckLayout && stage.stops() === place.totalStops) {
+				const measure = view?.__deckLayout;
+				if (view && stage && measure && stage.stops() === place.totalStops) {
+					let partial: Layout | undefined;
 					try {
-						await within(signal, stage.seek(place.index));
-						await within(signal, stage.ready());
+						await visibleTime(signal, () => stage.seek(place.index));
+						await visibleTime(signal, () => stage.ready());
 						const theme = view.document.querySelector('.ph-stage:not([inert]) .ph-theme');
 						if (theme?.getAttribute('data-theme') === (phase === 'current' ? input.using : input.candidate)) {
-							reading = await within(signal, view.__deckLayout(place.balance));
+							reading = await visibleTime(signal, () => measure(place.balance, (layout) => { partial = layout; }));
 						}
 					} catch (error) {
 						signal.throwIfAborted();
 						const timeout = error && typeof error === 'object' && (('name' in error && error.name === 'ready-timeout')
 							|| ('message' in error && error.message === '시간 초과'));
-						reading = timeout ? '시간 초과' : '그림이나 글자를 읽지 못했습니다.';
+						if (timeout) {
+							// 늦게 끝난 화소 읽기나 무대 복구가 다음 장과 겹치지 않게 문서까지 버린다.
+							close();
+							src = '';
+						}
+						reading = partial ? { ...partial, balanceMiss: 'pixels' } : timeout ? '시간 초과' : '그림이나 글자를 읽지 못했습니다.';
 					}
 				}
 				signal.throwIfAborted();
 				if (place.scene === place.sceneCount) slide++;
 				if (phase === 'current') before.set(place, reading);
-				report(phase, slide, phase === 'candidate' ? { place, changes: compareLayouts(before.get(place) ?? '읽기 실패', reading) } : undefined);
+				report(phase, slide, phase === 'candidate' ? result(place, reading) : undefined);
 			}
 		}
 	} finally {
