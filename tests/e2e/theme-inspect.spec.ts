@@ -239,12 +239,19 @@ test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 �
 		if (!sheet) throw new Error('컴포넌트의 스타일이 없다');
 		if (sheet.cssRules[0]?.cssText.includes('--written')) sheet.deleteRule(0);
 		sheet.insertRule(`.ph-theme li { --written: 1; ${text} }`, 0);
+		// 규칙을 바꿔 시작한 전환은 끝낸다. 멎은 화면을 잰다
+		theme.getBoundingClientRect();
+		for (const motion of theme.getAnimations({ subtree: true })) if (motion instanceof CSSTransition) motion.finish();
 	}, rule);
 	for (const [rule, weight, from] of [
 		['font-weight: inherit', '600', '덱 전체 글자'], ['font-weight: unset', '600', '덱 전체 글자'], ['transition: all 1s', '600', '덱 전체 글자'],
 		['ul:has(&) { transition: all 1s }', '600', '덱 전체 글자'], ['ul:has(&) { font-weight: 800 } font-weight: inherit', '800', '컴포넌트에서 정한 값'],
 		['font-weight: bolder', '900', '덱 전체 글자 값에 따라 달라짐'], ['font-weight: 300', '300', '컴포넌트에서 정한 값'],
-		['font-weight: var(--font-weight-body)', '600', '덱 전체 글자 · --font-weight-body']
+		['font-weight: var(--font-weight-body)', '600', '덱 전체 글자 · --font-weight-body'],
+		...['transition: all 1s', ':is(ul, div):has(&), & { transition: all 1s 1s }', ':is(ul, div):has(&), & { transition: all 1s 1s !important }'].flatMap((slow) => [
+			[slow + '; font-weight: bolder', '900', '덱 전체 글자 값에 따라 달라짐'], [slow + '; font-weight: inherit', '600', '덱 전체 글자'],
+			[slow + '; font-weight: var(--font-weight-body)', '600', '덱 전체 글자 · --font-weight-body'], [slow + '; font-weight: 300', '300', '컴포넌트에서 정한 값']
+		])
 	]) {
 		await written(rule);
 		await choose(page, TITLE);

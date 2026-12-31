@@ -59,6 +59,8 @@ const styleRules = function* (rules: CSSRuleList, outer: string | null): Generat
 		} else if (rule instanceof CSSMediaRule) {
 			if (matchMedia(rule.conditionText).matches) yield* styleRules(rule.cssRules, outer);
 		} else if (rule instanceof CSSGroupingRule) yield* styleRules(rule.cssRules, outer);
+		// 안쪽 규칙 뒤에 이어 적은 선언은 이름 없는 규칙으로 따로 온다
+		else if (outer !== null && 'style' in rule && rule.style instanceof CSSStyleDeclaration) yield { selector: outer, style: rule.style };
 	}
 };
 
@@ -104,25 +106,33 @@ const isPassing = ({ text }: { readonly text: string }): boolean => /^(?:inherit
 /** 덱 전체 글자가 뿌리의 인라인 스타일에 건 속성을 바꾸면 요소의 값도 따라 움직이는지 */
 function followsDeck(element: Element, root: HTMLElement, property: string, { trials, read }: Tracked): boolean {
 	if (root.style.getPropertyValue(property) === '') return false;
-	return trying(element, () => trying(root, () => {
-		const drawn = read();
-		const written = root.getAttribute('style') ?? '';
-		return trials.some((trial) => {
-			root.style.setProperty(property, typeof trial === 'string' ? trial : trial(property));
-			try {
-				return read() !== drawn;
-			} finally {
-				root.setAttribute('style', written);
-			}
-		});
-	}));
+	const drawn = read();
+	const written = root.getAttribute('style') ?? '';
+	return trials.some((trial) => {
+		root.style.setProperty(property, typeof trial === 'string' ? trial : trial(property));
+		try {
+			return read() !== drawn;
+		} finally {
+			root.setAttribute('style', written);
+		}
+	});
 }
+
+/** 요소부터 뿌리까지 전환을 끄고 읽는다. 장면이 !important 로 적은 전환은 문서에 거는 규칙으로 꺼지지 않아, 바꿔 본 값이 바로 움직이지 않는다 */
+const stilled = <T>(element: Element, root: HTMLElement, read: () => T): T =>
+	trying(element, (wear) => {
+		wear('');
+		return element === root || element.parentElement === null ? read() : stilled(element.parentElement, root, read);
+	});
 
 /**
  * 물려받는 속성의 값을 정한 곳. 요소에서 테마 뿌리까지 올라가며 그 속성을 처음 적은 요소를 찾는다. 같은 요소에 여러 곳이 적었으면 덱이 그
  * 요소에 건 값이 이기고, 나머지는 어느 규칙이 이겼는지 가리지 않고 모른다고 한다
  */
-export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson {
+export const sourceOf = (element: Element, root: HTMLElement, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson =>
+	stilled(element, root, () => stillSourceOf(element, root, tracked, exactly));
+
+function stillSourceOf(element: Element, root: HTMLElement, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson {
 	const { properties } = tracked;
 	const [property = ''] = properties;
 	if (followsDeck(element, root, property, tracked)) {
@@ -149,10 +159,6 @@ export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, 
 	if (nearest.length > 0) {
 		const deck = writtenOn(root);
 		return { kind: all.some((name) => deck.has(name)) ? 'deck' : 'theme', tokens: nearest, exact: nearest.length === 1 && nearest.every(exactly) };
-	}
-	// 사이의 묶음에 전환이 걸려 있으면 바꿔 봐도 바로 움직이지 않는다. 뿌리까지 아무도 적지 않았고 값이 같으면 덱이 정한 것이다
-	if (found.some(({ author }) => author === 'deck') && root.style.getPropertyValue(property) === getComputedStyle(element).getPropertyValue(property)) {
-		return { kind: 'deck', tokens: [], exact: true };
 	}
 	const [first, ...rest] = found;
 	if (first === undefined) return { kind: 'browser' };
