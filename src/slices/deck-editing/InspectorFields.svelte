@@ -6,14 +6,14 @@
 	import InspectorList from './InspectorList.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import InspectorToggle from './InspectorToggle.svelte';
-	import { changeProp, fieldName, initialValue, mediaKind, optionName, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import { changeProp, initialValue, mediaKind, optionName, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { PasteEdit } from './editor.client.ts';
 	import type { CopiedCells } from './paste-table.client.ts';
 	import { planPaste, type CellField, type PasteSelection } from './paste.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import { pointerOf } from './overlay.values.ts';
-	import { CROP_NUMBERS, cropFields } from './picture-crop.client.ts';
+	import { CROP_NUMBERS, cropItem } from './picture-crop.client.ts';
 	import type { FieldJson } from './ports.ts';
 	import { isJsonObject } from './props.values.ts';
 
@@ -83,10 +83,9 @@
 </script>
 
 {#snippet group(declarations: Record<string, FieldJson>, object: JsonObject, path: FieldPath, samples: JsonObject[], branch?: string)}
-	{@const cut = cropFields(declarations)}
-	{@const crop = cut ? { fields: cut, item: object, path, wordsLabel: cut.words ? fieldName(declarations[cut.words]) : '' } : undefined}
+	{@const crop = cropItem(declarations, object, path)}
 	{#each groupNames as section (section.id)}
-		{@const entries = Object.entries(declarations).filter(([key, field]) => section.kinds.includes(field.kind) && !(cut && CROP_NUMBERS.includes(key)))}
+		{@const entries = Object.entries(declarations).filter(([key, field]) => section.kinds.includes(field.kind) && !(crop && CROP_NUMBERS.includes(key)))}
 		{#if entries.length}
 			<div class={['grid min-w-0 gap-2', !path.length && 'group-block']} data-field-group={section.id}>
 				{#if section.title}<h3 class="font-semibold">{section.title}</h3>{/if}
@@ -102,7 +101,7 @@
 	{/each}
 {/snippet}
 
-{#snippet single(field: FieldJson, name: string, value: JsonValue, path: FieldPath, examples: JsonValue[], branch?: string, first = true, crop?: ComponentProps<typeof InspectorMedia>['crop'])}
+{#snippet single(field: FieldJson, name: string, value: JsonValue, path: FieldPath, examples: JsonValue[], branch?: string, first = true, crop: ComponentProps<typeof InspectorMedia>['crop'] = null)}
 	{@const change = update(path)}
 	{#if field.kind === 'list' && Array.isArray(value)}
 		{@const samples = examples.flatMap((example) => Array.isArray(example) ? example : [])}

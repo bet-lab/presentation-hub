@@ -1,3 +1,8 @@
+<script module lang="ts">
+	/** 새 그림을 넣은 차례. 크기를 읽는 사이에 다른 그림을 넣었으면 앞의 것은 그만둔다. 속성과 무대가 함께 센다 */
+	let swaps = 0;
+</script>
+
 <script lang="ts">
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { Minus, Plus } from '@lucide/svelte';
@@ -6,22 +11,24 @@
 	import * as Field from '$hub-ui/ui/field/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import type { EditorView } from './editor.client.ts';
-	import type { JsonObject } from './format.wire.ts';
-	import { changeProp, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import { changeProp, sameSelection, type InspectorContext } from './inspector.client.ts';
 	import { pointerOf } from './overlay.values.ts';
 	import {
-		cropOf, dragCorner, isCropped, moveBy, reframe, resetCrop, sameCrop, visiblePart, withCrop, zoomTo, type Crop, type CropFields, type Part
+		cropBorder, cropOf, dragCorner, isCropped, moveBy, reframe, resetCrop, sameCrop, sameShape, visiblePart, withCrop, zoomTo,
+		type Crop, type CropItem, type Part, type Size
 	} from './picture-crop.client.ts';
 
-	/** item 은 그림과 구도를 담은 묶음이고 path 는 그 자리다. wordsLabel 은 그림의 설명 칸 이름이다 */
-	let { context, fields, item, path, wordsLabel }: {
-		context: InspectorContext; fields: CropFields; item: JsonObject; path: FieldPath; wordsLabel: string;
+	/** 무대에 넣은 그림만 받는 창에는 여는 단추가 없다. 그때 leave 가 닫은 뒤의 초점을 맡는다 */
+	let { context, fields, item, path, wordsLabel, leave }: CropItem & {
+		context: Pick<InspectorContext, 'view' | 'actions' | 'resuming' | 'tool'>; leave?(): void;
 	} = $props();
 	const { view, actions } = $derived(context);
 	const id = $props.id();
 	const MOVED = '편집하던 칸이 바뀌었습니다. 닫고 다시 여세요.';
 	/** 무대가 틀의 크기를 답할 때까지 기다리는 시간 */
 	const WAIT_MS = 8000;
+	/** 설명을 이어 쓰는 동안에는 틀을 다시 재지 않는다 */
+	const PAUSE_MS = 250;
 
 	let open = $state(false);
 	let trigger = $state<HTMLButtonElement | null>(null);
@@ -32,11 +39,15 @@
 	/** 새로 넣을 그림. 구도만 고치면 null 이다 */
 	let incoming = $state<string | null>(null);
 	let words = $state('');
-	let picture = $state<number | null>(null);
+	let size = $state.raw<Size | null>(null);
+	const picture = $derived(size && size.w / size.h);
 	let frame = $state<number | null>(null);
 	let issue = $state('');
 	/** 틀을 재는 차례. 전체를 보이던 그림은 무대에서 틀을 채운 뒤에 잰다 */
-	let step = $state<'draw' | 'look' | null>(null);
+	let step = $state<'pause' | 'draw' | 'look' | null>(null);
+	/** 틀을 잰 때의 설명. 설명이 길어지면 큰 그림의 틀이 낮아진다 */
+	let measuredFor = $state('');
+	let framed = false;
 	let drawnBefore: unknown;
 	let worn = false;
 	let sought = false;
@@ -63,15 +74,18 @@
 		return () => { URL.revokeObjectURL(url); local = null; };
 	});
 
-	/** 그림의 가로세로 비. 읽지 못하면 null 이다 */
-	async function ratioOf(target: string): Promise<number | null> {
+	/** 그림의 크기. 읽지 못하면 null 이다 */
+	async function sizeOf(target: string): Promise<Size | null> {
 		const file = actions.unsent(target);
 		const url = file ? URL.createObjectURL(file) : '/media/' + target.slice(6);
 		const image = new Image();
 		image.src = url;
 		try {
 			await image.decode();
-			return image.naturalWidth > 0 && image.naturalHeight > 0 ? image.naturalWidth / image.naturalHeight : null;
+			const { naturalWidth: w, naturalHeight: h } = image;
+			// 폭이나 높이를 적지 않은 SVG 는 비트맵으로 받지 못한다
+			const own = await createImageBitmap(image, 0, 0, 1, 1).then((bitmap) => { bitmap.close(); return true; }, () => false);
+			return w > 0 && h > 0 ? { w, h, own } : null;
 		} catch {
 			return null;
 		} finally {
@@ -82,11 +96,17 @@
 	function measured(ratio: number | null) {
 		clearTimeout(timer);
 		step = null;
+		if (ratio === null) {
+			issue = '그림이 놓이는 자리의 크기를 읽지 못했습니다. 그림이 보이는 장면에서 다시 여세요.';
+			return;
+		}
 		frame = ratio;
-		if (ratio === null) issue = '그림이 놓이는 자리의 크기를 읽지 못했습니다. 그림이 보이는 장면에서 다시 여세요.';
+		measuredFor = words;
 	}
 	/** 폭과 높이를 스스로 적은 상자의 높이. 아니면 null 이다 */
 	const tall = $derived(typeof item.width === 'number' && typeof item.height === 'number' ? item.height : null);
+	/** 설명을 고치면 다시 잰 뒤에야 보이는 결과가 적용할 모습과 같다 */
+	const settled = $derived(ready && step === null && (tall !== null || words === measuredFor));
 	/** 무대에 물을 그림의 자리. 상자 안의 그림은 칸의 자리를 따로 적지 않아 자식 차례로 묻는다 */
 	const place = $derived(tall === null ? { at: pointerOf([...path, fields.media]) } : { at: `1/${Number(path.at(-1)) + 1}/1`, tag: 'img', of: 1 });
 	/** 틀의 가로세로 비를 잰다. 상자는 적힌 크기를 쓰되, 덧씌운 폭이 있으면 어느 요소에 걸리는지 무대만 안다 */
@@ -94,13 +114,29 @@
 		frame = null;
 		const widened = view.segment?.adjust?.some(({ width }) => width !== undefined);
 		if (tall !== null && !widened) return measured(Number(item.width) / tall);
+		if (tall === null && item.fit !== 'fill') return draw();
 		timer = setTimeout(() => measured(null), WAIT_MS);
-		if (tall !== null || item.fit === 'fill') return look();
+		look();
+	}
+	/** 적용할 모습을 무대에 걸어 그린 뒤 틀을 잰다 */
+	function draw() {
+		clearTimeout(timer);
+		timer = setTimeout(() => measured(null), WAIT_MS);
 		drawnBefore = view.preview?.result;
 		worn = true;
 		step = 'draw';
-		const failed = changeProp(context, path, withCrop(item, { ...resetCrop('fill') }), true);
+		const next = withCrop(item, resetCrop('fill'));
+		if (incoming && fields.words) next[fields.words] = words;
+		const failed = changeProp(context, path, next, true);
 		if (failed) measured(null);
+	}
+	/** 상자의 틀은 설명과 상관없다 */
+	function reword() {
+		if (tall !== null) return;
+		clearTimeout(timer);
+		issue = '';
+		step = 'pause';
+		timer = setTimeout(draw, PAUSE_MS);
 	}
 	function look() {
 		step = 'look';
@@ -121,8 +157,9 @@
 	});
 	// 틀과 그림을 모두 알면 처음 보일 구도를 그림 안으로 맞춘다
 	$effect(() => {
-		if (!picture || !frame || !open) return;
+		if (!picture || !frame || !open || framed) return;
 		const p = picture, f = frame;
+		framed = true;
 		untrack(() => { if (incoming || draft.fit !== 'fill') before = draft = reframe(draft, p, f); });
 	});
 
@@ -135,13 +172,14 @@
 		before = draft = current;
 		words = fields.words ? String(item[fields.words]) : '';
 		issue = '';
-		picture = null;
+		size = null;
+		framed = false;
 		open = true;
 		measure();
-		const ratio = await ratioOf(next ?? String(item[fields.media]));
+		const read = await sizeOf(next ?? String(item[fields.media]));
 		if (now !== turn || !open) return;
-		picture = ratio;
-		if (ratio === null) issue = '그림의 크기를 읽지 못해 자를 수 없습니다.';
+		size = read;
+		if (!read) issue = '그림의 크기를 읽지 못해 자를 수 없습니다.';
 	}
 	function close() {
 		open = false;
@@ -156,21 +194,28 @@
 	}
 	onDestroy(close);
 
-	/** 구도를 정해 둔 자리에 비율이 다른 그림을 넣으면 창에서 먼저 보인다. 여기서 맡았으면 참이다 */
-	export function swap(next: string): boolean {
+	/**
+	 * 구도를 정해 둔 자리에 비율이 다른 그림을 넣으면 창에서 먼저 보인다. 맡을 일이 아니면 null 이고, 맡았으면 넣거나 창을 연 뒤에
+	 * 끝난다. 넣지 못했으면 까닭을 준다
+	 */
+	export function swap(next: string): Promise<string> | null {
+		const now = ++swaps;
 		const current = cropOf(item);
-		if (!current || !isCropped(current)) return false;
+		if (!current || !isCropped(current)) return null;
 		const origin = view, was = String(item[fields.media]);
-		void Promise.all([ratioOf(was), ratioOf(next)]).then(([old, fresh]) => {
-			if (!sameSelection(origin, actions.current())) return;
-			if (old && fresh && Math.abs(old / fresh - 1) < 0.01) changeProp(context, [...path, fields.media], next);
-			else void show(next);
+		return Promise.all([sizeOf(was), sizeOf(next)]).then(([old, fresh]) => {
+			if (now !== swaps) return '';
+			if (!sameSelection(origin, actions.current())) return '그사이 편집 내용이 바뀌어 그림을 바꾸지 않았습니다. 다시 넣으세요.';
+			if (old && fresh && sameShape(old, fresh)) return changeProp(context, [...path, fields.media], next);
+			void show(next);
+			return '';
 		});
-		return true;
 	}
+	/** 크기를 읽는 중인 그림을 넣지 않는다 */
+	export const forget = () => { swaps++; };
 
 	function apply() {
-		if (!start || stale || !ready) return;
+		if (!start || stale || !settled) return;
 		const next = withCrop(item, draft);
 		if (incoming) next[fields.media] = incoming;
 		if (incoming && fields.words) next[fields.words] = words;
@@ -217,12 +262,18 @@
 	}
 	function restoreFocus(event: Event) {
 		event.preventDefault();
-		void tick().then(() => { if (!open && trigger?.isConnected) trigger.focus({ preventScroll: true }); });
+		void tick().then(() => {
+			if (open) return;
+			if (leave) leave();
+			else if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+		});
 	}
 	const touch = '[@media(hover:none)]:min-h-11';
 </script>
 
-<Button variant="outline" class={['min-h-8 w-full bg-background hover:bg-accent', touch]} bind:ref={trigger} disabled={!view.writable} onclick={() => void show(null)}>자르기</Button>
+{#if !leave}
+	<Button variant="outline" class={['min-h-8 w-full bg-background hover:bg-accent', touch]} bind:ref={trigger} disabled={!view.writable} onclick={() => void show(null)}>자르기</Button>
+{/if}
 <Dialog.Root bind:open={() => open, (next) => { if (!next) close(); }}>
 	<Dialog.Content onCloseAutoFocus={restoreFocus} showCloseButton={false} data-picture-crop
 		class="max-h-[94dvh] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-3xl">
@@ -232,7 +283,7 @@
 				{incoming ? '앞 그림과 가로세로 비율이 달라 보이는 부분이 바뀝니다. 구도와 설명을 확인하세요.' : '밝은 부분이 슬라이드에 보입니다. 끌어서 옮기고, 모서리나 배율로 크기를 바꾸세요.'}
 			</Dialog.Description>
 		</Dialog.Header>
-		<div class="body -mx-1 min-h-0 overflow-y-auto px-1">
+		<div class="body -mx-4 min-h-0 overflow-y-auto px-4">
 			<div class="grid min-w-0 content-start justify-items-center">
 				{#if picture}
 					<div bind:this={whole} class="whole" class:ready style:--ratio={picture} role="presentation" data-crop-picture
@@ -258,8 +309,9 @@
 				{#if ready}
 					<div class="grid gap-1">
 						<h3 class="font-semibold">결과</h3>
-						<div class="result" style:--ratio={frame} data-crop-result>
-							<img src={source} alt="" style:object-fit={filled ? 'cover' : 'contain'} style:object-view-box={filled ? inset : undefined} />
+						<div class="result" class:opacity-50={!settled} aria-busy={!settled} style:--ratio={frame} data-crop-result>
+							<img src={source} alt="" class:redrawn={filled && !size?.own} style:object-fit={filled ? 'cover' : 'contain'}
+								style:object-view-box={filled && size?.own ? inset : undefined} style:border-image={filled && !size?.own ? cropBorder(inset, source) : undefined} />
 						</div>
 						<p id="{id}-place" class="text-2xs text-muted-foreground" data-crop-place>
 							{filled ? `중심 가로 ${percent(part.x + part.w / 2)} · 세로 ${percent(part.y + part.h / 2)}` : '그림 전체가 보입니다.'}
@@ -286,7 +338,7 @@
 					{#if incoming && fields.words}
 						<Field.Field class="gap-1">
 							<Field.Label for="{id}-words">{wordsLabel}</Field.Label>
-							<Textarea id="{id}-words" rows={2} bind:value={words} />
+							<Textarea id="{id}-words" rows={2} bind:value={words} oninput={reword} />
 							<Field.Description>새 그림과 맞는지 확인하세요.</Field.Description>
 						</Field.Field>
 					{/if}
@@ -299,7 +351,7 @@
 			<p class="text-2xs text-muted-foreground" data-crop-notice>HTML이나 ZIP으로 내보내면 잘라 낸 부분도 파일에 남습니다. 공개하면 안 되는 부분은 미리 지운 그림을 넣으세요.</p>
 			<Dialog.Footer class="flex-row justify-end">
 				<Button variant="outline" class={touch} onclick={close}>취소</Button>
-				<Button class={touch} disabled={stale || !ready} onclick={apply}>적용</Button>
+				<Button class={touch} disabled={stale || !settled} onclick={apply}>적용</Button>
 			</Dialog.Footer>
 		</div>
 	</Dialog.Content>
@@ -311,30 +363,43 @@
 		position: relative;
 		width: min(100%, 28dvh * var(--ratio));
 		aspect-ratio: var(--ratio);
-		overflow: hidden;
+		z-index: 1;
 		background: var(--muted);
 		user-select: none;
 	}
 	.whole.ready { cursor: move; touch-action: none; }
 	.whole img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 	.outside { filter: brightness(0.4); }
-	.window { position: absolute; box-sizing: border-box; outline: 2px solid var(--background); outline-offset: -2px; box-shadow: 0 0 0 1px var(--foreground); }
+	.window { position: absolute; container-type: size; box-sizing: border-box; outline: 2px solid var(--background); outline-offset: -2px; box-shadow: 0 0 0 1px var(--foreground); }
 	.window:focus-visible { outline-color: var(--selected); }
+	/* 손잡이는 보이는 네모보다 넓게 잡힌다. 보이는 부분이 작으면 바깥으로 물러나, 가운데 절반은 언제나 옮기는 자리로 남는다 */
 	.corner {
+		--hit: 28px;
+		--in-x: min(20px, 25cqw);
+		--in-y: min(20px, 25cqh);
 		position: absolute;
-		top: 0;
-		left: 0;
+		top: calc(var(--in-y) - var(--hit));
+		left: calc(var(--in-x) - var(--hit));
+		width: var(--hit);
+		height: var(--hit);
+		cursor: nwse-resize;
+	}
+	.corner.right { right: calc(var(--in-x) - var(--hit)); left: auto; cursor: nesw-resize; }
+	.corner.bottom { top: auto; bottom: calc(var(--in-y) - var(--hit)); cursor: nesw-resize; }
+	.corner.right.bottom { cursor: nwse-resize; }
+	.corner::before {
+		content: '';
+		position: absolute;
+		right: calc(var(--in-x) - min(12px, 25cqw));
+		bottom: calc(var(--in-y) - min(12px, 25cqh));
+		box-sizing: border-box;
 		width: 12px;
 		height: 12px;
 		border: 1px solid var(--foreground);
 		background: var(--background);
-		cursor: nwse-resize;
 	}
-	.corner.right { right: 0; left: auto; cursor: nesw-resize; }
-	.corner.bottom { top: auto; bottom: 0; cursor: nesw-resize; }
-	.corner.right.bottom { cursor: nwse-resize; }
-	/* 손잡이보다 넓게 잡힌다 */
-	.corner::before { content: ''; position: absolute; inset: -8px; }
+	.corner.right::before { right: auto; left: calc(var(--in-x) - min(12px, 25cqw)); }
+	.corner.bottom::before { top: calc(var(--in-y) - min(12px, 25cqh)); bottom: auto; }
 	.result {
 		width: min(100%, 15dvh * var(--ratio));
 		aspect-ratio: var(--ratio);
@@ -343,9 +408,11 @@
 		background: var(--muted);
 	}
 	.result img { display: block; width: 100%; height: 100%; }
+	/* 보일 부분을 테두리 그림이 그리므로 그림 요소의 내용은 접는다 */
+	.result .redrawn { box-sizing: border-box; padding-left: 100%; }
 	.rail { min-width: 0; flex: 1; height: 24px; accent-color: var(--selected); }
 	@media (hover: none) {
-		.corner::before { inset: -16px; }
+		.corner { --hit: 44px; --in-x: min(28px, 25cqw); --in-y: min(28px, 25cqh); }
 		.rail { height: 44px; }
 		.keys { display: none; }
 	}

@@ -32,7 +32,7 @@ async function store(root: string, ...pictures: Buffer[]) {
 	for (const bytes of pictures) {
 		const sha = sha256(bytes), head = sha.slice(0, 2);
 		for (const area of ['meta', 'objects']) await mkdir(join(root, 'media', area, head), { recursive: true });
-		await writeFile(join(root, 'media/meta', head, sha + '.json'), JSON.stringify({ sha256: sha, size: bytes.length, type: 'image/png' }));
+		await writeFile(join(root, 'media/meta', head, sha + '.json'), JSON.stringify({ sha256: sha, size: bytes.length, type: bytes[0] === 60 ? 'image/svg+xml' : 'image/png' }));
 		await writeFile(join(root, 'media/objects', head, sha), bytes);
 	}
 }
@@ -46,6 +46,18 @@ const boxes = (id: string, more: object = {}): SegmentJson => ({
 });
 
 type Spot = { left: number; top: number; right: number; bottom: number };
+/** 세로로 선 네 칸(빨강, 초록, 파랑, 노랑). 크기를 적는 법만 다르다 */
+const bars = (size: string) => Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 900" ${size}>` +
+	['#f00', '#0f0', '#00f', '#ff0'].map((fill, i) => `<rect y="${i * 225}" width="600" height="225" fill="${fill}"/>`).join('') + '</svg>');
+/** 가운데 세로줄의 위에서 아래까지 네 곳이 어느 칸의 색인지 */
+function barsIn(shot: Buffer, area?: { x: number; y: number; width: number; height: number }): string {
+	const png = PNG.sync.read(shot), { x, y, width, height } = area ?? { x: 0, y: 0, width: png.width, height: png.height };
+	return [0.05, 0.35, 0.65, 0.95].map((at) => {
+		const from = (Math.round(y + height * at) * png.width + Math.round(x + width / 2)) * 4;
+		return { 'true,false,false': 'R', 'false,true,false': 'G', 'false,false,true': 'B', 'true,true,false': 'Y' }[
+			[0, 1, 2].map((channel) => (png.data[from + channel] ?? 0) > 127).join()] ?? '?';
+	}).join('');
+}
 /** 화면에서 그림이 차지한 자리의 네 끝 색을 원본의 자리로 바꾼다. 끝에서 4px 들어온 화소를 읽는다 */
 function spotOf(shot: Buffer, area: { x: number; y: number; width: number; height: number }): Spot {
 	const png = PNG.sync.read(shot);
@@ -262,6 +274,11 @@ test('구도를 정한 자리에 비율이 다른 그림을 넣으면 먼저 보
 		expect(deck.segments[0].props.boxes).toMatchObject([changed
 			? { src: ref(WIDE), alt: '가로로 긴 사진', fit: 'fill', zoom: 2, centerX: 0.3, centerY: 0.25 } : { ...box, ...cropped }]);
 	});
+	// 1% 도 다르지 않지만 같은 비율은 아니다
+	await pick(photo(604, 900, 60));
+	await expect(dialog(page)).toContainText('바꿀 그림의 구도');
+	await button(dialog(page), '취소').click();
+	await controls.unchanged();
 	// 비율이 같으면 지금처럼 바로 바꾸고 구도와 설명을 둔다
 	await controls.save('setProps', () => pick(OTHER), async (_, deck) => {
 		expect(deck.segments[0].props.boxes).toEqual([{ ...box, ...cropped, src: ref(OTHER) }]);
@@ -298,4 +315,140 @@ test('자유 배치에서 폭을 따로 바꾼 그림도 창에서 본 결과와
 		await tab.evaluate(() => window.__deck.ready());
 		near((await shown(tab)).spot, preview, `${at}번 발표`, 0.03);
 	}
+});
+
+test('폭이나 높이를 적지 않은 SVG 도 창과 발표, PDF, HTML 이 같은 부분을 보인다', async ({ page, controls }) => {
+	const pictures = [bars(''), bars('width="600"'), bars('width="100%" height="100%"'), bars('width="600" height="900"')];
+	const crop = { zoom: 2, centerX: 0.5, centerY: 0.25 };
+	await controls.open(async (deck) => {
+		await store(controls.repo.root, ...pictures);
+		deck.segments = pictures.flatMap((bytes, i) => [large('full' + i, { ...crop, image: ref(bytes) }), boxes('box' + i, { ...crop, src: ref(bytes) })]);
+	});
+	const tab = await controls.present(0), work = dirname(controls.repo.root), out = join(work, 'bars.pdf');
+	const lives: { bars: string; area: { x: number; y: number; width: number; height: number } }[] = [];
+	for (let at = 0; at < 8; at++) {
+		await tab.evaluate((to) => window.__deck.seek(to), at);
+		await tab.evaluate(() => window.__deck.ready());
+		const { shot, area } = await shown(tab);
+		lives.push({ bars: barsIn(shot, area), area });
+	}
+	// 고유 크기를 적은 SVG 의 구도가 기준이다
+	const [full, inBox] = [lives[6].bars, lives[7].bars];
+	expect(new Set(full).size).toBeLessThan(4);
+	expect(lives.map((live) => live.bars)).toEqual([0, 1, 2, 3].flatMap(() => [full, inBox]));
+	for (const id of ['full0', 'box0', 'box1', 'full2']) {
+		await select(page, id);
+		await openCrop(page);
+		const want = id.startsWith('full') ? full : inBox;
+		expect(barsIn(await dialog(page).locator('[data-crop-result] img').screenshot()), id + ' 의 결과').toBe(want);
+		await button(dialog(page), '취소').click();
+	}
+	const [, inline] = await Promise.all([
+		promisify(execFile)(process.execPath, [join(HUB, 'build/pdf.js'), 'demo', '--content', controls.repo.root, '--out', out], { cwd: HUB }),
+		bake(join(work, 'bars'), 'demo', 'inline', controls.repo.root)
+	]);
+	const pdf = await drawPdf(tab, new Uint8Array(await readFile(out)), 4 / 3);
+	expect(pdf.map((shot, i) => barsIn(shot, lives[i].area))).toEqual(lives.map((live) => live.bars));
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await page.goto(inline.url);
+	for (let at = 0; at < 2; at++) {
+		await page.evaluate((to) => window.__deck.seek(to), at);
+		await ready(page);
+		const { shot, area } = await shown(page);
+		expect(barsIn(shot, area), `HTML ${at}번`).toBe(lives[at].bars);
+	}
+});
+
+test('그림을 바꾸며 설명을 늘려도 창에서 본 결과가 발표와 같고, 잇달아 고르면 나중 그림만 남는다', async ({ page, controls }) => {
+	await controls.open(async (deck) => {
+		await store(controls.repo.root, TALL);
+		deck.segments = [large('one', { zoom: 2, centerX: 0.32, centerY: 0.25 })];
+	});
+	await select(page, 'one');
+	// 먼저 고른 파일의 크기를 늦게 읽는다
+	await page.evaluate(() => {
+		const decode = HTMLImageElement.prototype.decode, gate = { open: () => {} };
+		let held = false;
+		HTMLImageElement.prototype.decode = async function () {
+			if (!held && this.src.startsWith('blob:') && !this.isConnected) {
+				held = true;
+				await new Promise<void>((resolve) => { gate.open = resolve; });
+				document.documentElement.dataset.released = '1';
+			}
+			return decode.call(this);
+		};
+		document.addEventListener('release', () => gate.open());
+	});
+	const file = page.locator('[data-inspector] input[type="file"]');
+	const pick = (buffer: Buffer) => file.setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer });
+	await pick(photo(480, 480, 30));
+	await expect.poll(() => page.locator('[data-inspector]').getByText('파일 확인 중').count()).toBe(0);
+	await pick(WIDE);
+	const result = dialog(page).locator('[data-crop-result] img');
+	await expect(result).toHaveJSProperty('naturalWidth', 1200);
+	const short = await result.boundingBox();
+	const words = dialog(page).getByRole('textbox', { name: '그림 설명' });
+	await words.fill('설명 문장을 충분히 길게 늘립니다. '.repeat(18));
+	await expect(button(dialog(page), '적용')).toBeDisabled();
+	await page.evaluate(() => document.dispatchEvent(new Event('release')));
+	await expect(page.locator('html')).toHaveAttribute('data-released', '1');
+	await expect(button(dialog(page), '적용')).toBeEnabled({ timeout: 15_000 });
+	await expect(result).toHaveJSProperty('naturalWidth', 1200);
+	await expect(words).toHaveValue(/^설명 문장을/);
+	const long = await result.boundingBox();
+	if (!short || !long) throw new Error('결과를 재지 못했다');
+	expect(long.width / long.height, '설명이 길어지면 틀이 낮아진다').toBeGreaterThan(short.width / short.height + 0.1);
+	const shot = await result.screenshot(), size = PNG.sync.read(shot);
+	const seen = spotOf(shot, { x: 0, y: 0, width: size.width, height: size.height });
+	await controls.save('setProps', () => button(dialog(page), '적용').click(), async (_, deck) => {
+		expect(deck.segments[0].props).toMatchObject({ image: ref(WIDE), zoom: 2 });
+	});
+	near((await shown(await controls.present(0))).spot, seen, '발표', 0.03);
+});
+
+test.describe('휴대폰', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	test('크게 확대해 보이는 부분이 작아도 가운데를 끌면 옮기고, 모서리는 바깥에서 44px 로 잡힌다', async ({ page, controls }) => {
+		await controls.open(async (deck) => {
+			await store(controls.repo.root, TALL);
+			deck.segments = [large('one', { zoom: 5, centerX: 0.4, centerY: 0.4 })];
+		});
+		await cutter(page).tap();
+		const window = frameOf(page), times = dialog(page).locator('output');
+		await expect(window).toBeVisible({ timeout: 15_000 });
+		const input = await page.context().newCDPSession(page);
+		const drag = async (x: number, y: number, dx: number, dy: number) => {
+			for (const [type, by] of [['touchStart', 0], ['touchMove', 0.5], ['touchMove', 1], ['touchEnd', 0]] as const) {
+				await input.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx * by, y: y + dy * by }] });
+			}
+		};
+		const box = async () => {
+			const found = await window.boundingBox();
+			if (!found) throw new Error('보이는 부분이 없다');
+			return found;
+		};
+		// 창이 커지며 열리는 동안에는 자리가 움직인다
+		await window.tap({ trial: true });
+		const before = await box();
+		expect(before.height).toBeLessThan(20);
+		await drag(before.x + before.width / 2, before.y + before.height / 2, 0, 35);
+		const moved = await box();
+		expect(Math.abs(moved.y - before.y - 35)).toBeLessThan(1);
+		await expect(times).toHaveText('5배');
+		const corner = dialog(page).locator('[data-crop-corner="1,1"]');
+		const hit = await corner.boundingBox();
+		expect(hit).toMatchObject({ width: 44, height: 44 });
+		if (!hit) return;
+		// 다른 것이 덮지 않아 잡는 자리의 네 끝이 모두 그 모서리다
+		for (const [x, y] of [[1, 1], [43, 1], [1, 43], [43, 43]] as const) {
+			expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.getAttribute('data-crop-corner'), [hit.x + x, hit.y + y])).toBe('1,1');
+		}
+		await drag(hit.x + 40, hit.y + 40, 30, 10);
+		const grown = await box();
+		expect(grown.width).toBeGreaterThan(moved.width + 20);
+		expect(Math.abs(grown.x - moved.x)).toBeLessThan(1);
+		await expect(times).not.toHaveText('5배');
+		await button(dialog(page), '취소').tap();
+		await controls.unchanged();
+	});
 });

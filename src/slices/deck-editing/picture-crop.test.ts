@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FieldJson } from './ports.ts';
 import {
-	cropFields, cropOf, dragCorner, isCropped, moveBy, reframe, resetCrop, visiblePart, withCrop, zoomTo, type Crop
+	cropFields, cropOf, dragCorner, isCropped, moveBy, reframe, resetCrop, sameShape, visiblePart, withCrop, zoomTo, type Crop
 } from './picture-crop.client.ts';
 
 const number = (min: number, max: number): FieldJson => ({ kind: 'number', label: '', description: null, min, max, step: null, unit: null });
@@ -30,6 +30,24 @@ describe('자를 수 있는 칸', () => {
 		expect(cropOf(item)).toEqual(crop({ zoom: 2, centerX: 0.3, centerY: 0.7 }));
 		expect(cropOf({ ...item, zoom: '2' })).toBeNull();
 		expect(withCrop(item, crop())).toEqual({ ...item, ...crop() });
+	});
+});
+
+describe('비율이 같은 그림', () => {
+	const same = (a: [number, number], b: [number, number]) => {
+		const [one, two] = [a, b].map(([w, h]) => ({ w, h, own: true }));
+		expect(sameShape(two, one)).toBe(sameShape(one, two));
+		return sameShape(one, two);
+	};
+	it('크기만 바꾼 사본은 변을 정수로 맞추느라 생긴 반 px 까지의 차이를 같다고 본다', () => {
+		expect(same([600, 900], [300, 450])).toBe(true);
+		expect(same([1920, 1279], [1000, 666])).toBe(true);
+		expect(same([4000, 1000], [333, 83])).toBe(true);
+	});
+	it('한 변이 1px 이라도 다르면 비율의 차이가 작아도 다르다', () => {
+		expect(same([600, 900], [604, 900])).toBe(false);
+		expect(same([600, 900], [600, 901])).toBe(false);
+		expect(same([600, 900], [900, 600])).toBe(false);
 	});
 });
 
