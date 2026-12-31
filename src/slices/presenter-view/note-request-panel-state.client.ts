@@ -14,8 +14,8 @@ export type Entry = {
 export const scopes = { both: '노트와 필요한 화면 수정', note: '노트만', screen: '노트에 맞춰 화면만' };
 const states = { pending: '대기 중', doing: '작업 중', reply: '답변', applied: '반영됨', deleted: '삭제됨' };
 
-export const location = ({ segment, beat, missing }: Position & { missing?: boolean }) =>
-	(missing ? '요청 당시 ' : '') + '슬라이드 ' + (segment + 1) + (beat ? ' · ' + (beat + 1) + '번째 장면' : '');
+export const location = ({ segment, beat, missing }: Position & { missing?: boolean }, firstPage = 1) =>
+	(missing ? '요청 당시 ' : '') + '슬라이드 ' + (segment + firstPage) + (beat ? ' · ' + (beat + 1) + '번째 장면' : '');
 
 export function same(spot: Position, current: Spot) {
 	return spot.segment === current.segment && spot.beat === current.beat &&

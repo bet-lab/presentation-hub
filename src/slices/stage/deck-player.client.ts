@@ -106,7 +106,7 @@ export type DeckPlayerOptions = {
 export type DeckPosition = {
 	readonly at: number; readonly total: number; readonly time: number; readonly segment: number;
 	readonly seen: number; readonly unseen: Unseen | null;
-	readonly seenSegment: number; readonly seenBeat: number;
+	readonly seenSegment: number; readonly seenPage?: number; readonly seenBeat: number;
 	readonly seenId: string; readonly seenProgress: number;
 	/** 전환을 그리고 있는 동안에만 나가는 구간의 마지막 정지 자리 */
 	readonly transitionFrom?: number;
@@ -588,7 +588,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		// 첫 이동을 시작한 뒤에 알려야 그 다음 이동에서 안내를 거둘 수 있다.
 		if (session === opened && o.watch.missingScenes) {
 			const missing = plan.segments.flatMap(({ scene, index }) =>
-				message.scenes.find(scene) ? [] : [{ number: index.value + 1, scene: scene.text }]);
+				message.scenes.find(scene) ? [] : [{ number: index.value + (timeline.firstPage ?? 1), scene: scene.text }]);
 			if (missing.length) o.watch.missingScenes(missing);
 		}
 	};
@@ -681,7 +681,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				at: place.value, total: stops.length, time, segment: stops[place.value]?.segment.value ?? 0,
 				seen, unseen: audience.unseen(),
 				...(seen === place.value && !session.settled && session.transitionFrom !== null && { transitionFrom: session.transitionFrom }),
-				seenSegment, seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment),
+				seenSegment, ...(timeline.firstPage && { seenPage: timeline.firstPage + seenSegment }), seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment),
 				seenId: timeline.segments[seenSegment]?.id ?? '', seenProgress: stops[seen]?.progress.value ?? 0
 			};
 		},
@@ -691,7 +691,11 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			return at < 0 ? null : at;
 		},
 		find: (place) => (session === null ? null : findPlace(session.showing.timeline, place)),
-		slide: (segment) => (session?.showing.timeline.segments.findIndex(({ id }) => id === segment) ?? -1) + 1 || null,
+		slide: (segment) => {
+			const timeline = session?.showing.timeline;
+			const index = timeline?.segments.findIndex(({ id }) => id === segment) ?? -1;
+			return index < 0 ? null : index + (timeline?.firstPage ?? 1);
+		},
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {

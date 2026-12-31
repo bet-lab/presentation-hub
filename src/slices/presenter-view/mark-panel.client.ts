@@ -7,7 +7,7 @@ import type { MarkHistory } from './review-store.client.ts';
 import { clockText } from './timer.client.ts';
 
 type Place = ReturnType<typeof markTarget>;
-export const where = (point: MarkPoint) => `슬라이드 ${point.segment + 1} · 장면 ${point.beat + 1}`;
+export const where = (point: MarkPoint) => `슬라이드 ${point.page ?? point.segment + 1} · 장면 ${point.beat + 1}`;
 const temporaryText = '이 창에만 보관합니다. 창을 닫기 전에 기록을 내보내세요.';
 const deleteFailed = '지우지 못했습니다. 다른 창의 변경이나 브라우저 저장 설정을 확인하세요.';
 export const when = new Intl.DateTimeFormat('ko', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });

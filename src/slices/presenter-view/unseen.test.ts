@@ -81,3 +81,9 @@ it('읽지 못한 매체는 청중이 보는 슬라이드 번호로만 알리고
 	expect(status.classList.contains('ph-presenter-missed')).toBe(false);
 	expect(v.text('.desk-audience')).toBe('청중 화면 표시 중');
 });
+
+it('첫 쪽이 11이면 둘째 장의 실패와 다음 장의 이동 안내에는 12와 13을 쓴다', () => {
+	const v = openView({}, 11);
+	v.state({ at: 2, unseen: { ...failed, at: 3, next: 4 } });
+	expect(v.text('.ph-presenter-status')).toMatch(/12번 슬라이드.*13번 슬라이드/);
+});

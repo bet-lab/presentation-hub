@@ -22,7 +22,7 @@ function comparison(cells: HTMLTableRowElement, name: '목표' | '직전', first
 	if (base !== null) cell.append(element(cells.ownerDocument, 'small', '', name + ' ' + duration(base)));
 }
 
-export const sceneName = (point: RehearsalPoint) => `슬라이드 ${point.segment + 1} · 장면 ${point.beat + 1}`;
+export const sceneName = (point: RehearsalPoint) => `슬라이드 ${point.page ?? point.segment + 1} · 장면 ${point.beat + 1}`;
 
 /** 선택한 회차의 바로 전 기록과 비교한다. 표에 있는 번호는 이 회차의 번호로, 지금 발표의 이동 단추로 쓰지 않는다. */
 function summary(doc: Document, run: RehearsalRun, previous?: RehearsalRun) {
@@ -71,7 +71,7 @@ function summary(doc: Document, run: RehearsalRun, previous?: RehearsalRun) {
 	for (const row of rehearsalSegments(run, previous)) {
 		if (!row.goalMs && !row.firstMs && !row.retryMs && !row.repeatMs) continue;
 		const cells = body.insertRow();
-		const label = element(doc, 'th', '', String(row.segment + 1));
+		const label = element(doc, 'th', '', String(row.page ?? row.segment + 1));
 		label.scope = 'row';
 		cells.append(label);
 		cells.insertCell().textContent = row.firstMs ? duration(row.firstMs) : '—';

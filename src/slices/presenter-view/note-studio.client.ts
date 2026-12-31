@@ -20,7 +20,7 @@ export function mountStudio(api: NotePanelApi, item: NoteRequest, onReturn: () =
 	heading.tabIndex = -1;
 	heading.autofocus = true;
 	const close = button(doc, 'ns-quiet', '닫기');
-	const place = element(doc, 'span', 'ns-place', '슬라이드 ' + (item.segment + 1) + (item.beat ? ' · 장면 ' + (item.beat + 1) : ''));
+	const place = element(doc, 'span', 'ns-place', '슬라이드 ' + (item.segment + (api.firstPage ?? 1)) + (item.beat ? ' · 장면 ' + (item.beat + 1) : ''));
 	const appearance = reviewAppearance(doc);
 	head.append(heading, place);
 	if (appearance) head.append(appearance);

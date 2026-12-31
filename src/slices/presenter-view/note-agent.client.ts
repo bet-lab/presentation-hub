@@ -16,6 +16,7 @@ export type { NoteAccepted, NoteDraft, NoteRequest, NoteTarget } from './note-ag
 export type NotePanelApi = {
 	box: HTMLElement;
 	path?: string;
+	firstPage?: number;
 	fields?(segment: number): Record<string, string> | undefined;
 	hasStop?(segmentId: string, progress: number): boolean;
 	current(): { segment: number; beat: number; segmentId?: string; progress?: number; notes: string; beatNotes: string; title: string; tag?: string };
@@ -348,7 +349,7 @@ export function connectNoteAgent(
 	}
 
 	const api: NotePanelApi = {
-		box: notes.element, path: store.path, fields: segment => fields[segment],
+		box: notes.element, path: store.path, firstPage: deck.stops[0]?.page?.value ?? 1, fields: segment => fields[segment],
 		hasStop: (id, progress) => deck.stops.some(stop => stop.anchor?.id === id && stop.anchor.progress === progress),
 		/** 현재 발표 위치와 실제로 편집 가능한 노트를 같은 판에서 읽는다. */
 		current() {

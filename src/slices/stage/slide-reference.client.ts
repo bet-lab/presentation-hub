@@ -8,7 +8,7 @@ import type { DeckPosition } from './deck-player.client.ts';
 /** 골뱅이(lucide 의 at-sign). 편집기의 같은 단추와 같은 그림이다 */
 const AT_SIGN = 'M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8';
 
-type Seen = Pick<DeckPosition, 'seenSegment' | 'seenBeat'>;
+type Seen = Pick<DeckPosition, 'seenSegment' | 'seenPage' | 'seenBeat'>;
 
 /** 에이전트 대화에 붙여 넣을 글. 서버가 실은 구간보다 덱이 길면(펴는 쪽과 어긋났다) null 이다 */
 export function slideReference(references: DeckReferences, { seenSegment, seenBeat }: Seen, origin: string): string | null {
@@ -29,7 +29,7 @@ export async function copySlideReference(o: {
 	if (seen === null || text === null) return '이 슬라이드의 주소를 찾지 못했습니다';
 	try {
 		await o.copyText(text);
-		return `${seen.seenSegment + 1}번 슬라이드의 주소를 복사했습니다`;
+		return `${seen.seenPage ?? seen.seenSegment + 1}번 슬라이드의 주소를 복사했습니다`;
 	} catch {
 		return '주소를 클립보드에 담지 못했습니다';
 	}

@@ -167,3 +167,11 @@ describe('개인 표시 보관', () => {
 		book.close();
 	});
 });
+
+it('표시와 전환에 발표 당시 쪽 번호를 남기고 순번은 그대로 쓴다', () => {
+	const deck = read({ stops: stops.map(stop => ({ ...stop, page: 11 + stop.segment })) });
+	const target = markTarget(deck, place);
+	if (!target) throw new Error('표시할 자리가 없다');
+	const item = readMark(JSON.stringify(newMark(scope, target, 0)));
+	expect(item).toMatchObject({ target: { page: 12, segment: 1 }, from: { page: 11, segment: 0 } });
+});

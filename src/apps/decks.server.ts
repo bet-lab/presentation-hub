@@ -23,7 +23,7 @@ export const listDecksToCheck = async (o: Folder) => catalog.listDecks(readerWit
 /** 사람이 보는 목록이다. 쓰기 검사처럼 덱만 보는 곳은 고친 때를 찾지 않는 listDecks를 쓴다. checkout 은 내용 폴더가 사본일 때 이력을 읽을 곳이다. */
 export const listDecksForScreen = async (o: Folder & { checkout?: string }) => catalog.withEditTimes(o.contentRoot,
 	await catalog.listDecks(reader(o.scenes, (opened) => opened), o,
-		(deck) => olderScenes(deck, o.scenes), outputDeck), o.checkout);
+		(deck) => olderScenes(deck, o.scenes, deck.firstPage), outputDeck), o.checkout);
 /** 모든 덱의 슬라이드. generation 은 scenes 를 읽은 세대이고, 화면은 그 세대의 그림을 청한다 */
 export const listSlides = async (o: Folder & { generation: string | undefined; checkout?: string }) => {
 	const decks = await catalog.openDecks(readerWithTakes(o.scenes), o.contentRoot);
