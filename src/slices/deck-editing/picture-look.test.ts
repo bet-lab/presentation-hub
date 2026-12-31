@@ -125,7 +125,8 @@ describe('버전의 이름과 그릴 덱', () => {
 		expect(readPictureWant(new URL('http://hub' + pictureUrl({ id: 'demo' }, wanted)).searchParams)).toEqual(wanted);
 		expect(pictureDeck({ deck: english, generation }, wanted, sceneOf)).toMatchObject({ deck: { theme: 'other', language: 'ko' } });
 		expect(pictureDeck({ deck: english, generation }, want('own', 1, undefined, english), sceneOf)).toMatchObject({ deck: { language: 'en' } });
-		expect(['ko', 'en', 'mixed', undefined].map((language) => documentLanguage(language as DeckJson['language']))).toEqual(['ko', 'en', 'ko', 'ko']);
+		const languages: DeckJson['language'][] = ['ko', 'en', 'mixed', undefined];
+		expect(languages.map(documentLanguage)).toEqual(['ko', 'en', 'ko', 'ko']);
 	});
 
 	it('이어진 구간은 앞의 것과 함께, 쪽 번호를 그리는 구간은 앞의 모두와 함께 둔다', () => {
