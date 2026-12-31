@@ -227,7 +227,9 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 				const tree = await treeAt(await bindCheckout(writer), head);
 				const { theme } = JSON.parse(decode(result.bytes) ?? '{}');
 				if (folderTags(tree, 'themes').get(theme) !== themeTag) {
-					return refused(409, '테마가 바뀌었거나 삭제됐습니다. 다시 비교한 뒤 적용해 주세요.');
+					const response = refused(409, '테마가 바뀌었거나 삭제됐습니다. 다시 비교한 뒤 적용해 주세요.');
+					response.headers.set('x-theme-changed', '1');
+					return response;
 				}
 			}
 			// 고친 덱은 언어 때문에 거절하지 않는다. 거절하면 사람이 쓴 것을 잃는다. 복제와 최종본은 원본의 테마를 그대로 이어받는다.

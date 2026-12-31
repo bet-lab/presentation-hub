@@ -3,9 +3,9 @@ import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { formatDeck } from '../../src/slices/deck-editing/format.wire.ts';
 import { button, experiment, test } from '../helpers/library-e2e.ts';
-import { PAPER, readyStage, WAIT } from '../helpers/theme-e2e.ts';
+import { PAPER, readyStage, review, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
-test('실험에서 후보를 써 보고 취소한 뒤 라이브 한 덱에만 적용하고, 노트를 남겨 테마만 되돌린다', async ({ page, context, library }) => {
+test('실험에서 후보를 써 보고 취소한 뒤 라이브 한 덱에만 적용하고, 노트를 남겨 테마만 되돌린다', async ({ page, library }) => {
 	test.setTimeout(300_000);
 	const { root, git } = library.repo;
 	const path = 'decks/pages/deck.json';
@@ -54,10 +54,18 @@ test('실험에서 후보를 써 보고 취소한 뒤 라이브 한 덱에만 �
 	await expect(dialog).toContainText('themes/paper-wide/theme.css');
 	await button(dialog, '취소').click();
 	await page.keyboard.press('Escape');
+	await expect.soft(button(area, '실험 반영 검토')).toBeFocused();
 	await undo.click();
 	await expect(area).toContainText('되돌렸습니다', { timeout: WAIT });
 	expect(await read(trial.root)).toEqual(original);
 
+	// 채택한 뒤에도 실험에만 있는 테마를 라이브로 가져올 수 있다.
+	const form = review(page, 'paper-wide');
+	await unfoldReview(page, 'paper-wide');
+	await form.getByRole('combobox', { name: '상태' }).selectOption('adopted');
+	await button(form, '저장').click();
+	await expect(form).toContainText('저장됨', { timeout: WAIT });
+	await expect(area).toContainText('아직 라이브에 없습니다');
 	await button(area, '실험 반영 검토').click();
 	await button(dialog, '라이브에 합치기').click({ timeout: WAIT });
 	await expect(dialog).toContainText('themes/paper-wide/theme.css');
@@ -68,7 +76,9 @@ test('실험에서 후보를 써 보고 취소한 뒤 라이브 한 덱에만 �
 	await button(dialog, '라이브에 합치기 확인').click();
 	await expect(dialog).toContainText('라이브에 반영했습니다.', { timeout: WAIT });
 	await page.keyboard.press('Escape');
-	await area.getByRole('link', { name: '라이브에서 확인' }).click({ timeout: WAIT });
+	const live = area.getByRole('link', { name: '라이브에서 확인' });
+	await expect.soft(live).toBeFocused({ timeout: WAIT });
+	await live.click();
 	await expect(page).toHaveURL(/\/themes\?.*candidate=/);
 	await expect(area).toContainText('라이브에 반영된 후보');
 	await readyStage(page, 'paper-wide', 0);
@@ -87,19 +97,31 @@ test('실험에서 후보를 써 보고 취소한 뒤 라이브 한 덱에만 �
 	expect(await git('rev-parse', 'HEAD^')).toBe(landed);
 	expect(await read()).toEqual({ ...original, theme: 'paper-wide' });
 
-	const editor = await context.newPage();
-	await editor.goto(hub.url + '/decks/pages/edit');
-	await editor.getByRole('radio', { name: '노트', exact: true }).click({ timeout: WAIT });
+	await area.getByRole('link', { name: '덱 편집 열기' }).click();
+	await page.getByRole('radio', { name: '노트', exact: true }).click({ timeout: WAIT });
 	const notes = '테마를 바꾼 뒤 적은 노트';
-	const field = editor.getByRole('textbox', { name: '슬라이드 노트', exact: true });
+	const field = page.getByRole('textbox', { name: '슬라이드 노트', exact: true });
 	await field.fill(notes);
 	await field.press('Tab');
 	await expect.poll(async () => (await read()).segments[0].notes, { timeout: WAIT }).toBe(notes);
-	await page.bringToFront();
+	await page.goBack();
+	await expect(undo).toBeVisible({ timeout: WAIT });
+	await page.reload();
+	await expect(undo).toBeVisible({ timeout: WAIT });
 	await undo.click();
 	await expect(area).toContainText('되돌렸습니다', { timeout: WAIT });
 	expect(await read()).toEqual({ ...original, segments: [{ ...original.segments[0], notes }] });
 	expect(await git('show', 'HEAD:decks/demo/deck.json')).toBe(other);
 	expect(await git('ls-tree', '-r', 'HEAD', 'finals')).toBe(finals);
 	expect(await git('status', '--porcelain')).toBe('');
+
+	// 라이브에서 평가를 저장해 판이 달라졌을 때 같은 테마를 다시 고른다.
+	await unfoldReview(page, 'paper-wide');
+	await form.getByRole('textbox', { name: '메모' }).fill('제목 왼쪽에 여백이 충분합니다.');
+	await button(form, '저장').click();
+	await expect(form).toContainText('저장됨', { timeout: WAIT });
+	await expect(apply).toBeDisabled();
+	await button(area, '지금 판 선택').click();
+	await expect(page).not.toHaveURL(/candidate=/);
+	await expect(apply).toBeEnabled({ timeout: WAIT });
 });

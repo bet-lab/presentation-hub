@@ -314,8 +314,9 @@ test('덱에 쓸 테마를 바꾸고 되돌린다. 두 탭이 함께 고쳐도 �
 	await expect(using(other)).toHaveAttribute('data-using', PAPER, { timeout: WAIT });
 	await use(other, NIGHT).click();
 	await expect(using(other)).toHaveAttribute('data-using', NIGHT, { timeout: WAIT });
-	await button(page, '되돌리기').click();
-	await expect(page.getByText('다른 곳에서 이 덱의 테마를 바꿨습니다.')).toBeVisible({ timeout: WAIT });
+	await expect(using(page)).toHaveAttribute('data-using', NIGHT, { timeout: WAIT });
+	await expect(page.locator('[data-theme-application] [role=status]')).toHaveCount(0);
+	await expect(button(page, '되돌리기')).toHaveCount(0);
 	expect((await read()).theme).toBe(NIGHT);
 	await button(other, '되돌리기').click();
 	await expect(using(other)).toHaveAttribute('data-using', PAPER, { timeout: WAIT });

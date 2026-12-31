@@ -64,7 +64,7 @@ describe('덱의 테마 바꾸기', { timeout: 120_000 }, () => {
 		const hub = await repo.start();
 		const other = tab(hub);
 		const mine = tab(hub, () => rewrite(other.request, (deck) => ({ ...deck, theme: 'default' })));
-		expect(await change(mine.request, 'ink', 'old')).toMatchObject({ ok: false, changed: true });
+		expect(await change(mine.request, 'ink', 'old')).toMatchObject({ ok: false, replaced: true });
 		expect(mine.puts).toEqual([412]);
 		const head = await repo.head();
 
@@ -92,12 +92,12 @@ describe('테마 적용과 복구의 저장 경계', { timeout: 120_000 }, () =>
 			expect((await other.request(url, init)).status).toBe(412);
 			throw new TypeError('응답 유실');
 		};
-		expect(await change(lost, 'ink', 'old')).toMatchObject({ ok: false, message: expect.stringContaining('저장 결과') });
+		expect(await change(lost, 'ink', 'old')).toMatchObject({ ok: false, observed: true, message: expect.stringContaining('저장 결과') });
 		expect(other.puts).toEqual([204, 412]);
 		const mine = tab(hub, async () => {
 			expect(await change(other.request, 'old', 'ink')).toEqual({ ok: true });
 		});
-		expect(await change(mine.request, 'old', 'ink')).toMatchObject({ ok: false, changed: true });
+		expect(await change(mine.request, 'old', 'ink')).toMatchObject({ ok: false, replaced: true });
 		expect(mine.puts).toEqual([412]);
 		expect((await repo.git('rev-list', '--count', repo.initial + '..HEAD')).trim()).toBe('2');
 		expect(await repo.git('status', '--porcelain')).toBe('');
@@ -119,7 +119,7 @@ describe('테마 적용과 복구의 저장 경계', { timeout: 120_000 }, () =>
 			expect(saved.status, await saved.text()).toBe(204);
 		});
 		const result = await changeDeckTheme({ url: '/api/decks/book', from: 'old', to: 'ink', folderTag }, mine.request);
-		expect(result).toMatchObject({ ok: false, message: expect.stringContaining('테마가 바뀌었거나') });
+		expect(result).toMatchObject({ ok: false, staleTheme: true, message: expect.stringContaining('테마가 바뀌었거나') });
 		expect(mine.puts).toEqual([409]);
 		expect(JSON.parse(await repo.git('show', 'HEAD:' + path)).theme).toBe('old');
 	});

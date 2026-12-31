@@ -9,7 +9,7 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
 	import { built, readDecks, type DeckSummary, type Positions } from './comparison.wire.ts';
-	import { applyRefusal, comparison, filterOf, loadStops, problems, readJson, shelved, statuses } from './comparison.client.ts';
+	import { applyRefusal, catalogOf, comparison, filterOf, loadStops, problems, readJson, shelved, statuses } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { SPECIMEN_LANGUAGES, SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
 	import { themeSpecs } from './theme-spec.svelte.ts';
@@ -531,7 +531,7 @@
 		return move(`?${next}`);
 	}
 	function choose(id: string, patch: Record<string, string | null> = {}) {
-		return update({ theme: id, other: id === other?.id ? selected?.id : params.get('other'), ...patch });
+		return update({ theme: id, ...(mismatch && { candidate: null }), other: id === other?.id ? selected?.id : params.get('other'), ...patch });
 	}
 	function jump(index: number) {
 		if (index >= 0 && index < total) void update({ stop: String(index) });
@@ -544,6 +544,14 @@
 		if (using !== theme || document.activeElement !== document.body) return;
 		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
 	}, {
+		get workspace() { return workspace; },
+		// 화면을 떠난 뒤에도 알림에서 원래 공간의 테마로 되돌릴 수 있다.
+		exists: async (id) => {
+			const latest = catalogOf(await readJson(api, new AbortController().signal));
+			if (latest.themes.some((theme) => theme.id === id)) return true;
+			if (latest.folderTags?.some((theme) => theme.id === id)) throw new Error('이전 테마를 읽지 못했습니다.');
+			return false;
+		},
 		current: ({ url, target, from, to }) => !left && deckUrl === url && deck === target.id && title === target.title &&
 			(diff.snapshot?.slides ?? slideCount) === target.slides && using === from.id && themes.some((theme) => theme.id === to.id) && !isApplyLocked(to.id),
 		reload: ({ url }) => {
@@ -560,6 +568,11 @@
 			if (!themes.some((theme) => theme.id === id)) return '테마를 찾지 못했습니다. 다른 곳에서 삭제했을 수 있습니다.';
 			return diff.blocked ? applyBlockedReason : refusalOf(id, language);
 		}
+	});
+	$effect(() => {
+		if (!using || applied.busy || session.problem || session.refreshing) return;
+		const current = [deckUrl, deck, deckToastTitle, using] as const;
+		untrack(() => applied.reconcile(...current, nameOf));
 	});
 	const result = $derived(applied.result(deckUrl));
 	function apply(theme: ThemeMeta) {
@@ -618,7 +631,7 @@
 {/snippet}
 
 {#snippet availability()}
-	{#if workspace && manage && selected && selected.status === 'candidate' && folderTag && !draft}
+	{#if workspace && manage && selected && selected.id !== 'default' && folderTag && !draft}
 		<ThemeAvailability {workspace} {manage} {deck} {stop} theme={selected.id} tag={folderTag} />
 	{/if}
 {/snippet}
@@ -627,13 +640,16 @@
 	<div class="min-w-0 basis-full space-y-2 text-xs break-keep wrap-anywhere" data-theme-application>
 		<p class="text-muted-foreground">{workspace ? '‘' + workspace + '’ 실험' : candidate && !mismatch ? '라이브에 반영된 후보' : '라이브'} · 덱의 언어와 글자 설정은 그대로 둡니다. 요소별 글자 설정도 유지합니다.</p>
 		{@render availability()}
+		{#if mismatch && selectedId && selectedId === params.get('theme') && folderTag}
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => selectedId && choose(selectedId)}>지금 판 선택</Button>
+		{/if}
 		{#if result}
 			<div class="flex flex-wrap items-center gap-2">
 				<p role="status">{result.message}</p>
 				{#if result.undo}
 					<Button variant="outline" class="[@media(hover:none)]:min-h-11" data-theme-undo disabled={applied.busy} onclick={result.undo}>테마만 되돌리기</Button>
 				{:else if result.retry}
-					<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={applied.busy} onclick={result.retry}>다시 시도</Button>
+					<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={applied.busy} onclick={result.retry}>{result.action ?? '다시 시도'}</Button>
 				{/if}
 			</div>
 		{/if}

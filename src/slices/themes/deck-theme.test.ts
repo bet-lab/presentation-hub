@@ -54,7 +54,7 @@ it('덱을 읽는 사이에 새 테마를 사용하지 않게 됐으면 저장�
 	const apply = (site: ReturnType<typeof server>) =>
 		changeDeckTheme({ url: '/api/decks/rules', target, from: 'default', to: 'paper', refusal: () => retired }, site.request);
 	const site = server({ before: [() => { site.edit({ title: first.title, notes: '다른 탭' }); retired = '사용 안 함'; }] });
-	expect(await apply(site)).toMatchObject({ ok: false, changed: true });
+	expect(await apply(site)).toMatchObject({ ok: false, message: '사용 안 함' });
 	expect([site.puts.length, site.deck.theme]).toEqual([1, 'default']);
 	expect(await apply(site)).toEqual({ ok: false, message: '사용 안 함' });
 	expect(site.puts).toHaveLength(1);
@@ -80,7 +80,7 @@ it('보낼 때마다 방금 읽은 덱의 언어로 확인한다. 화면을 읽�
 	expect(await apply(early)).toEqual({ ok: false, message: '영어 덱' });
 	expect(early.puts).toHaveLength(0);
 	const late = server({ before: [() => late.edit({ language: 'en' })] });
-	expect(await apply(late)).toMatchObject({ ok: false, changed: true });
+	expect(await apply(late)).toMatchObject({ ok: false, message: '영어 덱' });
 	expect([late.puts.length, late.deck.theme]).toEqual([1, 'default']);
 	// 다른 탭이 맞는 언어로 바꾸거나 지웠으면 적용한다
 	late.edit({ language: undefined });
@@ -106,7 +106,7 @@ it('저장 직전 다른 탭이 제목을 고치면 새 판에 다시 쓰지 않
 
 it.each(['paper', 'night'])('다른 탭이 먼저 %s 테마로 바꾼 것을 내 성공으로 보지 않는다', async (theme) => {
 	const site = server({ before: [() => site.edit({ theme })] });
-	expect(await move(site.request)).toMatchObject({ ok: false, changed: true });
+	expect(await move(site.request)).toMatchObject({ ok: false, replaced: true });
 	expect(await move(site.request)).toMatchObject({ ok: false, message: expect.stringContaining('다른 곳에서') });
 	expect(site.deck.theme).toBe(theme);
 	expect(site.puts).toHaveLength(1);
@@ -114,7 +114,7 @@ it.each(['paper', 'night'])('다른 탭이 먼저 %s 테마로 바꾼 것을 내
 
 it('답을 잃어 저장 주체를 알 수 없으면 성공을 알리거나 다시 쓰지 않는다', async () => {
 	const done = server({ answers: [(save) => { save(); throw new TypeError('끊겼다'); }] });
-	expect(await move(done.request)).toMatchObject({ ok: false, message: expect.stringContaining('저장 결과') });
+	expect(await move(done.request)).toMatchObject({ ok: false, observed: true, message: expect.stringContaining('저장 결과') });
 	expect(done.puts).toHaveLength(1);
 	const lost = server({ answers: [() => new Response(null, { status: 503 })] });
 	expect(await move(lost.request)).toMatchObject({ ok: false });
@@ -151,4 +151,13 @@ it('전체 비교 뒤 내용만 달라져도 그 판으로 적용하지 않는�
 	}, site.request);
 	expect(result).toMatchObject({ ok: false, changed: true });
 	expect(site.puts).toHaveLength(0);
+});
+
+it('다른 창이 이전 테마를 거쳐 적용한 테마로 돌아왔으면 지금 판으로 되돌린다', async () => {
+	const site = server();
+	await move(site.request);
+	site.edit({ theme: 'default' });
+	site.edit({ theme: 'paper', title: '다른 창의 제목' });
+	expect(await changeDeckTheme({ url: '/api/decks/rules', target: { id: first.id }, from: 'paper', to: 'default' }, site.request)).toEqual({ ok: true });
+	expect(site.deck).toEqual({ ...first, title: '다른 창의 제목' });
 });
