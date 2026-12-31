@@ -3,7 +3,7 @@ import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { drawInOrder, type DeckStopJson, type MissingJson } from './deck-stop-order.server.ts';
 import type { BodyGapsJson, InspectScreen, MeasureBody, ReadTextSizes, ServeMedia, TextSizesJson } from './ports.ts';
-import { takeStops } from './stops.server.ts';
+import { takeStops, unmigratedInPage } from './stops.server.ts';
 
 /**
  * 문서마다 그려 볼 자리(indices)와, 내용이 다 든 모습이라 본문의 균형을 잴 자리(settled. 재지 않을 문서는 null). 문서의 덱은 모두 정지
@@ -20,12 +20,6 @@ export type DeckStopsInputJson = {
 const missingInPage = (): MissingJson[] => {
 	const deck: { missing(): readonly MissingJson[] } = Reflect.get(window, '__deck');
 	return deck.missing().map(({ segment, item, font }) => ({ segment, item, font }));
-};
-
-/** 옮기지 못한 구간에 무대가 놓는 상자(stage 의 unmigratedBox). 제목 줄과 까닭 줄을 잇는다 */
-const unmigratedInPage = (): string | null => {
-	const box = document.querySelector('[data-unmigrated-scene]');
-	return box && [...box.querySelectorAll('p')].map((line) => line.textContent).join('. ');
 };
 
 /** 본문을 찍는 한도. 준비를 마친 화면이라 바로 찍힌다 */

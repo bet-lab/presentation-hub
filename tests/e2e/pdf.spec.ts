@@ -197,6 +197,8 @@ test.beforeAll(async () => {
 	await mkdir(scene, { recursive: true });
 	for (const [name, text] of Object.entries(NEVER_READY)) await writeFile(join(scene, name), text);
 	await putDeck(content.root, 'stuck', afterThree('stuck', { id: 'stuck', scene: 'never-ready', sceneVersion: 1, seed: 1, props: {}, beats: [] }));
+	// 더 새 허브에서 옮긴 덱을 앞 판의 허브가 받은 모습이다
+	await putDeck(content.root, 'newer', afterThree('newer', { ...titleSegment('last', '넷'), sceneVersion: 99 }));
 	for (const { scene, sceneVersion, field } of LOST) {
 		const preview: unknown = JSON.parse(await readFile(join(HUB, 'src/scenes', scene, 'preview.json'), 'utf8'));
 		if (typeof preview !== 'object' || preview === null) throw new Error(`${scene} 의 preview.json 이 객체가 아니다`);
@@ -266,6 +268,19 @@ test('준비 약속이 끝나지 않는 장면을 띄우는 정지 자리에서 
 	// 7쪽의 장면이 셋째 구간의 첫 자리인 3쪽부터 미리 떠서 실패한다.
 	expect(ran.output).toContain('정지 자리 3(PDF 3쪽)에서 멈췄다: ready-timeout: 15초 안에 준비되지 않았다(뒤 구간 stuck(장면 never-ready))');
 	expect(ran.output).toContain('pdf: stuck 덱을 찍지 못했다. 파일을 쓰지 않았다');
+	expect(await isFile(out)).toBe(false);
+});
+
+test('허브의 장면보다 새 판으로 적힌 구간이 있으면 안내 상자를 찍지 않고, 그 정지 자리와 까닭을 알리고 실패한다', async () => {
+	test.setTimeout(90_000);
+	const engine = engineOf(test.info());
+	const out = join(where().out, `newer-${engine}.pdf`);
+	const ran = await printDeck({ deck: 'newer', content: where().content, out, engine });
+	expect(ran.code, ran.output).toBe(1);
+	// 앞의 여섯 쪽은 찍히므로 상자가 놓인 바로 그 자리에서 멈춘다
+	expect(ran.output).toContain('정지 자리 7(PDF 7쪽)에서 멈췄다: 슬라이드를 그리지 못했습니다: title.');
+	expect(ran.output).toContain('scene-version-newer');
+	expect(ran.output).toContain('pdf: newer 덱을 찍지 못했다. 파일을 쓰지 않았다');
 	expect(await isFile(out)).toBe(false);
 });
 
