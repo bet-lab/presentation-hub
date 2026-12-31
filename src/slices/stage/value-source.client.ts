@@ -16,6 +16,16 @@ export type Tracked = { readonly properties: readonly string[]; readonly trials:
 /** 테마 뿌리에 덱이 적어 둔 이름. 덱 전체 글자 설정이 건 것이다 */
 const writtenOn = (root: HTMLElement): ReadonlySet<string> => new Set(root.style);
 
+/**
+ * 값을 바꿔 보거나 되돌리면서 막 시작된 전환을 거둬, 바꾼 값이 바로 보이게 한다. 여느 전환은 읽는 동안 꺼져 있고(overlay.client.ts), 장면이
+ * !important 로 적은 것만 남아 시작된다. 스타일을 적어 끄면 그 글을 보는 규칙이 바뀌어 화면과 다른 값을 읽으므로 아무것도 적지 않는다. 거둔 값을
+ * 물려받는 안쪽의 전환이 이어서 시작될 수 있어 남지 않을 때까지 본다
+ */
+export function calm(root: HTMLElement): void {
+	const started = (): Animation[] => root.getAnimations({ subtree: true }).filter((motion) => motion instanceof CSSTransition && motion.pending);
+	for (let motions = started(); motions.length > 0; motions = started()) for (const motion of motions) motion.cancel();
+}
+
 /** 값을 움직이는 테마의 이름. 다른 이름을 거쳐 온 것은 요소에 가장 가까운 이름만 남기고, all 에는 거쳐 온 것까지 모두 담는다 */
 export function tokensOf(root: HTMLElement, { trials, read }: Tracked, tokens: readonly string[] = TOKENS) {
 	const drawn = read();
@@ -23,10 +33,12 @@ export function tokensOf(root: HTMLElement, { trials, read }: Tracked, tokens: r
 		const written = root.getAttribute('style');
 		const worn = <T>(names: readonly string[], trial: Trial, look: () => T): T => {
 			for (const name of names) root.style.setProperty(name, typeof trial === 'string' ? trial : trial(name), 'important');
+			calm(root);
 			try {
 				return look();
 			} finally {
 				root.setAttribute('style', written ?? '');
+				calm(root);
 			}
 		};
 		const moves = (names: readonly string[]): boolean => trials.some((trial) => worn(names, trial, read) !== drawn);
@@ -110,36 +122,14 @@ function followsDeck(element: Element, root: HTMLElement, property: string, { tr
 	const written = root.getAttribute('style') ?? '';
 	return trials.some((trial) => {
 		root.style.setProperty(property, typeof trial === 'string' ? trial : trial(property));
+		calm(root);
 		try {
 			return read() !== drawn;
 		} finally {
 			root.setAttribute('style', written);
+			calm(root);
 		}
 	});
-}
-
-/**
- * 장면이 !important 로 적은 전환까지 끄고 읽는다. 전환이 켜져 있으면 바꿔 본 값이 바로 움직이지 않는다. !important 끼리는 층 안의 규칙이 층 밖의
- * 규칙을, 앞선 층이 뒤의 층을 이기므로 문서의 첫 스타일에 층으로 건다. 그보다도 앞서는 것은 요소의 style 에 적은 전환이라 그 글만 잠깐 바꾼다. style
- * 속성이 없던 요소에는 적지 않는다. 속성이 생기면 그것을 보는 규칙이 켜져 화면과 다른 값을 읽는다
- */
-export function stilled<T>(doc: Document, read: () => T): T {
-	const lengths = ['transition-duration', 'transition-delay'];
-	const written = [...doc.querySelectorAll<HTMLElement | SVGElement>('[style]')]
-		.filter(({ style }) => lengths.some((name) => style.getPropertyPriority(name) === 'important'))
-		.map((element) => [element, element.getAttribute('style') ?? ''] as const);
-	const still = doc.createElement('style');
-	still.textContent = `@layer { *, *::before, *::after { ${lengths.map((name) => name + ': 0s !important').join('; ')} } }`;
-	doc.head.prepend(still);
-	for (const [{ style }] of written) for (const name of lengths) style.setProperty(name, '0s', 'important');
-	try {
-		return read();
-	} finally {
-		// 되돌린 값으로 스타일을 계산해 둔 뒤에 걷는다. 함께 걷으면 그 차이만큼 전환이 시작된다
-		void doc.documentElement.getBoundingClientRect();
-		for (const [element, text] of written) element.setAttribute('style', text);
-		still.remove();
-	}
 }
 
 /**
@@ -163,10 +153,12 @@ export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, 
 		}
 		// 아무도 적지 않았는데 물려받은 값과 다르면 h1 의 굵기처럼 브라우저가 정한 것이다
 		const own = getComputedStyle(at).getPropertyValue(property);
-		if (trying(at, (wear) => {
+		const inherited = trying(at, (wear) => {
 			wear(`${property}:inherit!important`);
 			return getComputedStyle(at).getPropertyValue(property);
-		}) !== own) return { kind: 'browser' };
+		});
+		calm(root);
+		if (inherited !== own) return { kind: 'browser' };
 	}
 	if (found.some(({ author }) => author === 'element')) return { kind: 'element' };
 	const { nearest, all } = tokensOf(root, tracked);

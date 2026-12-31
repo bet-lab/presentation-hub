@@ -269,7 +269,10 @@ test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 �
 	await list.evaluate((node, text) => node.setAttribute('style', text), slow);
 	await expectWeight('font-weight: bolder', '900', '덱 전체 글자 값에 따라 달라짐');
 	await expectWeight('font-weight: inherit', '600', '덱 전체 글자');
+	await expectWeight(`ul[style="${slow}"] & { font-weight: 300 }`, '300', '컴포넌트에서 정한 값');
 	await expect(list).toHaveAttribute('style', slow);
+	// 바꿔 보면서 시작된 전환을 남기지 않는다
+	expect(await root.evaluate((theme) => theme.getAnimations({ subtree: true }).filter((motion) => motion instanceof CSSTransition).length)).toBe(0);
 	await list.evaluate((node) => node.removeAttribute('style'));
 	await written('');
 	await choose(page, TITLE);

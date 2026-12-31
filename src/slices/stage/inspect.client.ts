@@ -6,7 +6,7 @@ import type {
 import type { StageFrame } from './mount.client.ts';
 import type { ObjectStage } from './object.client.ts';
 import { ownFamilyName } from './overlay.client.ts';
-import { sourceOf, stilled, tokensOf, type Tracked } from './value-source.client.ts';
+import { calm, sourceOf, tokensOf, type Tracked } from './value-source.client.ts';
 
 // 그려진 화면에서 여백·제목 기준선·단과, 고른 요소의 자리와 글자 값을 읽는다. 장면이 줄여 놓였어도 덱 캔버스의 px 로 낸다. 화면은 읽기
 // 전과 같다.
@@ -271,7 +271,7 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 	const { props } = frame.overlay;
 	// 장면을 그리지 못해 대신 놓은 상자에는 잴 것이 없다
 	if (props === null) return { guides: { margins: null, title: null, columns: null }, elements: [], picked: pick && { missed: 'empty' } };
-	return frame.values.peek(() => stilled(frame.target.ownerDocument, () => {
+	return frame.values.peek(() => {
 		const sight = readSight(frame.target, props);
 		const scale = scaleOf(frame);
 		const { offset } = frame.within;
@@ -284,7 +284,7 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 		const chosen = pick === null ? -1 : 'at' in pick ? pick.at : sight.choices.findIndex(({ element }) =>
 			element === elementAt(pickable, scale.ruler, { x: (pick.x - offset.x) / scale.times, y: (pick.y - offset.y) / scale.times }));
 		const missed = pick !== null && 'x' in pick && isPageFrame(scale, pick) ? 'page-frame' : 'empty';
-		return {
+		const found: InspectionJson = {
 			guides: guidesOf(sight, visible, frame, scale, canvas),
 			elements: sight.choices.map(({ element, picture }) => {
 				const seen = sight.seenOf(element);
@@ -293,5 +293,7 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 			}),
 			picked: pick && (describe(chosen, sight, visible, frame, scale) ?? { missed })
 		};
-	}));
+		calm(scale.root);
+		return found;
+	});
 }
