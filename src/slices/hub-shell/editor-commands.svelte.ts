@@ -56,6 +56,7 @@ export type EntryProps<G extends { id: string }, P> = {
 	eventsUrl: string;
 	/** 같은 주소를 듣는 요청 부품과 연결 하나를 나눠 쓴다. */
 	openEvents: (url: string) => Events;
+	specimenScenes?: readonly string[];
 	screen: { generation: G; previews: P } | null;
 	/** 세대가 아직 없을 때 마지막 빌드의 실패. 알림이 전하는 것과 같은 꼴이다 */
 	unbuilt?: object | null;
@@ -67,6 +68,7 @@ export type EntryProps<G extends { id: string }, P> = {
 		id: string;
 		workspace?: string;
 		asset?: string;
+		template?: { scene: string | null; taken(): void; back?(): void };
 		/** 다른 화면이 이 덱에 넣으라고 보낸 장면. 편집기가 받아 처리하면 taken 을 부른다 */
 		arrival?: { scene: string; asset?: string; atEnd: boolean; taken(): void };
 		position: Position | null;

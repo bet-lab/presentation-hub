@@ -7,7 +7,7 @@
 
 	let {
 		mode, deck, title, showDeckId = false, duplicateDecks = new Set<string>(), slideCount, usingId, usingName, selected, place, stop, total, editHref, decks, canChooseDeck,
-		applyBlockedReason = '', applyBlockId, chooseDeck, useAction
+		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction, insertTemplate
 	}: {
 		mode: 'compare' | 'enlarged';
 		/** 비어 있으면 내장 견본 덱을 보는 중이다 */
@@ -31,8 +31,11 @@
 		/** 최신 덱 판을 확인하지 못해 적용이 막힌 이유 */
 		applyBlockedReason?: string;
 		applyBlockId?: string;
+		/** 덱의 언어와 그 언어로 쓸 수 있는 테마 */
+		language?: string;
 		chooseDeck: (id: string) => void;
 		useAction?: Snippet<[ThemeMeta]>;
+		insertTemplate?: Snippet;
 	} = $props();
 
 	let pickingDeck = $state(false);
@@ -91,6 +94,7 @@
 						{/if}
 					</p>
 				{/if}
+				{#if language}<p class="text-2xs text-muted-foreground break-keep wrap-anywhere" data-target-language>{language}</p>{/if}
 				{#if applyBlockedReason}
 					<p id={applyBlockId} data-apply-blocked class="text-2xs text-muted-foreground break-keep wrap-anywhere">{applyBlockedReason}</p>
 				{/if}
@@ -129,12 +133,15 @@
 						</p>
 					{/if}
 				</div>
-				{#if canChooseDeck}
-					<Button variant="outline" bind:ref={pickTrigger} aria-expanded={pickingDeck}
-						class="max-sm:w-full [@media(hover:none)]:min-h-11"
-						onkeydown={onPickerKey}
-						onclick={() => { pickingDeck = !pickingDeck; }}>적용할 덱 선택</Button>
-				{/if}
+				<div class="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
+					{@render insertTemplate?.()}
+					{#if canChooseDeck}
+						<Button variant="outline" bind:ref={pickTrigger} aria-expanded={pickingDeck}
+							class="max-sm:grow [@media(hover:none)]:min-h-11"
+							onkeydown={onPickerKey}
+							onclick={() => { pickingDeck = !pickingDeck; }}>적용할 덱 선택</Button>
+					{/if}
+				</div>
 			</div>
 			{#if pickingDeck && canChooseDeck}
 				<div class="min-w-0 space-y-2 border-t border-border pt-2" role="group" aria-label="적용할 덱 목록">
@@ -187,6 +194,7 @@
 					<span class="tabular-nums" data-target-position>{position}</span>
 				{/if}
 			</p>
+			{#if language}<p class="text-2xs text-muted-foreground break-keep wrap-anywhere" data-target-language>{language}</p>{/if}
 			{#if applyBlockedReason}
 				<p id={applyBlockId} data-apply-blocked class="text-2xs text-muted-foreground break-keep wrap-anywhere">{applyBlockedReason}</p>
 			{/if}
@@ -196,8 +204,8 @@
 		{/if}
 	</div>
 {:else if selected || total > 0}
-	<!-- 휴대폰에서는 바로 위의 고르개 셋이 같은 덱, 테마, 자리를 보이므로 그림에 자리를 준다. 옆자리가 좁은 화면에서는 아래 줄로 내려 접히지 않게 한다 -->
-	<p data-target-summary="specimen" class="min-w-0 flex-1 text-2xs text-muted-foreground max-[87rem]:order-last max-[87rem]:basis-full max-sm:sr-only">
+	<!-- 휴대폰에서는 바로 위의 고르개 셋이 같은 덱, 테마, 자리를 보이므로 그림에 자리를 준다. 옆자리가 좁은 화면에서는 아래 줄로 내려 접히지 않게 하고, 넓은 화면에서는 검색 칸의 글과 같은 높이에 둔다 -->
+	<p data-target-summary="specimen" class="min-w-0 flex-1 text-2xs text-muted-foreground min-[87rem]:pt-[calc((var(--spacing-control)-1lh)/2)] max-[87rem]:order-last max-[87rem]:basis-full max-sm:sr-only">
 		{total > 0 ? specimenSummary + ' · ' : specimenSummary}{#if total > 0}<span class="tabular-nums" data-target-position>{position}</span>{/if}
 	</p>
 {/if}

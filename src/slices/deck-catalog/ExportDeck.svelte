@@ -85,7 +85,7 @@
 	const about = $derived.by(() => {
 		if (making) return '파일을 만드는 중입니다. 창을 닫으면 그만둡니다.';
 		if (format !== 'pdf') return notes ? '파일을 받은 사람이 노트를 읽을 수 있습니다.' : '노트를 뺀 파일을 받습니다. 허브의 덱에는 노트가 그대로 있습니다.';
-		return '발표자 노트는 빠집니다. 파일 생성에 1분쯤 걸립니다.';
+		return '발표자 노트는 빠집니다. 파일 생성에 1분쯤 걸립니다. PDF에서는 링크를 눌러 이동할 수 없습니다.';
 	});
 	const query = $derived(new URLSearchParams([...(format === 'zip' ? [['format', 'zip']] : []), ...(notes ? [] : [['notes', 'off']])]).toString());
 

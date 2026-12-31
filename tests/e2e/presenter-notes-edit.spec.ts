@@ -500,9 +500,9 @@ for (const restore of [true, false]) {
 		await expect(view.locator('.ph-presenter-place-now')).toHaveText(restore ? '2' : '3');
 		await page.close();
 		const [again] = await Promise.all([view.waitForEvent('popup'), button(view, '발표 화면 다시 열기').click()]);
+		await again.waitForURL(new RegExp('&at=' + at + '$'));
 		await again.waitForFunction(() => !!window.__deck);
 		await again.evaluate(() => window.__deck.ready());
-		await expect(again).toHaveURL(new RegExp('&at=' + at + '$'));
 		await expect(again.locator('body')).toContainText(restore ? String(last.props.title) : '끝 장');
 	});
 }

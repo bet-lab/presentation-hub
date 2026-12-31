@@ -21,7 +21,7 @@ type Answer = Awaited<ReturnType<DeckCreation['createDeckFile']>>;
 function held(workspace?: string) {
 	const { promise, resolve } = Promise.withResolvers<Answer>();
 	const ports = {
-		workspace, deckIdIssue: () => null, createDeckFile: vi.fn(() => promise),
+		workspace, languages: { choices: [], rank: () => 0, note: () => '', refusal: () => '', warning: () => '' }, deckIdIssue: () => null, createDeckFile: vi.fn(() => promise),
 		openEditor: vi.fn(async () => {}), openList: vi.fn(async () => {})
 	};
 	return { ports, answer: resolve };

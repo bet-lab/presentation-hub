@@ -72,6 +72,7 @@ export type Segment = {
 	readonly media: AbortController;
 	input: StageInput;
 	readonly props: SceneProps;
+	readonly marks?: TimelineJson['segments'][number]['marks'];
 	first: DrawState;
 	preload: DrawState;
 	serial: number;
@@ -223,6 +224,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 
 	/** 장면 판을 옮겨 올린다. mount가 던지면 틀을 거둔다. */
 	const mount = (draw: SegmentDraw, fresh: Prepared | string, theme: ThemeName | NoTheme, plan: DeckPlan, timeline: TimelineJson, metas: SceneMetaListJson, record?: RecordTime): Segment => {
+		const marks = timeline.segments[draw.segment.index.value]?.marks;
 		const props = typeof fresh === 'string' ? draw.input.props : migrated(fresh.module, draw, timeline);
 		const adjust = typeof fresh !== 'string' && props instanceof SceneProps ? draw.segment.adjust : [];
 		const look = {
@@ -243,7 +245,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 				media: owner,
 				path: { first: draw.input, far: draw.input },
 				input: draw.input,
-				props: shown,
+				props: shown, marks,
 				first: 'pending',
 				preload: 'done',
 				serial: 0,
@@ -315,7 +317,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 			return placed(unmigratedBox(frame.target, draw.segment.scene.text, props.error, timeline.segments[draw.segment.index.value]?.id), [], draw.input.props);
 		}
 		const start = (target: HTMLElement, signal: AbortSignal, input: StageInput): MountedSceneModule => media.using(signal, () =>
-			mountSceneModule(target, fresh.module, sceneInputJson(input.withProps(props)), media.resolve, (m) => sameSceneOrThrow(m, draw.segment.scene))
+			mountSceneModule(target, fresh.module, sceneInputJson(input.withProps(props), marks), media.resolve, (m) => sameSceneOrThrow(m, draw.segment.scene))
 		);
 		let mounted: MountedSceneModule;
 		try {
@@ -341,7 +343,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 				update: async (again, signal) => {
 					for (const input of new Set([segment.path.far, segment.input])) {
 						if (signal.aborted || input === draw.input) continue;
-						const drawn = media.using(signal, () => again.update(sceneInputJson(input.withProps(props))));
+						const drawn = media.using(signal, () => again.update(sceneInputJson(input.withProps(props), marks)));
 						hidden.sync();
 						await drawn;
 					}
@@ -392,7 +394,7 @@ export function createSegmentScreen(o: SegmentScreenOptions): SegmentScreen {
 		update: (segment, input) => {
 			const { frame, mounted } = segment.placed;
 			const drawn = preload.draw(frame.target, input.phase, () => media.using(segment.media.signal, () =>
-				mounted.update(sceneInputJson(input.withProps(segment.props)))
+				mounted.update(sceneInputJson(input.withProps(segment.props), segment.marks))
 			));
 			frame.sync();
 			const { path } = segment;

@@ -34,6 +34,7 @@ export function showErrorScreen(root: HTMLElement, cause: DeckFileProblem | Play
 	const doc = root.ownerDocument;
 	const screen = doc.createElement('main');
 	screen.className = 'ph-error';
+	screen.lang = 'ko';
 	screen.tabIndex = -1;
 	const alert = doc.createElement('div');
 	alert.setAttribute('role', 'alert');

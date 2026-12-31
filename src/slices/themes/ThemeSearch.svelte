@@ -11,6 +11,7 @@
 		matches,
 		active,
 		fullWidth = false,
+		below,
 		beside,
 		onSelect,
 		onEscapeEmpty
@@ -20,30 +21,35 @@
 		matches: readonly ThemeMeta[];
 		active: boolean;
 		fullWidth?: boolean;
+		/** 검색 칸 바로 아래에 두는 거르개 */
+		below?: Snippet;
 		beside?: Snippet;
 		onSelect: (id: string) => void;
 		onEscapeEmpty?: () => void;
 	} = $props();
 </script>
 
-<SearchField bind:ref={input} label="테마 검색" placeholder="테마 이름, 묶음, ID 검색" bind:value
-	class={fullWidth ? 'max-w-none flex-1' : undefined}
-	onkeydown={(event) => {
-		if (event.isComposing || event.keyCode === 229) return;
-		if (event.key === 'Enter' && matches[0]) {
-			event.preventDefault();
-			onSelect(matches[0].id);
-		}
-		if (event.key === 'Escape') {
-			if (value) {
-				event.stopPropagation();
-				value = '';
-			} else if (onEscapeEmpty) {
-				event.stopPropagation();
-				onEscapeEmpty();
+<div class={below ? 'flex w-93 flex-wrap gap-2 max-sm:w-full' : 'contents'}>
+	<SearchField bind:ref={input} label="테마 검색" placeholder="테마 이름, 묶음, ID 검색" bind:value
+		class={fullWidth ? 'max-w-none flex-1' : below ? 'w-auto max-w-none flex-1 sm:basis-full' : undefined}
+		onkeydown={(event) => {
+			if (event.isComposing || event.keyCode === 229) return;
+			if (event.key === 'Enter' && matches[0]) {
+				event.preventDefault();
+				onSelect(matches[0].id);
 			}
-		}
-	}} />
+			if (event.key === 'Escape') {
+				if (value) {
+					event.stopPropagation();
+					value = '';
+				} else if (onEscapeEmpty) {
+					event.stopPropagation();
+					onEscapeEmpty();
+				}
+			}
+		}} />
+	{@render below?.()}
+</div>
 {@render beside?.()}
 {#if active}
 	<div class="flex max-h-[min(11rem,40svh)] w-full flex-wrap items-center gap-2 overflow-auto rounded-md border border-border bg-muted px-3 py-2"

@@ -10,6 +10,7 @@ const { showResult, showWorking, hideResult, showFailure } = vi.hoisted(() => ({
 	hideResult: vi.fn<(id: string) => void>()
 }));
 
+vi.mock('$app/navigation', () => ({ snapshot: vi.fn(), goto: vi.fn() }));
 vi.mock('$app/paths', () => ({
 	resolve: (route: string, params?: { id?: string; name?: string }) => {
 		let path = route.replace('/(hub)/(live)', '').replace('/(hub)', '');
@@ -423,6 +424,7 @@ it('견본 덱에서는 비교·확대 어디에도 적용 버튼을 노출하�
 	expect(writable.target.querySelector('[data-use]')).toBeNull();
 	const specimenBar = writable.target.querySelector('[data-target-summary="specimen"]');
 	expect(specimenBar?.textContent).toContain('테마 견본 덱');
+	expect(specimenBar?.textContent).toContain('슬라이드 추가');
 	expect(specimenBar?.textContent).toContain('견본 슬라이드 11장');
 	expect(specimenBar?.textContent).toContain('슬라이드 1 / 11 · 장면 1 / 1 · 표지');
 

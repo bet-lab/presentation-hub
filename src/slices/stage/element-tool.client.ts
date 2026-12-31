@@ -1,10 +1,11 @@
 import { readAdjust, readPlace } from './deck-plan.wire.ts';
-import { placeOf, pointer } from './element-place.client.ts';
+import { linkedElements, placeOf, pointer } from './element-place.client.ts';
 import {
 	columnsNear, createRuler, elementAt, firstText, groupOf, haveMoved, isPair, lettersOf, nameOf, readSight, splitOf, textLines, tracksOf, widthOf,
 	type Ruler, type Sight
 } from './element-read.client.ts';
 import type { BoxJson, ColumnsJson, ElementAnswerJson, ElementCommandJson, ElementWarningJson, PickedJson, PlaceJson } from './element-tool.wire.ts';
+import type { SegmentPlanJson } from './ports.ts';
 import type { StageFrame } from './mount.client.ts';
 import { letterItems, type Worn } from './overlay.client.ts';
 import { createFinder, currentPath, valueAt, type Seen } from './overlay-find.client.ts';
@@ -22,7 +23,7 @@ export type ElementTool = {
 
 type Lines = readonly BoxJson[];
 
-export function createElementTool(frame: StageFrame): ElementTool {
+export function createElementTool(frame: StageFrame, links?: SegmentPlanJson['links']): ElementTool {
 	const { target, scene, values } = frame;
 	const { props } = frame.overlay;
 	let sight: Sight | null = null;
@@ -90,8 +91,9 @@ export function createElementTool(frame: StageFrame): ElementTool {
 
 		const boxes = others.map(ruler.boxOf);
 		const { list } = placed;
+		const link = linkedElements(links, content, screen.screen).find(item => item.element === element);
 		return {
-			place: placed.place,
+			place: placed.place, ...(link && { link: link.index }),
 			list: list && { at: list.at, shown: list.others.filter(ruler.isShown).length },
 			own: own?.index ?? null,
 			letterItems: text ? letterItems(worn, text) : [],

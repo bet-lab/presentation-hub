@@ -34,14 +34,13 @@ export function mountDesktop(parts: Parts, deck: PresenterDeck, memory: Memory, 
 	const label = notesBox.querySelector('#ph-presenter-notes-label');
 	const body = notesBox.querySelector<HTMLElement>('.ph-presenter-notes-body');
 	const prompt = element(doc, 'div', 'desk-agent');
-	prev.title = '이전 장면';
-	next.title = '다음 장면';
 	const focus = button(doc, 'desk-focus', '');
 	const script = (on: boolean) => {
 		main.toggleAttribute('data-script', on);
 		focus.setAttribute('aria-pressed', String(on));
-		focus.title = on ? '슬라이드 목록과 다음 대사 보기' : '대본 넓히기';
-		focus.setAttribute('aria-label', focus.title);
+		const name = on ? '슬라이드 목록과 다음 대사 보기' : '대본 넓히기';
+		focus.dataset.tip = name;
+		focus.setAttribute('aria-label', name);
 	};
 	const sync = () => {
 		const cue = size?.matches && layout.select.value === 'cue' && layout.work.dataset.split === 'vertical';

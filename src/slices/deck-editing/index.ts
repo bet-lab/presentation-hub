@@ -23,6 +23,7 @@ export { default as Editor } from './Editor.svelte';
 export { provideEditorPins } from './editor-pins.svelte.ts';
 export { provideEditorMedia } from './editor-media.svelte.ts';
 export { provideEditorFinals } from './editor-finals.svelte.ts';
+export { provideThemeLanguages } from './theme-languages.svelte.ts';
 export { default as SlideList } from './SlideList.svelte';
 export { default as TakeChooser } from './TakeChooser.svelte';
 export { provideChooserAddress } from './chooser-address.svelte.ts';

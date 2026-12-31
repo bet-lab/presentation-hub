@@ -1,4 +1,4 @@
-<!-- 고른 테마의 판정. 평소에는 이름과 좋아요·싫어요만 한 줄로 두고, 이름을 누르거나 판정을 고르면 이유·상태·메모를 편다. -->
+<!-- 고른 테마의 판정. 평소에는 이름과 좋아요·싫어요만 한 줄로 두고, 이름을 누르거나 판정을 고르면 이유·상태·지원 언어·메모를 편다. -->
 <script lang="ts">
 	import { tick } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -13,6 +13,7 @@
 	import type { ThemeReasons } from './theme.values.ts';
 	import type { ThemeEditor } from './comparison.svelte.ts';
 	import { changed, judgement, statuses } from './comparison.client.ts';
+	import { suggestedThemeLanguage, themeLanguagesName, UNKNOWN_LANGUAGE } from './theme-language.wire.ts';
 
 	let { theme, reasons, editor, writable, boxed, settled, open = $bindable() }: {
 		theme: ThemeMeta; reasons: ThemeReasons; editor?: ThemeEditor; writable: boolean;
@@ -26,10 +27,13 @@
 	let note: HTMLTextAreaElement | null = $state(null);
 	const base = $derived(editor?.base?.value ?? theme);
 	const fields = $derived(judgement(base, editor?.draft));
+	/** 이름이 --ko나 --en으로 끝날 때만 하는 제안. 골라 저장하기 전에는 적지 않는다 */
+	const suggested = $derived(fields.languages.length ? undefined : suggestedThemeLanguage(theme.id));
 	const choices = $derived(fields.like === false ? reasons.dislike : reasons.like);
 	const locked = $derived(!editor?.editable || !writable);
 	const reversing = $derived(typeof base.marks?.like === 'boolean' && base.marks.like !== fields.like);
 	const hint = $props.id();
+	const languageHint = hint + '-language';
 	const pending = $derived(!editor?.saving && !!editor?.draft?.marks?.reasons?.length &&
 		(editor.partial || !!editor.remote || !!editor.failure));
 
@@ -47,7 +51,7 @@
 	function describe(value: ThemeMeta) {
 		const data = judgement(value);
 		const like = data.like === null ? '평가 없음' : data.like ? '좋아요' : '싫어요';
-		return [statuses[data.status], like, ...data.reasons, data.note || '메모 없음'].join(' · ');
+		return [statuses[data.status], '지원 언어 ' + themeLanguagesName(data.languages), like, ...data.reasons, data.note || '메모 없음'].join(' · ');
 	}
 	async function save(tag?: string) {
 		const [target, judged, report] = [editor, theme, settled];
@@ -91,7 +95,7 @@
 				onclick={() => open = !open}>
 				<ChevronDown class={['size-3.5 shrink-0 text-muted-foreground', open && 'rotate-180']} aria-hidden="true" />
 				<span class="min-w-0 truncate">{theme.name} 평가</span>
-				{#if !open}<span class={['inside shrink-0 text-2xs font-normal text-muted-foreground', boxed && 'hidden']}>이유 · 상태 · 메모 · 요청</span>{/if}
+				{#if !open}<span class={['inside shrink-0 text-2xs font-normal text-muted-foreground', boxed && 'hidden']}>이유 · 상태 · 언어 · 메모 · 요청</span>{/if}
 			</button>
 		</h2>
 		<div class="flex gap-1">
@@ -129,6 +133,21 @@
 				<option value="adopted">채택</option>
 				<option value="retired">사용 안 함</option>
 			</NativeSelect>
+		</label>
+		<label class="grid min-w-0 gap-2 font-medium">지원 언어
+			<NativeSelect aria-label="지원 언어" aria-describedby={suggested ? languageHint : undefined} disabled={locked}
+				value={fields.languages.length > 1 ? 'both' : fields.languages[0] ?? ''} onchange={(e) => {
+					const language = e.currentTarget.value;
+					if (language === 'both') edit({ languages: ['ko', 'en'] });
+					else if (language === 'ko' || language === 'en') edit({ languages: [language] });
+					else edit({ languages: [] });
+				}}>
+				{#if !base.languages?.length}<option value="">{UNKNOWN_LANGUAGE}</option>{/if}
+				<option value="ko">한국어</option>
+				<option value="en">영어</option>
+				<option value="both">한국어, 영어</option>
+			</NativeSelect>
+			{#if suggested}<span id={languageHint} class="text-2xs font-normal text-pretty text-muted-foreground">테마 ID를 보면 {suggested === 'ko' ? '한국어' : '영어'}용으로 보입니다.</span>{/if}
 		</label>
 		<label class="note grid min-w-0 gap-2 font-medium">메모
 			<Textarea aria-label="메모" bind:ref={note} disabled={!writable && !editor?.draft}
@@ -170,7 +189,7 @@
 	.review { container-type: inline-size; }
 	.review-fields {
 		display: grid;
-		grid-template-columns: minmax(13rem, 1fr) 6rem minmax(12rem, 2fr) auto;
+		grid-template-columns: minmax(13rem, 1fr) 6rem 8rem minmax(12rem, 2fr) auto;
 		align-items: start;
 		gap: 1.25rem;
 	}
@@ -178,8 +197,8 @@
 		.inside { display: none; }
 	}
 	@container (max-width: 51rem) {
-		.review-fields { grid-template-columns: 1fr auto; gap: 0.75rem; }
-		.note, .save { grid-column: 1 / -1; }
+		.review-fields { grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+		fieldset, .note, .save { grid-column: 1 / -1; }
 		.save { flex-direction: row; align-items: center; justify-content: space-between; }
 		.review :global(textarea) { min-height: 5.625rem; }
 	}

@@ -276,6 +276,10 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 		const { tag } = await get(hub, api + '/old');
 		expect((await (await fetch(hub.url + api)).json()).writable).toBe(false);
 		expect((await save(hub, api + '/old', tag, { status: 'retired' })).status).toBe(403);
+		// 세대가 없는 읽기 전용 예제에 쓰기 가능한 공간에서 만든 정상 요청을 보낸다.
+		const send = await candidateDraft(await start(), 'default');
+		expect((await send({}, hub)).status).toBe(403);
+		expect(existsSync(join(example, 'themes/wide'))).toBe(false);
 		await symlink(join(root, ink), join(example, old));
 		const result = await fetch(hub.url + api + '/old');
 		expect(result.status).toBe(422);
@@ -331,10 +335,12 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 	});
 });
 
-/** 일회용 허브에서만 실제 ref 교체 전후로 자식 프로세스를 종료한다. */
-function stopAtMove(when: 'before' | 'after', branch: string) {
+/** 일회용 허브에서만 실제 ref 교체 전후로 실행 중단이나 외부 변경을 일으킨다. */
+function stopAtMove(when: 'before' | 'after' | 'external', branch: string) {
 	const module = `
 		import child from 'node:child_process';
+		import { appendFileSync } from 'node:fs';
+		import { join } from 'node:path';
 		import { syncBuiltinESMExports } from 'node:module';
 		process.env.HUB_TEST_DIRECT_GIT = '1';
 		child.execFile = new Proxy(child.execFile, {
@@ -345,7 +351,8 @@ function stopAtMove(when: 'before' | 'after', branch: string) {
 				}
 				if ('${when}' === 'before') process.exit(79);
 				return run(file, args, options, (error, ...result) => {
-					if (!error) process.exit(79);
+					if (!error && '${when}' === 'external') appendFileSync(join(options.cwd, 'library/reasons.json'), '\\n');
+					else if (!error) process.exit(79);
 					done(error, ...result);
 				});
 			}
@@ -388,4 +395,183 @@ it.each([
 	expect(existsSync(journal)).toBe(false);
 	expect(await git('status', '--porcelain')).toBe('');
 	if (tree) expect(await repo.head()).toBe(repo.initial);
+});
+
+async function candidateDraft(hub: Hub, from = 'ink', prefix = '') {
+	const { generation } = await (await fetch(hub.url + prefix + '/themes/specimen/stops')).json();
+	const { folderTags } = await (await fetch(hub.url + '/api' + prefix + '/themes')).json();
+	const tag = folderTags?.find((row: { id: string }) => row.id === from)?.tag ?? null;
+	const draft = {
+		id: 'wide', name: '넓은 여백', from, tag, generation, height: 720, number: crypto.randomUUID(),
+		input: { '--layout-margin-left': '84', '--font-heading': 'monospace', '--color-accent': '#446688' }
+	};
+	return (patch: object = {}, server = hub) => fetch(server.url + '/api' + prefix + '/themes', {
+		method: 'POST', headers: { origin: server.url, 'content-type': 'application/json', 'if-none-match': '*' },
+		body: JSON.stringify({ ...draft, ...patch })
+	});
+}
+
+describe('테마 초안을 새 후보로 저장', { timeout: 150_000 }, () => {
+	it('두 덱이 쓰는 채택 테마의 출처와 지원 언어만 잇고, 응답을 잃어도 한 번만 커밋한다', async () => {
+		const repo = await fixture();
+		await put(repo.root, ink, { ...meta, status: 'adopted', languages: ['ko'] });
+		const book = JSON.parse(await readFile(join(repo.root, 'decks/book/deck.json'), 'utf8'));
+		await put(repo.root, 'decks/second/deck.json', { ...book, id: 'second' });
+		await repo.git('add', '-A');
+		await repo.git('commit', '-qm', '같은 테마를 쓰는 두 덱');
+		const before = await repo.head();
+		const hub = await repo.start();
+		const send = await candidateDraft(hub);
+		const first = await send();
+		expect(first.status, await first.text() + hub.output()).toBe(201);
+		expect((await send()).status).toBe(200);
+		expect((await send({ id: 'third' })).status).toBe(409);
+		expect((await send({ number: crypto.randomUUID() })).status).toBe(409);
+		expect((await repo.git('rev-parse', 'HEAD^')).trim()).toBe(before);
+		expect((await repo.git('diff', '--name-only', before, 'HEAD')).trim().split('\n')).toEqual([
+			'themes/wide/theme.css', 'themes/wide/theme.json', 'themes/wide/tokens.ts'
+		]);
+		expect((await get(hub, api + '/wide')).value).toEqual({
+			v: 1, id: 'wide', name: '넓은 여백', derivedFrom: 'ink', status: 'candidate', languages: ['ko'],
+			set: meta.set, sources: meta.sources, reinterpret: meta.reinterpret
+		});
+		const css = await repo.git('show', 'HEAD:themes/wide/theme.css');
+		expect(css).toContain('[data-theme="wide"]');
+		expect(css).toContain('--layout-margin-left: 84px');
+		const table = await repo.git('show', 'HEAD:themes/wide/tokens.ts');
+		expect(table).toContain("'--font-heading': 'monospace'");
+		expect(table).toContain("'--color-accent': '#446688'");
+		expect(await repo.git('status', '--porcelain')).toBe('');
+	});
+
+	it('허용하지 않은 값과 중복 이름, 바뀐 원본은 파일을 만들기 전에 거절한다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start();
+		const send = await candidateDraft(hub);
+		for (const input of [
+			{ '--layout-margin-top': '720' }, { '--font-size-base': '7' }, { '--font-heading': 'missing' },
+			{ '--color-slide-bg': '#ffffff00' }, { '--color-accent': '#123456; color:red' }, { '--unknown': '1' }
+		]) expect((await send({ input })).status).toBe(422);
+		expect((await send({ id: 'ink' })).status).toBe(409);
+		expect((await send({ name: meta.name })).status).toBe(409);
+		expect((await send({ generation: '0'.repeat(16) })).status).toBe(412);
+		expect(await repo.head()).toBe(repo.initial);
+		const path = api + '/ink';
+		expect((await save(hub, path, (await get(hub, path)).tag, { languages: ['en'] })).status).toBe(204);
+		const changed = await repo.head();
+		expect((await send()).status).toBe(412);
+		expect(await repo.head()).toBe(changed);
+		expect(existsSync(join(repo.root, 'themes/wide'))).toBe(false);
+		expect(await repo.git('status', '--porcelain')).toBe('');
+	});
+
+	it('저장할 판의 CSS 범위와 필수값 검사에 걸리면 후보 파일을 하나도 남기지 않는다', async () => {
+		const repo = await fixture();
+		await put(repo.root, 'themes/old/theme.css', 'body { color: red; }');
+		await repo.git('commit', '-qam', '다른 테마의 계약 오류');
+		const before = await repo.head();
+		const hub = await repo.start();
+		const send = await candidateDraft(hub);
+		const answer = await send();
+		expect(answer.status).toBe(422);
+		expect((await answer.json()).message).toContain('「old」');
+		expect(await repo.head()).toBe(before);
+		expect(existsSync(join(repo.root, 'themes/wide'))).toBe(false);
+		expect(await repo.git('status', '--porcelain')).toBe('');
+	});
+
+	it('허브 실험에만 기본 테마의 글꼴과 고지를 복사하고 파일 편집자가 인수하면 거절한다', async () => {
+		const repo = await fixture();
+		await repo.git('rm', '-qr', 'themes', 'decks');
+		await repo.git('commit', '-qm', '기본 테마만 있는 공간');
+		const before = await repo.head();
+		const tree = await experiment(repo.root);
+		const hub = await repo.start();
+		const send = await candidateDraft(hub, 'default', '/w/paper');
+		const result = await send({ id: '2026-wide', input: { '--font-size-base': '30' } });
+		expect(result.status, await result.text() + hub.output()).toBe(201);
+		const folder = join(tree.root, 'themes/2026-wide');
+		for (const name of ['LICENSE.txt', 'Pretendard-Regular.subset.woff2']) {
+			expect(await readFile(join(folder, 'fonts', name))).toEqual(await readFile(join(HUB, 'src/themes/default/fonts', name)));
+		}
+		expect(await readFile(join(folder, 'theme.css'), 'utf8')).toContain('"2026-wide__pretendard"');
+		expect(JSON.parse(await readFile(join(folder, 'theme.json'), 'utf8'))).toMatchObject({ derivedFrom: 'default', languages: ['ko', 'en'] });
+		expect(await repo.head()).toBe(before);
+		await cli(hub, repo.dir, 0, 'try', 'paper');
+		expect((await send({ id: 'next', number: crypto.randomUUID() })).status).toBe(403);
+		expect(existsSync(join(tree.root, 'themes/next'))).toBe(false);
+	});
+
+	it('커밋 직후 다른 파일이 바뀌면 503으로 알리고 외부 변경을 해소한 뒤 같은 요청에 이미 저장한 후보를 돌려준다', async () => {
+		const repo = await fixture();
+		const hub = await repo.start(repo.root, stopAtMove('external', 'main'));
+		const send = await candidateDraft(hub);
+		const first = await send();
+		const saved = await repo.head();
+		expect(saved).not.toBe(repo.initial);
+		expect(await repo.git('status', '--porcelain')).toContain(' M library/reasons.json');
+		expect(first.status, await first.text()).toBe(503);
+		await repo.git('restore', 'library/reasons.json');
+		const retried = await send();
+		expect(retried.status).toBe(200);
+		expect(await retried.json()).toEqual({ id: 'wide' });
+		expect(await repo.head()).toBe(saved);
+		expect(await repo.git('status', '--porcelain')).toBe('');
+	});
+
+	it('반대쪽 여백의 픽셀 계산식을 보존하면서 남는 공간을 검사한다', async () => {
+		const repo = await fixture();
+		const file = 'themes/ink/theme.css';
+		const css = await readFile(join(repo.root, file), 'utf8');
+		await put(repo.root, file, css.replace('--layout-margin-right: 16px', '--layout-margin-right: calc(40px * 2)'));
+		await repo.git('commit', '-qam', '계산식으로 적은 여백');
+		const send = await candidateDraft(await repo.start());
+		expect((await send({ input: { '--layout-margin-left': '1185' } })).status).toBe(422);
+		const answer = await send({ input: { '--layout-margin-left': '1184' } });
+		expect(answer.status, await answer.text()).toBe(201);
+		expect(await repo.git('show', 'HEAD:themes/wide/theme.css')).toContain('--layout-margin-right: calc(40px * 2)');
+	});
+
+	it('숫자 ID로 바꿀 때 여러 낱말 글꼴을 한 이름으로 묶고 중간 폴더의 고지까지 옮긴다', async () => {
+		const repo = await fixture();
+		const file = 'themes/ink/theme.css';
+		const css = await readFile(join(repo.root, file), 'utf8');
+		const fonts = 'fonts/family';
+		await put(repo.root, file, css.replace('--font-sans: sans-serif', '--font-sans: ink__Foo Bar, sans-serif')
+			+ '@font-face { font-family: ink__Foo Bar; src: url(fonts/family/regular.woff2); }'
+			+ '@keyframes ink__spin { to { rotate: 1turn; } } .ph-theme[data-theme="ink"] { --motion: ink__spin 1s linear infinite; animation: var(--motion); }');
+		await put(repo.root, 'themes/ink/fonts/OFL.txt', '글꼴 이용 조건');
+		await put(repo.root, 'themes/ink/other/NOTICE.txt', '다른 자료의 고지');
+		await mkdir(join(repo.root, 'themes/ink', fonts));
+		await writeFile(join(repo.root, 'themes/ink', fonts, 'regular.woff2'),
+			await readFile(join(HUB, 'src/themes/default/fonts/Pretendard-Regular.subset.woff2')));
+		await repo.git('add', '-A');
+		await repo.git('commit', '-qm', '여러 낱말 글꼴과 중간 폴더 고지');
+		const send = await candidateDraft(await repo.start());
+		const answer = await send({ id: '2026-w' });
+		expect(answer.status, await answer.text()).toBe(201);
+		const saved = await repo.git('show', 'HEAD:themes/2026-w/theme.css');
+		expect.soft(saved).toContain('font-family: "2026-w__Foo Bar";');
+		expect.soft(saved).toContain('--font-sans: "2026-w__Foo Bar", sans-serif;');
+		expect.soft(saved).toContain('@keyframes "2026-w__spin"');
+		expect.soft(saved).toContain('--motion: "2026-w__spin" 1s linear infinite;');
+		expect.soft(await repo.git('show', 'HEAD:themes/2026-w/tokens.ts')).toContain('"2026-w__Foo Bar", sans-serif');
+		expect(existsSync(join(repo.root, 'themes/2026-w/other/NOTICE.txt'))).toBe(false);
+		expect(await readFile(join(repo.root, 'themes/2026-w/fonts/OFL.txt'), 'utf8')).toBe('글꼴 이용 조건');
+	});
+
+	it.each(['before', 'after'] as const)('커밋 교체 %s에서 연결이 끊겨도 복구와 재시도 뒤 한 벌만 남는다', async (when) => {
+		const repo = await fixture();
+		const hub = await repo.start(repo.root, stopAtMove(when, 'main'));
+		const send = await candidateDraft(hub);
+		await expect(send()).rejects.toThrow();
+		const restarted = await repo.start();
+		await get(restarted, api + '/ink');
+		for (const file of ['theme.json', 'theme.css', 'tokens.ts']) {
+			expect(existsSync(join(repo.root, 'themes/wide', file))).toBe(when === 'after');
+		}
+		expect((await send({}, restarted)).status).toBe(when === 'before' ? 201 : 200);
+		expect((await repo.git('rev-parse', 'HEAD^')).trim()).toBe(repo.initial);
+		expect(await repo.git('status', '--porcelain')).toBe('');
+	});
 });

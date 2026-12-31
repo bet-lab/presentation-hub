@@ -105,6 +105,7 @@ function open(adjust?: AdjustJson[]) {
 		watch(segment = 'a') { at = { segment, t: 0.5 }; drawn = null; sync(); },
 		/** 무대가 그리지 못했다 */
 		fail() { drawn = null; error = '무대가 답하지 않습니다.'; sync(); },
+		get marks() { return deck.segments.find(({ id }) => id === 'a')?.marks; },
 		get adjust() { return deck.segments.find(({ id }) => id === 'a')?.adjust; },
 		get other() { return deck.segments.find(({ id }) => id === 'b')?.adjust; },
 		/** 속성 칸에서 내용을 고친다 */
@@ -683,6 +684,19 @@ it('바로 요청할 요소는 화면에서 다시 잰 뒤에만 내보내고, �
 
 describe('서식 복사', () => {
 	const fonts = { families: [{ name: 'body', label: '본문', weights: [300, 400, 700] }], heading: 'body', mono: null, body: 'body' };
+
+	it('서식 복사로 요점의 글자 크기를 바꿔도 대상의 부분 강조는 남는다', () => {
+		const h = open([{ at: '/title', size: 31 }]);
+		const marks = [{ at: '/points/1', text: '나', accent: true }] as const;
+		h.replace(deck => ({ ...deck, segments: deck.segments.map(row => ({ ...row, marks: [...marks] })) }));
+		h.redraw();
+		h.answer(null);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat();
+		h.pick(point());
+		expect(h.adjust?.at(-1)).toMatchObject({ at: '/points/1', size: 31 });
+		expect(h.marks).toEqual(marks);
+	});
 
 	it('같은 구간의 다른 버전으로는 같은 자리에도 옮기고, 원본을 다시 누르면 복사를 끝낸다', () => {
 		const h = open([{ at: '/title', size: 31, font: 'mono' }]);

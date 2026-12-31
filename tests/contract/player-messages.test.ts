@@ -225,7 +225,7 @@ describe('편집기의 덱 미리보기', () => {
 			matched: ['title'], excluded: [{ name: 'photo', reason: '그림 없음' }], reason: null };
 		const drawn = { type: 'preview-drawn', ...stamp, layout, at: 2, segment: 'a', time: 2.25, progress: 0.6, warnings: [], transition };
 		for (const reply of [drawn, { type: 'preview-layout', ...stamp, layout }, { type: 'preview-failed', ...stamp, message: '오류' },
-			{ type: 'values-missing', ...stamp, missing: [{ segment: 0, item: 2, font: null }, { segment: null, item: null, font: 'none' }] },
+			{ type: 'values-missing', ...stamp, missing: [{ segment: 'a', item: 2, font: null }, { segment: 'a', item: null, link: 1, font: null }, { segment: null, item: null, font: 'none' }] },
 			...[{ beat: 1 }, { progress: 0.3 }, { t: 0.5 }].flatMap((at) => [
 				{ type: 'preview-playing', ...stamp, place: { segment: 'a', ...at } }, { type: 'preview-played', ...stamp, place: { segment: 'a', ...at } }
 			])]) {

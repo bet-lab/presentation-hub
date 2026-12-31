@@ -8,6 +8,7 @@
 	import { resolve } from '$app/paths';
 	import { SourcedDeckList } from '../../../../../slices/deck-catalog/index.ts';
 	import { createViewState } from '../../../../../slices/hub-shell/index.ts';
+	import { themeLanguages } from '../../../../../slices/themes/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -38,6 +39,7 @@
 	removedUrl={resolve('/api/w/[name]/removed-decks', { name: data.workspace.name })}
 	creation={{
 		workspace: place.name,
+		languages: themeLanguages,
 		deckIdIssue,
 		createDeckFile: (input) => createDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
 		openEditor: place.openEditor,

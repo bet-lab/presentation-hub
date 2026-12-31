@@ -1,6 +1,7 @@
 import { readListing, readPositions } from './comparison.wire.ts';
 import { readMeta, themePath, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
 import type { ThemeReasons } from './theme.values.ts';
+import { themeFit, type LanguageTheme } from './theme-language.wire.ts';
 
 /** 그림을 요청할 차례에 현재 선택을 읽어 이미 줄을 선 그림에도 바뀐 순서를 적용한다. */
 export function themePicturePriority(image: HTMLImageElement): number {
@@ -40,7 +41,7 @@ export function judgement(theme: ThemeMeta, patch?: ThemePatch | null) {
 	const marks = { ...theme.marks, ...patch?.marks };
 	return {
 		like: marks.like ?? null, reasons: marks.reasons ?? [], note: marks.note ?? '',
-		status: patch?.status ?? theme.status
+		status: patch?.status ?? theme.status, languages: patch?.languages ?? theme.languages ?? []
 	};
 }
 
@@ -56,10 +57,14 @@ export function applyRefusal(theme: ThemeMeta): string {
 	return theme.status === 'retired' ? '‘사용 안 함’ 테마는 적용할 수 없습니다. 쓰려면 이 테마를 골라 평가에서 상태를 바꾸세요.' : '';
 }
 
-/** 사용하지 않는 테마는 뒤에 둔다. 화면을 연 때의 상태로 나눠, 평가를 저장해도 보던 줄이 움직이지 않는다. */
-export function shelved(themes: ThemeMeta[], retired: ReadonlySet<string>): ThemeMeta[] {
-	return [...themes.filter(({ id }) => !retired.has(id)), ...themes.filter(({ id }) => retired.has(id))];
+/** first는 앞에, 사용하지 않는 테마는 뒤에 둔다. 화면을 연 때의 상태와 언어로 나눠, 평가를 저장해도 보던 줄이 움직이지 않는다. */
+export function shelved(themes: ThemeMeta[], retired: ReadonlySet<string>, first: ReadonlySet<string> = new Set()): ThemeMeta[] {
+	const place = ({ id }: ThemeMeta) => retired.has(id) ? 2 : first.has(id) ? 0 : 1;
+	return themes.toSorted((a, b) => place(a) - place(b));
 }
+
+/** 적은 차례가 달라도 같은 지원 언어다. */
+const sameLanguages = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((language) => b.includes(language));
 
 /** 되돌린 변경은 빼고 판정과 함께만 까닭을 뒤집는다. */
 export function changed(theme: ThemeMeta, next: ReturnType<typeof judgement>): ThemePatch | null {
@@ -67,13 +72,14 @@ export function changed(theme: ThemeMeta, next: ReturnType<typeof judgement>): T
 	const patch: ThemePatch = {};
 	const marks: NonNullable<ThemePatch['marks']> = {};
 	if (before.status !== next.status) patch.status = next.status;
+	if (next.languages.length && !sameLanguages(before.languages, next.languages)) patch.languages = next.languages;
 	if (before.note !== next.note) marks.note = next.note;
 	if (before.like !== next.like) marks.like = next.like;
 	if (before.like !== next.like || JSON.stringify(before.reasons) !== JSON.stringify(next.reasons)) {
 		marks.reasons = before.like !== null && before.like !== next.like ? [] : next.reasons;
 	}
 	if (Object.keys(marks).length) patch.marks = marks;
-	return patch.marks || patch.status ? patch : null;
+	return patch.marks || patch.status || patch.languages ? patch : null;
 }
 
 /** 까닭만 고쳐도 고른 방향은 초안의 원문에서 가져온다. 나머지 칸은 승인한 판을 따른다. */
@@ -97,6 +103,17 @@ export function themeSubmission(base: ThemeMeta, latest: ThemeMeta, draft: Theme
 	return { send, split, matches, remaining };
 }
 
+/** 주소에 고른 지원 언어와 상태에 맞는지 묻는다. 고르지 않은 조건은 거르지 않는다. */
+export function filterOf(query: URLSearchParams): (theme: Pick<LanguageTheme, 'languages' | 'status'>) => boolean {
+	const language = query.get('language');
+	const status = query.get('status');
+	return (theme) => (!status || theme.status === status) && (
+		language === 'ko' || language === 'en' ? themeFit(language, theme.languages) === 'fits'
+			: language === 'both' ? themeFit('mixed', theme.languages) === 'fits'
+				: language !== 'unknown' || !theme.languages?.length
+	);
+}
+
 /**
  * 선택이 바뀌어도 두 테마가 놓인 방향은 바꾸지 않는다. 기본 테마는 직접 골라 비교할 수 있다.
  * using 은 비교하는 덱이 지금 쓰는 테마다. 묶음 밖이어도 고를 수 있다.
@@ -104,11 +121,13 @@ export function themeSubmission(base: ThemeMeta, latest: ThemeMeta, draft: Theme
  */
 export function comparison(themes: ThemeMeta[], query: URLSearchParams, automatic?: string, using?: string, lead = using) {
 	const set = query.get('set');
-	const inside = (theme: ThemeMeta) => !set || theme.set === set;
+	const requested = query.get('theme');
+	const kept = filterOf(query);
+	// 고른 테마는 평가에서 상태나 언어를 바꿔 조건에 맞지 않게 돼도 보던 자리에 둔다.
+	const inside = (theme: ThemeMeta) => (!set || theme.set === set) && (kept(theme) || theme.id === requested);
 	const choices = themes.filter((theme) => inside(theme) || theme.id === 'default' || theme.id === using || theme.id === lead);
 	const alternatives = choices.filter((theme) => inside(theme) && theme.id !== 'default');
 	const initial = [...alternatives, ...choices].find(({ status }) => status !== 'retired') ?? choices[0];
-	const requested = query.get('theme');
 	const selected = choices.find((theme) => theme.id === (requested || automatic)) ?? initial;
 	// 최초 주소는 그대로 둔다. 목록 변경으로 주소와 실제 선택이 달라진 때에만 현재 선택을 적는다.
 	const replaceTheme = (requested || initial?.id) !== selected?.id ? selected?.id : undefined;
@@ -117,7 +136,7 @@ export function comparison(themes: ThemeMeta[], query: URLSearchParams, automati
 	const other = [choices.find((theme) => theme.id === query.get('other')), current].find((theme) => theme && theme !== selected)
 		?? opposite.find(({ status }) => status !== 'retired') ?? opposite[0];
 	const pair = query.get('view') === 'pair';
-	const shown = choices.filter((theme) => theme === selected || theme === other || (!pair && (theme.id !== 'default' || theme === current)));
+	const shown = choices.filter((theme) => theme === selected || (theme === other && (pair || inside(theme))) || (!pair && (theme.id !== 'default' || theme === current)));
 	const first = pair ? undefined : choices.find((theme) => theme.id === lead);
 	const rows = first ? [first, ...shown.filter((theme) => theme !== first)] : shown;
 	return { selected, other, choices, rows, replaceTheme };

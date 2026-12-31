@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PLAN, WAITING, deckBoot, flush, passFrames, start, type Harness } from './deck-player-harness.client.ts';
+import { ANNOTATING } from './mount.client.ts';
 import { fakePlayback } from './playback-fake.client.ts';
 
 // 발표 화면의 확대. 시험의 창과 덱 캔버스가 모두 1280×800 이라 원래 크기의 배율은 1 이고 화면의 점이 곧 캔버스의 점이다.
@@ -393,7 +394,7 @@ describe('그림 위의 끌기를 갖는 도구는 하나다', () => {
 	it('앱의 주석 도구가 켜져 있으면 확대한 그림은 그대로 두고 끌기를 받지 않으며, 고르기도 시작하지 않는다', async () => {
 		const h = await present();
 		enlarge(h);
-		document.documentElement.setAttribute('data-t3code-annotation-tool', 'select');
+		document.documentElement.setAttribute(ANNOTATING, '');
 		try {
 			drag(stage(h), [600, 400], [500, 400]);
 			expect(zoom(h)).toEqual(MIDDLE);
@@ -401,7 +402,7 @@ describe('그림 위의 끌기를 갖는 도구는 하나다', () => {
 			press('KeyZ');
 			expect([picking(h), zoom(h)]).toEqual([false, undefined]);
 		} finally {
-			document.documentElement.removeAttribute('data-t3code-annotation-tool');
+			document.documentElement.removeAttribute(ANNOTATING);
 		}
 	});
 });

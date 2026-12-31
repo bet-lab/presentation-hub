@@ -6,8 +6,8 @@ export default defineScene({
 	name: '두 단',
 	kind: 'slide',
 	props: {
-		title: text({ label: '제목' }),
-		points: list(text({ label: '요점' })),
+		title: text({ label: '제목', emphasis: true }),
+		points: list(text({ label: '요점', emphasis: true })),
 		image: media({ label: '그림' }),
 		caption: text({ label: '그림 설명' })
 	}
