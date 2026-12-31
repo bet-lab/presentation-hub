@@ -578,3 +578,19 @@ it('같은 글을 공유한 버전은 각자 다른 강조로 커서에서 바�
 	expect(row.marks).toEqual([{ ...mark, nth: 3, bold: true }]);
 	expect(row.takes?.[1]).toMatchObject({ props: row.props, marks: [{ ...mark, nth: 3, accent: true }] });
 });
+
+it('한 강조 가운데 여러 줄을 붙이면 커서 양쪽에 남은 원래 글만 각각 강조한다', () => {
+	const props = content({ points: ['15분', '15분'] });
+	const deck = deckOf([lined('a', { props, marks: [
+		{ at: '/points/0', text: '15분', bold: true }, { at: '/points/1', text: '15분', accent: true }
+	] })]);
+	const cells = { rows: [['분'], ['사이'], ['15']], table: false };
+	const plan = planPaste(props, ['points', 0], text, cells, { before: '15', after: '분' });
+	if (typeof plan === 'string') throw new Error(plan);
+	const [row] = apply(deck, { kind: 'setProps', id: 'a', props: plan.props, list: plan.list, edits: plan.edits }).segments;
+	expect(row.props.points).toEqual(['15분', '사이', '15분', '15분']);
+	expect(row.marks).toEqual([
+		{ at: '/points/0', text: '15', bold: true }, { at: '/points/2', text: '분', bold: true },
+		{ at: '/points/3', text: '15분', accent: true }
+	]);
+});

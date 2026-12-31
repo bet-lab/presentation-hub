@@ -13,10 +13,26 @@
 		part: EditorPart; at: string; text: string; shown: string; steps: TextStep[]; field: HTMLInputElement | HTMLTextAreaElement; finish(): void;
 	} = $props();
 
+	// 무대가 덱과 요소의 덧씌운 값을 모두 적용한 뒤 실제로 쓰는 가족과 굵기를 본다.
+	// 시스템 글꼴과 아직 읽지 못한 글꼴은 지원 범위를 단정할 수 없다.
+	function atHeaviest() {
+		const frame = field.closest('[data-deck-editor]')?.querySelector<HTMLIFrameElement>('[data-editor-stage] iframe');
+		const page = frame?.contentDocument;
+		const element = page?.querySelector('.ph-stage:not([inert]) [data-object-from="' + CSS.escape(at) + '"]');
+		if (!page?.defaultView || !element) return false;
+		const style = page.defaultView.getComputedStyle(element);
+		const family = style.fontFamily.split(',')[0].trim().replace(/["']/g, '');
+		const faces = [...page.fonts].filter(face => face.family.replace(/["']/g, '') === family && face.style === style.fontStyle);
+		if (!faces.some(face => face.status === 'loaded')) return false;
+		const weights = faces.map(face => face.weight.split(/\s+/).at(-1));
+		return weights.every(weight => Number(weight === 'normal' ? 400 : weight === 'bold' ? 700 : weight) <= Number(style.fontWeight));
+	}
+
 	const tools = [
 		{ style: 'bold', name: '굵게', key: 'B', Icon: Bold },
 		{ style: 'accent', name: '강조색', key: 'Shift+E', Icon: Baseline }
 	] as const;
+	let heaviest = $state(false);
 	let bar = $state<HTMLElement>();
 	let range = $state<{ start: number; end: number } | null>(null);
 	const values = $derived.by(() => {
@@ -29,14 +45,17 @@
 	});
 
 	function read() {
-		if (bar?.contains(document.activeElement)) return;
+		if (!field || bar?.contains(document.activeElement)) return;
 		const start = field.selectionStart ?? 0, end = field.selectionEnd ?? 0;
-		range = document.activeElement === field && field.value.slice(start, end).trim() ? { start, end } : null;
+		const selected = document.activeElement === field && field.value.slice(start, end).trim();
+		range = selected ? { start, end } : null;
+		if (selected) heaviest = atHeaviest();
 	}
 
 	function apply(style: Emphasis) {
 		if (!range) return;
 		const { start, end } = range;
+		if (style === 'bold' && atHeaviest() && !pressed(values, start, end, style)) return;
 		const text = field.value;
 		const owner = lookOwner(part.view.segment);
 		finish();
@@ -78,16 +97,21 @@
 		<Tooltip.Provider delayDuration={200}>
 			{#each tools as { style, name, key, Icon } (style)}
 				{const active = $derived(pressed(values, range.start, range.end, style))}
+				{const unavailable = $derived(style === 'bold' && heaviest && !active)}
 				<Tooltip.Root>
 					<Tooltip.Trigger>
 						{#snippet child({ props })}
-							<ToggleButton {...props} size="icon" class="[@media(hover:none)]:min-w-11" aria-label={name} pressed={active}
+							<ToggleButton {...props} size="icon" class="[@media(hover:none)]:min-w-11 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+								aria-label={name} aria-disabled={unavailable || undefined} pressed={active}
 								onmousedown={(event) => event.preventDefault()} onclick={() => apply(style)}>
 								<Icon aria-hidden="true" />
 							</ToggleButton>
 						{/snippet}
 					</Tooltip.Trigger>
-					<Tooltip.Content>{name} {shortcut(key)}</Tooltip.Content>
+					<Tooltip.Content side="bottom" align="start" class="flex-col items-start gap-0.5">
+						<span>{name} {shortcut(key)}</span>
+						{#if unavailable}<span>이 글꼴에는 더 굵은 글자가 없습니다. 강조색을 쓰세요.</span>{/if}
+					</Tooltip.Content>
 				</Tooltip.Root>
 			{/each}
 		</Tooltip.Provider>

@@ -6,7 +6,7 @@
 	import InspectorList from './InspectorList.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import InspectorToggle from './InspectorToggle.svelte';
-	import { changeProp, initialValue, mediaKind, optionName, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import { changeProp, initialValue, mediaKind, optionName, propAt, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { PasteEdit } from './editor.client.ts';
 	import type { CopiedCells } from './paste-table.client.ts';
 	import { planPaste, type CellField, type PasteSelection } from './paste.client.ts';
@@ -45,15 +45,20 @@
 		if (!segment || !actions.paste || !sameSelection(view, actions.current())) return '편집하던 칸이 바뀌었습니다.';
 		const plan = planPaste(segment.props, path, field, cells, selection);
 		if (typeof plan === 'string') return plan;
-		const { props, list, message, caret } = plan;
-		const op: PasteEdit | undefined = props === segment.props ? undefined : { kind: 'setProps', id: segment.id, props, ...(list && { list }) };
+		const { props, list, message, caret, edits } = plan;
+		const op: PasteEdit | undefined = props === segment.props ? undefined : { kind: 'setProps', id: segment.id, props, ...(list && { list }), ...(edits && { edits }) };
 		const issue = op ? actions.paste(op) : '';
 		if (issue) return issue;
 		place(pointerOf(path), caret, op);
 		if (field.kind === 'text') {
-			const joined = selection.before + cells.rows.map((row) => row.join(' ')).join('\n');
+			const insert = cells.rows.map((row) => row.join(' ')).join('\n');
+			const joined = selection.before + insert;
 			const all = replace(segment.props, path, joined + selection.after);
-			if (isJsonObject(all)) choice = { single: { kind: 'setProps', id: segment.id, props: all }, caret: joined.length };
+			const original = propAt(segment.props, path);
+			if (isJsonObject(all) && typeof original === 'string') {
+				const steps = [{ start: selection.before.length, end: original.length - selection.after.length, insert }];
+				choice = { single: { kind: 'setProps', id: segment.id, props: all, edits: { at: pointerOf(path), steps } }, caret: joined.length };
+			}
 		}
 		actions.notify(message);
 		return '';

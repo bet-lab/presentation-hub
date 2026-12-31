@@ -72,7 +72,7 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('unlinkPart'), id: target }),
 	v.strictObject({
 		kind: v.literal('setProps'), id: target, props, list: v.optional(shift),
-		edits: v.optional(v.strictObject({ at: v.string(), steps: v.array(v.strictObject({
+		edits: v.optional(v.strictObject({ at: v.string(), tail: v.optional(v.string()), steps: v.array(v.strictObject({
 			start: v.pipe(v.number(), v.safeInteger()), end: v.pipe(v.number(), v.safeInteger()), insert: v.string()
 		})) }))
 	}),
@@ -161,7 +161,7 @@ export function readEdit(
 			return new Split(op.id, at, op.newId, op.part ?? null);
 		}
 		case 'unlinkPart': return new UnlinkPart(op.id);
-		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null, op.edits && new TextEdits(op.edits.at, op.edits.steps));
+		case 'setProps': return new SetProps(op.id, op.props, op.list ?? null, op.edits && new TextEdits(op.edits.at, op.edits.steps, op.edits.tail));
 		case 'setMarks': return new SetAdjust(op.id, new Fields({ marks: op.marks?.length ? op.marks : null }));
 		case 'setLinks': return new SetLinks(op.id, new Fields({ links: op.links.length ? op.links : null }));
 		case 'setAdjust': return new SetAdjust(op.id, new Fields({ adjust: op.adjust?.length ? op.adjust : null }));

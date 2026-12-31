@@ -4,6 +4,7 @@
  */
 import { deckDifference, settingNames } from './deck-difference.wire.ts';
 import { historyOf, inverseOf, stacksOf, type EditHistory, type HistoryStack, type InverseJson } from './edit.client.ts';
+import { textStep } from './emphasis.values.ts';
 import { moveMarks } from './emphasis.client.ts';
 import { propAt, replace, stepsOf } from './inspector.client.ts';
 import { canonical } from './edit.values.ts';
@@ -136,7 +137,15 @@ function combineMarks(base: SegmentJson, styled: SegmentJson, edited: SegmentJso
 		if (typeof before !== 'string' || typeof after !== 'string' || before === after ||
 			!same(replace(base.props, path, after), edited.props)) continue;
 		if (!same(moveMarks(base.marks ?? [], at, before, after), edited.marks ?? [])) return;
+		// 같은 글이 이어지면 앞을 먼저 맞춘 경우와 뒤를 먼저 맞춘 경우가 다를 수 있다.
 		const marks = moveMarks(styled.marks ?? [], at, before, after);
+		const { start, end, insert } = textStep(before, after);
+		let left = start;
+		while (left > 0 && before[end - start + left - 1] === after[left + insert.length - 1]) left--;
+		if (left < start) {
+			const step = { start: left, end: end - start + left, insert: after.slice(left, left + insert.length) };
+			if (!same(marks, moveMarks(styled.marks ?? [], at, before, after, [step]))) return;
+		}
 		return { ...edited, marks: marks.length ? marks : undefined };
 	}
 }

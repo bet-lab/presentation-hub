@@ -1,10 +1,10 @@
 // 선택 범위와 문자열의 자리 모두 입력 칸과 같은 UTF-16 단위다. 파일에는 글과 차례만 남긴다.
 export type TextMark = { at: string; text: string; nth?: number; style: number };
 export type TextStep = { start: number; end: number; insert: string };
-export type TextSteps = { at: string; steps: TextStep[] };
+export type TextSteps = { at: string; steps: TextStep[]; tail?: string };
 export class TextEdits {
 	declare private readonly nominal: void;
-	constructor(readonly at: string, readonly steps: TextStep[]) {}
+	constructor(readonly at: string, readonly steps: TextStep[], readonly tail?: string) {}
 }
 const styles = { bold: 1, accent: 2 };
 export type Emphasis = keyof typeof styles;
@@ -86,7 +86,7 @@ export function textStep(before: string, after: string, selection?: { start: num
 
 /** 바꾼 범위 전체에 공통인 서식만 잇는다. 삽입은 양옆에 같은 서식이 있을 때만 안쪽이다. */
 export function movedMarks(marks: readonly TextMark[], at: string, before: string, after: string, steps?: readonly TextStep[]): TextMark[] {
-	if (before === after || !marks.some((mark) => mark.at === at)) return [...marks];
+	if ((before === after && !steps) || !marks.some((mark) => mark.at === at)) return [...marks];
 	let values = formatsOf(marks, at, before);
 	let current = before;
 	for (const { start, end, insert } of steps ?? [textStep(before, after)]) {
@@ -102,4 +102,17 @@ export function movedMarks(marks: readonly TextMark[], at: string, before: strin
 	}
 	if (current !== after) return movedMarks(marks, at, before, after);
 	return updated(marks, at, before, after, values);
+}
+
+/** 여러 줄 붙여넣기. 고른 범위는 지우고 원래 글의 양쪽을 각각 첫 줄과 마지막 줄에 남긴다. */
+export function splitMarks(marks: readonly TextMark[], at: string, tail: string, before: string, first: string, last: string, step: TextStep) {
+	const { start, end } = step;
+	const cut = last.length - (before.length - end);
+	const left = movedMarks(marks, at, before, first, [
+		{ start, end: before.length, insert: '' }, { start, end: start, insert: first.slice(start) }
+	]);
+	const right = movedMarks(marks.filter(mark => offset(before, mark) >= 0), at, before, last, [
+		{ start: 0, end, insert: '' }, { start: 0, end: 0, insert: last.slice(0, cut) }
+	]);
+	return [...left, ...right.map(mark => ({ ...mark, at: tail }))];
 }

@@ -40,6 +40,13 @@
 	let composing = $state(false);
 	let steps = $state.raw<TextStep[]>([]);
 	let beforeComposition = '';
+	let continuing = false;
+	// 커서가 다른 곳에 다녀오면 같은 위치에서 새로 쓰더라도 앞의 교체에 잇지 않는다.
+	function movedCaret() {
+		const last = steps.at(-1);
+		if (composing || !last || !field) return;
+		if (field.selectionStart !== field.selectionEnd || field.selectionStart !== last.start + last.insert.length) continuing = false;
+	}
 	const tracking = $derived(emphasis && !!at && !!part.view.segment && (
 		part.view.segment.marks?.some((mark) => mark.at === at) ||
 		part.view.segment.takes?.some((take) => !take.use && take.marks?.some((mark) => mark.at === at))
@@ -69,7 +76,10 @@
 
 	function hold(next: string | null) {
 		draft = left = next;
-		if (next === null) steps = [];
+		if (next === null) {
+			steps = [];
+			continuing = false;
+		}
 	}
 	function reset() {
 		if (previewing) actions.cancel();
@@ -223,7 +233,16 @@
 				if (selection && selection.start === selection.end && node.value.length < before.length) {
 					selection.start = Math.min(selection.start, node.selectionStart ?? selection.start);
 				}
-				steps = [...steps, textStep(before, node.value, selection)];
+				const step = textStep(before, node.value, selection);
+				const last = steps.at(-1);
+				const typing = event instanceof CompositionEvent || (event instanceof InputEvent && event.inputType === 'insertText');
+				// 고른 글을 지운 뒤 이어 쓰는 여러 키와 한글 음절은 처음 고른 범위를 한 번 바꾼 것이다.
+				if (typing && continuing && last && step.start === step.end && step.start === last.start + last.insert.length) {
+					steps = [...steps.slice(0, -1), { ...last, insert: last.insert + step.insert }];
+				} else {
+					steps = [...steps, step];
+				}
+				continuing = typing || (event instanceof InputEvent && event.inputType.startsWith('delete'));
 			}
 			selection = undefined;
 			edit(node.value);
@@ -231,6 +250,7 @@
 	}
 	function key(event: KeyboardEvent) {
 		if (event.isComposing || composing || event.keyCode === 229) return;
+		if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') continuing = false;
 		if (landing?.op && draft === null && (event.ctrlKey || event.metaKey) && event.code === 'KeyZ' && !event.shiftKey && !event.altKey) {
 			event.preventDefault();
 			if (actions.takeBack(landing.op)) field?.blur();
@@ -257,7 +277,7 @@
 	);
 	const handlers = {
 		oninput: input, onpaste: pasted, onblur: leave, onkeydown: key,
-		onbeforeinput: remember,
+		onbeforeinput: remember, onselectionchange: movedCaret,
 		oncompositionstart() { beforeComposition = draft ?? text; remember(); composing = true; },
 		oncompositionend(event: CompositionEvent) {
 			if (!composing) return;

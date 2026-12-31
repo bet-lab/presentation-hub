@@ -328,3 +328,14 @@ it('한 허브가 강조하고 다른 허브가 같은 칸 앞에 글을 넣으�
 	expect(mergeDecks(base, changed, emphasis)).toEqual(joined);
 	expect(mergeDecks(base, emphasis, deck([segment('a', title, { marks: [{ ...mark, nth: 1 }] })]))).toBeNull();
 });
+
+it.each([
+	['15분 발표', '15분 15분 발표', '15분'],
+	['100명', '1000명', '00']
+])('강조한 %s 앞뒤의 같은 글을 구분할 수 없으면 양쪽 모두 충돌로 남긴다', (title, after, text) => {
+	const base = deck([segment('a', title)]);
+	const styled = deck([segment('a', title, { marks: [{ at: '/title', text, bold: true }] })]);
+	const edited = deck([segment('a', after)]);
+	expect(mergeDecks(base, styled, edited)).toBeNull();
+	expect(mergeDecks(base, edited, styled)).toBeNull();
+});

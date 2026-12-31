@@ -194,11 +194,11 @@ describe('scene-kit 의 두 면', () => {
 		]);
 	});
 
-	it('전체 면은 core 의 값을 모두 같은 것으로 내보내고 Svelte 어댑터만 더한다', () => {
+	it('전체 면은 core 의 값을 모두 같은 것으로 내보내고 Svelte 어댑터와 글 강조 부품을 더한다', () => {
 		const coreNames = Object.keys(core).sort();
 		const entryNames = Object.keys(entry).sort();
 		for (const name of coreNames) expect(Reflect.get(entry, name), name).toBe(Reflect.get(core, name));
-		expect(entryNames.filter((name) => !coreNames.includes(name))).toEqual(['svelteScene', 'useHold', 'useObjectAt']);
+		expect(entryNames.filter((name) => !coreNames.includes(name))).toEqual(['MarkedText', 'svelteScene', 'useHold', 'useObjectAt']);
 		expect(coreNames).toEqual(
 			[
 				'CANVASES',

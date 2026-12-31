@@ -1,5 +1,5 @@
 // 구간에 덧씌운 값(adjust). 검사가 보는 것과, 구간의 내용이 바뀔 때 값이 요소를 따라가는 규칙이다.
-import { movedMarks, type TextMark, type TextSteps } from './emphasis.values.ts';
+import { movedMarks, splitMarks, type TextMark, type TextSteps } from './emphasis.values.ts';
 import { InvalidValue } from './deck-id.values.ts';
 import { Position } from './progress.values.ts';
 import { isJsonObject, MAX_NESTING, PropValue, type JsonValue, type Props } from './props.values.ts';
@@ -357,7 +357,18 @@ export class Annotations {
 		const moved = followPlaces(this.links, change);
 		const links = this.links.flatMap((item, index) => moved[index] === null ? [] : [moved[index] ?? item]);
 		let shifted = [...this.marks];
-		for (const at of new Set(this.marks.map((item) => item.at))) {
+		let split: TextMark[] = [];
+		// 양쪽 자리는 이미 새 목록 기준이다. 다른 항목의 번호를 다 옮긴 뒤 합친다.
+		if (list && edits?.tail && edits.steps.length === 1) {
+			const path = pathOf(edits.at), tail = pathOf(edits.tail);
+			const old = path && valueAt(before, path), first = path && valueAt(after, path), last = tail && valueAt(after, tail);
+			if (typeof old === 'string' && typeof first === 'string' && typeof last === 'string') {
+				const own = shifted.filter(mark => mark.at === edits.at);
+				split = splitMarks(own, edits.at, edits.tail, old, first, last, edits.steps[0]);
+				shifted = shifted.filter(mark => mark.at !== edits.at);
+			}
+		}
+		for (const at of new Set(shifted.map((item) => item.at))) {
 			const path = pathOf(at);
 			const next = path && (list ? list.after(path) : path);
 			if (!path || !next) continue;
@@ -371,7 +382,7 @@ export class Annotations {
 			const next = path && list.after(path);
 			return next ? [{ ...mark, at: pointerOf(next) }] : [];
 		});
-		return new Annotations(links, marks);
+		return new Annotations(links, [...split, ...marks]);
 	}
 }
 

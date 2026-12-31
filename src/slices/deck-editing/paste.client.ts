@@ -1,3 +1,4 @@
+import type { TextSteps } from './emphasis.values.ts';
 import type { ListShift } from './edit.client.ts';
 import type { JsonObject, JsonValue } from './format.wire.ts';
 import { numericInput, propAt, replace, type FieldPath } from './inspector.client.ts';
@@ -9,7 +10,7 @@ import { isJsonObject } from './props.values.ts';
 
 export type CellField = Extract<FieldJson, { kind: 'text' | 'number' }>;
 export type PasteSelection = { before: string; after: string };
-type Plan = { props: JsonObject; list?: ListShift; message: string; caret: number };
+type Plan = { edits?: TextSteps; props: JsonObject; list?: ListShift; message: string; caret: number };
 
 /** 목록 안의 목록만 행과 열로 본다. 갈래와 다른 디자인의 값은 기존 setProps가 맡는다. */
 export function planPaste(
@@ -24,10 +25,18 @@ export function planPaste(
 	const next = [...list];
 	const rows = grid ? cells.rows : [cells.rows.flat()];
 	let shift: ListShift | undefined;
+	let edits: TextSteps | undefined;
 	let caret = rows[0][0].length;
 	if (!grid && field.kind === 'text' && !cells.table) {
 		const lines = rows[0];
 		if (list.length + lines.length - 1 > CELL_LIMIT) return '글 목록은 1,000개까지 붙여넣을 수 있습니다.';
+		const original = list[last];
+		if (typeof original === 'string') {
+			edits = {
+				at: pointerOf(path), tail: pointerOf([...base, last + lines.length - 1]),
+				steps: [{ start: selection.before.length, end: original.length - selection.after.length, insert: lines.join('\n') }]
+			};
+		}
 		lines[0] = selection.before + lines[0];
 		caret = lines[0].length;
 		lines[lines.length - 1] += selection.after;
@@ -50,7 +59,7 @@ export function planPaste(
 	if (grid && field.kind === 'number' && Array.isArray(categories) && rows.some((row) => last + row.length > categories.length)) {
 		message += ` 범주가 ${categories.length}개라 ${categories.length + 1}번째 값부터는 차트에 보이지 않습니다.`;
 	}
-	return { props: result, ...(shift && { list: shift }), message, caret };
+	return { props: result, ...(edits && { edits }), ...(shift && { list: shift }), message, caret };
 }
 
 function fill(next: JsonValue[], rows: string[][], start: number | null, last: number, field: CellField) {
