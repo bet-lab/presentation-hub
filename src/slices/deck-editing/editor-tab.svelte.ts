@@ -6,7 +6,7 @@ import { leaveToast } from '$hub-ui/parts/toast-focus.ts';
 import { madeWith, ratioName } from './deck-ratio.client.ts';
 import type { Clipped } from './editor-clipboard.client.ts';
 import type { EditorActions, EditorCommand, EditorProps, SaveProblem } from './editor.client.ts';
-import { bindEditorKeys, type StageKeys } from './editor-keys.client.ts';
+import { bindEditorKeys, type Overview, type StageKeys } from './editor-keys.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import { shelf } from './picture-shelf.svelte.ts';
@@ -33,6 +33,8 @@ type Controls = {
 	stage?: StageKeys;
 	/** 허브가 받는 매체의 형식. 매체를 넣지 않는 화면은 없다 */
 	formats?: MediaFormats;
+	/** 무대를 덮은 전체 보기. 보이지 않는 무대를 재생하지 않고, 단축키는 전체 보기에 보이는 것만 고친다 */
+	overview?(): Overview | null;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -156,10 +158,11 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			return;
 		}
 		if (name !== 'save' && controls.locked()) return;
+		if ((name === 'play' || name === 'addBeat') && controls.overview?.()) return;
 		if (name === 'play') {
 			if (!session.pause() && !session.play() && !snapshot.view.preview?.error) showResult(NOTHING_TO_PLAY, { id: 'deck-play' });
 		} else if (name === 'undo' || name === 'redo') {
-			session.step(name, !!document.activeElement?.closest('[data-editor-list]'));
+			session.step(name, !!document.activeElement?.closest('[data-editor-list],[data-slide-grid]'));
 			controls.stepped?.();
 		} else if (name === 'save') {
 			if (snapshot.save.error || !snapshot.save.writable) void session.saving.retry();
@@ -227,7 +230,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		return bindEditorKeys(
 			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
 			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse,
-			controls.stage
+			controls.stage, controls.overview
 		);
 	});
 

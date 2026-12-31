@@ -6,6 +6,7 @@ import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
+import { restIndex } from './segment-order.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 import { shotOf, type Shot } from './take-view.client.ts';
 import { lookName } from './picture-look.client.ts';
@@ -210,7 +211,7 @@ export function chooseAll(actions: EditorActions, ids: readonly string[]) {
 }
 
 /** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */
-type MoveLift = { kind: 'move'; id: string; ids: readonly string[]; revision: number };
+export type MoveLift = { kind: 'move'; id: string; ids: readonly string[]; revision: number };
 export type Lift = { kind: 'insert'; id: string; revision: number } | MoveLift;
 /**
  * 「만든 슬라이드」에서 집은 것. 끄는 동안 목록이 새로워져도 집은 때의 모습과 견주도록 슬라이드를 들고 간다. 원본 덱을 읽은 뒤에 넣으므로
@@ -222,12 +223,17 @@ export type MadeLift = { kind: 'reuse'; id: string; slide: Slide; revision: numb
 export const liftRow = ({ chosen, revision }: EditorView, id: string): MoveLift =>
 	({ kind: 'move', id, ids: chosen.includes(id) ? chosen : [id], revision });
 
-/** 가리킨 줄에 놓을 때 묶음을 뺀 목록에서의 자리. 집은 줄보다 아래면 그 뒤, 위면 그 앞이다. 묶음 안을 가리키면 null이다. */
-export function landing({ deck: { segments } }: EditorView, { id, ids }: MoveLift, index: number) {
+/** 가리킨 줄에 놓을 틈. 집은 줄보다 아래면 그 뒤, 위면 그 앞이다. 묶음 안을 가리키면 null이다. */
+export function gapOver({ deck: { segments } }: EditorView, { id, ids }: MoveLift, index: number): number | null {
 	const from = segments.findIndex((row) => row.id === id);
 	const over = segments[index];
-	if (from < 0 || !over || ids.includes(over.id)) return null;
-	return segments.filter((row) => !ids.includes(row.id)).indexOf(over) + (index > from ? 1 : 0);
+	return from < 0 || !over || ids.includes(over.id) ? null : index + (index > from ? 1 : 0);
+}
+
+/** 가리킨 줄에 놓을 때 묶음을 뺀 목록에서의 자리. */
+export function landing(view: EditorView, lift: MoveLift, index: number) {
+	const gap = gapOver(view, lift, index);
+	return gap === null ? null : restIndex(view.deck.segments, lift.ids, gap);
 }
 
 type Shown = readonly { id: string }[];
@@ -279,9 +285,26 @@ export function pickRow(
 export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
 	if (!view.writable || lift.revision !== view.revision || !Number.isSafeInteger(index) || index < 0) return false;
 	if (lift.kind === 'insert') return insertScene({ view, actions }, lift.id, index);
-	const at = landing(view, lift, index);
-	return at !== null && actions.commit({ kind: 'move', ids: [...lift.ids], index: at }, { segment: lift.id, beat: 0 }, true);
+	const gap = gapOver(view, lift, index);
+	return gap !== null && dropInGap({ view, actions }, lift, gap);
 }
+
+/** 집은 것을 덱의 그 틈에 놓고 집은 구간으로 간다. 이어지지 않은 여러 구간도 차례를 지켜 모인다. */
+export function dropInGap({ view, actions }: EditorPart, lift: MoveLift, gap: number) {
+	if (!view.writable || lift.revision !== view.revision) return false;
+	return actions.commit({ kind: 'move', ids: [...lift.ids], index: restIndex(view.deck.segments, lift.ids, gap) }, { segment: lift.id, beat: 0 }, true);
+}
+
+/** 목록과 격자가 옮기기를 맡기는 말. 이어진 구간이 끊기면 LinkedMove가 먼저 묻는다 */
+export type MoveRequest = {
+	lift: MoveLift;
+	/** 그 덱에서 이 구간들이 갈 틈. 함께 옮길 구간이 늘거나 확정할 때 다시 센다. 갈 자리가 없으면 null이다 */
+	gapOf(ids: readonly string[], now: EditorView): number | null;
+	/** 옮긴 구간이다. 옮기지 않았으면 null이다 */
+	done(ids: readonly string[] | null): void;
+	/** 묻는 창을 닫은 뒤 초점을 되돌린다 */
+	back(): void;
+};
 
 /** 집은 것을 position에 놓으면 이 줄의 앞과 뒤 가운데 어디에 들어가는지. 삽입선을 그을 줄이 아니면 null이다. */
 export function dropMark(lift: Lift | MadeLift, position: number | null, row: Row, shown: readonly Row[], rows: readonly Row[]): 'before' | 'after' | null {
