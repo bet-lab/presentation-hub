@@ -1,3 +1,4 @@
+import { roleFont } from './deck-type.client.ts';
 import { leavesView } from './deck-merge.client.ts';
 import type { AdjustPlace } from './edit.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
@@ -11,6 +12,8 @@ import type { AdjustJson, DeckJson } from './format.wire.ts';
 import { propAt, stepsOf, submit, textField } from './inspector.client.ts';
 import { patchAdjust, patchList, type AdjustPatch } from './overlay.client.ts';
 import type { PreviewResultJson } from './preview.client.ts';
+import { lookOwner } from './take-view.client.ts';
+import { nearestWeight, type ThemeFonts } from './theme-fonts.client.ts';
 
 // 무대에서 고른 요소의 상태. 무대 위의 층(ElementLayer)과 속성 칸(ElementPanel, ColumnPanel, AdjustList)이 함께 쓴다.
 // 끌거나 적는 동안은 무대에만 걸어 보고, 저장은 놓거나 칸을 떠날 때 한 번이다. 그사이 덱이 바깥에서 바뀌면 걸어 본 값을 걷는다.
@@ -28,6 +31,7 @@ const HOVER_MS = 300;
 /** 이 안에 이어 누른 화살표는 편집 한 단계다 */
 const NUDGE_MS = 600;
 const LETTERS = ['font', 'size', 'weight', 'align'] as const;
+const LABEL = { font: '글꼴', size: '크기', weight: '굵기', align: '정렬' };
 const NO_LETTERS = { font: null, size: null, weight: null, align: null } as const;
 const NO_GUIDES: Guides = { x: null, y: null };
 const NO_MOVE: Move = [0, 0];
@@ -58,7 +62,9 @@ export function startsWithList({ list, own, all }: PickedJson, adjust: readonly 
 
 export function createElementTool(actions: EditorActions, selectBox?: (index: number) => void) {
 	/** 원본이 나중에 바뀌거나 사라져도 복사한 때의 값만 쓴다. */
-	let format = $state.raw<{ segment: string; place: PlaceJson; patch: AdjustPatch; missingFont: boolean } | null>(null);
+	let format = $state.raw<{
+		owner: string; place: PlaceJson; patch: AdjustPatch; missingFont: boolean; fonts: ThemeFonts | null; theme: string;
+	} | null>(null);
 	let view = $state.raw<EditorView | null>(null);
 	let picked = $state.raw<PickedJson | null>(null);
 	/** 무대나 고친 글 목록에서 요소를 새로 고른 횟수. 그림이 바뀌어 같은 요소를 다시 찾은 것은 세지 않는다 */
@@ -361,18 +367,28 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 		else if (!issue && (to === 'own' || !whole)) ownPlace = picked?.place ?? null;
 		return issue;
 	}
-	/** 계산된 글자 크기나 굵기를 고정하지 않는다. 목록에 직접 적은 값은 한 글의 값이 없을 때만 옮긴다. */
-	function copyFormat(): string {
+	/** 목록과 상위 요소도 한 글에 값을 걸 수 있다. 무대에서 덮은 차례를 따른다. */
+	function letterItems(element: PickedJson) {
+		const indices = element.letterItems ?? [element.all, element.own];
+		return indices.flatMap((index) => index !== null && adjust[index] ? [adjust[index]] : []);
+	}
+	/** 계산된 크기와 굵기는 고정하지 않는다. 글꼴은 테마의 역할을 가릴 수 있으면 역할로 옮긴다. */
+	function copyFormat(fonts: ThemeFonts | null = null): string {
 		settle();
 		const refused = refusal();
 		if (refused || !view?.segment || !picked?.letters || inTransition) return refused || MOVED;
-		const source = { ...all, ...own };
-		const fontItem = own?.font !== undefined ? own : all;
-		const index = fontItem ? adjust.indexOf(fontItem) : -1;
+		const items = letterItems(picked);
+		const font = items.findLast((one) => one.font !== undefined);
+		const index = font ? adjust.indexOf(font) : -1;
 		const segment = view.deck.segments.indexOf(view.segment);
 		format = {
-			segment: view.segment.id, place: picked.place,
-			patch: { font: source.font ?? null, size: source.size ?? null, weight: source.weight ?? null, align: source.align ?? null },
+			owner: lookOwner(view.segment), place: picked.place, fonts, theme: view.deck.theme,
+			patch: {
+				font: font?.font ?? picked.letters.scene.role ?? null,
+				size: items.findLast((one) => one.size !== undefined)?.size ?? null,
+				weight: items.findLast((one) => one.weight !== undefined)?.weight ?? null,
+				align: items.findLast((one) => one.align !== undefined)?.align ?? null
+			},
 			missingFont: view.missing?.some((one) => one.segment === segment && one.item === index && one.font !== null) ?? false
 		};
 		clear();
@@ -412,10 +428,10 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 	}
 	function applyFormat() {
 		if (!format || !picked?.letters || asked || inTransition) return;
-		const { segment, place, patch, missingFont } = format;
+		const { owner, place, patch, missingFont, fonts, theme } = format;
 		const now = actions.current();
 		if (!view || now.segment !== view.segment || now.deck !== view.deck || refusal()) return actions.notify(MOVED);
-		if (now.segment?.id === segment && isSame(place, picked.place)) return;
+		if (lookOwner(now.segment) === owner && isSame(place, picked.place)) return cancelFormat();
 		const skipped: string[] = [];
 		const values = { ...patch };
 		if (!picked.aligns) {
@@ -426,17 +442,47 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 			skipped.push('글꼴');
 			delete values.font;
 		}
+		const { without, now: shown } = picked.letters;
+		const items = letterItems(picked);
+		const inherited = items.filter((item) => item !== own);
+		// 새 항목은 같은 순위의 맨 뒤에 붙지만, 자식 차례로 찾은 항목은 칸의 자리보다 항상 나중에 걸린다.
+		const above = own ? items.slice(items.indexOf(own) + 1) :
+			picked.place.at.startsWith('/') ? items.filter((item) => !item.at.startsWith('/')) : [];
+		const kept = LETTERS.filter((key) => {
+			if (values[key] === undefined) return false;
+			if (!above.some((item) => item[key] !== undefined)) return values[key] === null && inherited.some((item) => item[key] !== undefined);
+			// 상위 요소가 덮을 값은 대상에 따로 적어 둔 값까지 바꾸지 않는다.
+			delete values[key];
+			return true;
+		});
+		if (values.font && values.font === without.role && values.font !== own?.font) values.font = null;
+		if (values.weight) {
+			if (!fonts || theme !== now.deck.theme) {
+				skipped.push('굵기');
+				delete values.weight;
+			} else {
+				const name = values.font === undefined ? shown.family : without.family;
+				const family = values.font ? roleFont(fonts, 'body', values.font).family : fonts.families.find((one) => one.name === name);
+				if (family) values.weight = nearestWeight(family, values.weight);
+			}
+		}
 		// 「이 칸의 글 모두」가 기본인 목록에서도 한 글에만 건다.
 		whole = false;
 		const issue = change('own', values);
 		if (issue) return actions.notify(issue);
 		format = null;
 		if (boxAt) selectBox?.(Number(boxAt.split('/')[2]));
-		if (skipped.length) actions.notify(skipped.join('·') + '은 적용할 수 없어 제외했습니다.');
+		const notices = [];
+		if (skipped.length) notices.push(skipped.join('·') + (skipped.at(-1) === '굵기' ? '는' : '은') + ' 적용할 수 없어 제외했습니다.');
+		if (kept.length) {
+			const scope = kept.every((key) => all?.[key] !== undefined) ? '목록 전체' : '상위 요소';
+			notices.push(scope + '의 ' + kept.map((key) => LABEL[key]).join('·') + ' 설정은 남습니다.');
+		}
+		if (notices.length) actions.notify(notices.join(' '));
 	}
 	function resetFormat(): string {
 		settle();
-		return change('own', NO_LETTERS);
+		return change('letters', NO_LETTERS);
 	}
 
 	/** 고른 요소의 값을 모두 지운다. 「이 칸의 글 모두」면 칸 전체의 값도 지운다 */
@@ -606,7 +652,9 @@ export function createElementTool(actions: EditorActions, selectBox?: (index: nu
 	return {
 		get picked() { return picked; },
 		get copying() { return format !== null; },
-		get hasFormat() { return hasLetters(own); },
+		get hasFormat() {
+			return whole && list ? hasLetters(all) || adjust.some((item) => item.at.startsWith(list + '/') && hasLetters(item)) : hasLetters(own);
+		},
 		copyFormat, applyFormat, cancelFormat, resetFormat, nextText,
 		/** 바뀐 그림에서 다시 재기 전이나 움직이는 동안에는 앞 그림의 둘레를 넘기지 않는다. */
 		get requestPoint() {

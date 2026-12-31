@@ -6,7 +6,7 @@ import {
 } from './element-read.client.ts';
 import type { BoxJson, ColumnsJson, ElementAnswerJson, ElementCommandJson, ElementWarningJson, PickedJson, PlaceJson } from './element-tool.wire.ts';
 import type { StageFrame } from './mount.client.ts';
-import type { Worn } from './overlay.client.ts';
+import { letterItems, type Worn } from './overlay.client.ts';
 import { createFinder, currentPath, valueAt, type Seen } from './overlay-find.client.ts';
 import { FieldPlace } from './overlay.model.ts';
 import { InvalidValue, type SceneProps } from './scene-input.values.ts';
@@ -94,6 +94,7 @@ export function createElementTool(frame: StageFrame): ElementTool {
 			place: placed.place,
 			list: list && { at: list.at, shown: list.others.filter(ruler.isShown).length },
 			own: own?.index ?? null,
+			letterItems: text ? letterItems(worn, text) : [],
 			all: worn.find(({ item: { place } }) => place instanceof FieldPlace && place.text === null && pointer(place.path.parts) === list?.at)?.index ?? null,
 			name: nameOf(screen, seen), text: screen.wordsOf(seen), top: groupOf(target, ruler, element) === null,
 			box: ruler.boxOf(element), unit: ruler.unitOf(element), shift: ruler.shiftOf(element),

@@ -120,7 +120,7 @@
 		{/if}
 		{#if picked.letters && base}
 			<div class="flex flex-wrap items-center gap-1">
-				<Button variant="outline" size="sm" class={touch} disabled={disabled || tool.inTransition || tool.copying} onclick={() => { issue = tool.copyFormat(); }}>
+				<Button variant="outline" size="sm" class={touch} disabled={disabled || tool.inTransition || tool.copying} onclick={() => { issue = tool.copyFormat(theme.fonts); }}>
 					<Paintbrush aria-hidden="true" />서식 복사</Button>
 				<Button variant="ghost" size="sm" class={touch} disabled={disabled || !tool.hasFormat} onclick={() => { issue = tool.resetFormat(); }}>
 					테마 기본값으로 복원</Button>

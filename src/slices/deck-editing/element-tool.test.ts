@@ -682,13 +682,101 @@ it('바로 요청할 요소는 화면에서 다시 잰 뒤에만 내보내고, �
 });
 
 describe('서식 복사', () => {
+	const fonts = { families: [{ name: 'body', label: '본문', weights: [300, 400, 700] }], heading: 'body', mono: null, body: 'body' };
+
+	it('같은 구간의 다른 버전으로는 같은 자리에도 옮기고, 원본을 다시 누르면 복사를 끝낸다', () => {
+		const h = open([{ at: '/title', size: 31, font: 'mono' }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat();
+		h.pick(picked({ own: 0 }));
+		expect(h.tool.copying).toBe(false);
+		expect(h.commit).not.toHaveBeenCalled();
+		h.tool.copyFormat();
+		h.replace((deck) => {
+			const next = structuredClone(deck);
+			const first = next.segments[0];
+			if (first) {
+				first.take = 'second';
+				delete first.adjust;
+			}
+			return next;
+		});
+		h.redraw();
+		h.answer(null);
+		h.pick(picked());
+		expect(h.adjust).toEqual([{ at: '/title', size: 31, font: 'mono' }]);
+	});
+
+	it('무대가 덮은 차례로 상위 요소와 글의 값을 모으고, 대상의 위치는 건드리지 않는다', () => {
+		const group = { at: '1', tag: 'div', size: 44, weight: 700 };
+		const target = { at: '/title', size: 31, weight: 400, width: 200 };
+		const h = open([group, { at: '/points/1', text: '나', weight: 300 }, target]);
+		h.pick(point({ own: 1, letterItems: [0, 1] }));
+		h.tool.copyFormat(fonts);
+		h.pick(picked({ own: 2 }));
+		expect(h.adjust?.[2]).toEqual({ ...target, weight: 300, size: 44 });
+	});
+
+	it('대상의 상위 요소가 나중에 덮는 값은 그 글에 따로 적은 값을 건드리지 않고 알린다', () => {
+		const target = { at: '/points/1', text: '나', size: 23 };
+		const h = open([{ at: '/title', size: 31 }, target, { at: '1', tag: 'div', size: 44 }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat();
+		h.pick(point({ own: 1, letterItems: [1, 2] }));
+		expect(h.adjust?.[1]).toEqual(target);
+		expect(h.notify).toHaveBeenCalledWith('상위 요소의 크기 설정은 남습니다.');
+	});
+
+	it('글꼴 목록을 읽지 못하면 굵기는 그대로 두고 알린다', () => {
+		const h = open([{ at: '/title', weight: 800 }, { at: '/points/1', text: '나', weight: 400 }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat(null);
+		h.pick(point({ own: 1 }));
+		expect(h.adjust?.[1]?.weight).toBe(400);
+		expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('굵기'));
+	});
+
+	it('제목 글꼴은 역할로 옮기되 이미 제목인 글에는 적지 않는다', () => {
+		const title = { ...letters, role: 'heading' as const };
+		const heading = { now: title, without: title, scene: title };
+		const h = open();
+		h.pick(picked({ letters: heading }));
+		h.tool.copyFormat();
+		h.pick(point({ letters: heading }));
+		expect(h.commit).not.toHaveBeenCalled();
+		h.tool.copyFormat();
+		h.pick(picked());
+		expect(h.adjust).toEqual([{ at: '/title', font: 'heading' }]);
+	});
+
+	it('글꼴에 없는 굵기는 가장 가까운 값으로 옮긴다', () => {
+		const h = open([{ at: '/title', weight: 800 }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat(fonts);
+		h.pick(point());
+		expect(h.adjust?.[1]?.weight).toBe(700);
+	});
+
+	it('목록에 남는 값을 알리고 「이 칸의 글 모두」로 복원하면 자리와 폭을 남긴다', () => {
+		const h = open([{ at: '/points', size: 33, width: 200 }, { at: '/points/0', text: '가', weight: 700 }]);
+		h.pick(picked());
+		h.tool.copyFormat();
+		h.pick(point({ all: 0 }));
+		expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('크기'));
+		expect(h.commit).not.toHaveBeenCalled();
+		h.tool.whole = true;
+		expect(h.tool.hasFormat).toBe(true);
+		expect(h.tool.resetFormat()).toBe('');
+		expect(h.adjust).toEqual([{ at: '/points', width: 200 }]);
+	});
+
 	it('글과 목록에 직접 지정한 값만 옮긴다. 목록 전체가 선택돼도 대상 한 곳의 글자만 한 번 바꾼다', () => {
 		const list = { at: '/points', size: 30, font: 'heading' };
 		const one = { at: '/points/1', text: '나', weight: 700, move: [10, 15], width: 210 } satisfies AdjustJson;
 		const target = { at: '/points/0', text: '가', move: [5, 1], width: 230 } satisfies AdjustJson;
 		const h = open([list, one, target]);
 		h.pick(point({ all: 0, own: 1 }));
-		h.tool.copyFormat();
+		h.tool.copyFormat(fonts);
 		h.go('b');
 		h.redraw();
 		h.answer(null);

@@ -364,8 +364,8 @@ describe('재기', () => {
 		expect(item).toMatchObject({ own: 1, all: 0, width: { now: 300, without: 500 } });
 		expect(item?.letters).toEqual({
 			now: { family: 'body', size: 40, weight: 700, align: 'center' },
-			without: { family: null, size: 30, weight: 400, align: 'center' },
-			scene: { family: null, size: 20, weight: 400, align: 'left' }
+			without: { family: null, role: 'sans', size: 30, weight: 400, align: 'center' },
+			scene: { family: null, role: 'sans', size: 20, weight: 400, align: 'left' }
 		});
 		// 제 항목이 없는 요소는 칸 전체의 값만 받는다
 		const other = await pick(5, 5);
@@ -386,6 +386,7 @@ describe('재기', () => {
 	it('묶음에 건 값을 물려받은 글도 모두 뺀 값을 따로 낸다. 제 항목이 없으면 제 값을 뺀 값은 지금 값이다', async () => {
 		const { look } = open('<div data-box="0 0 400 400"><h1 data-box="0 0 90 20">제목</h1><p id="b" data-box="0 30 90 20">글</p></div><p data-box="0 500 90 20">밖</p>', {}, [{ at: '1', tag: 'div', align: 'center', size: 30 }]);
 		const letters = async (at: string, tag: string) => (await look({ at, tag }))?.letters;
+		expect(await look({ at: '1/2', tag: 'p' })).toMatchObject({ letterItems: [0] });
 		expect(await letters('1/2', 'p')).toMatchObject({ now: { size: 30, align: 'center' }, without: { size: 30, align: 'center' }, scene: { size: 20, align: 'left' } });
 		expect(await letters('2', 'p')).toMatchObject({ now: { size: 20 }, without: { size: 20 }, scene: { size: 20 } });
 	});

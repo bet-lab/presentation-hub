@@ -172,6 +172,40 @@ test('서식 복사에서 키보드로 글을 고르고 테마를 바꾼 뒤 직
 	});
 });
 
+test('서식 복사는 테마의 제목 글꼴과 상위 요소가 정한 크기를 옮긴다', async ({ page, controls }) => {
+	await controls.open(async (deck) => {
+		deck.theme = 'night-field';
+		const cover = { id: 'cover', scene: 'cover', sceneVersion: 1, seed: 1, props: await preview('cover'), beats: [] };
+		deck.segments = [cover, ...deck.segments.filter(({ id }) => id === 'rule-30')];
+	});
+	await pick(page, COVER);
+	await copyButton(page).click();
+	await select(page, 'rule-30');
+	await controls.save('setAdjust', async () => {
+		await pick(page, CAPTION);
+		await expect(said(page, CAPTION)).toHaveCSS('font-family', /night-field__heading/);
+	}, async (tab, deck) => {
+		expect(adjust(deck)).toEqual([{ at: '/caption', font: 'heading' }]);
+		await select(tab, 'rule-30');
+		await expect(said(tab, CAPTION)).toHaveCSS('font-size', '22px');
+	});
+	await button(panel(page), '상위 요소').click();
+	await expect(outline(page)).toBeVisible();
+	await controls.save('setAdjust', async () => {
+		await field(page, 'size').fill('44');
+		await field(page, 'size').press('Enter');
+	}, async () => {
+		await expect(said(page, CAPTION)).toHaveCSS('font-size', '44px');
+	});
+	await pick(page, CAPTION);
+	await copyButton(page).click();
+	await select(page, 'cover');
+	await controls.save('setAdjust', async () => { await pick(page, COVER); }, async (tab, deck) => {
+		expect(adjust(deck, 'cover')).toEqual([{ at: '/title', size: 44 }]);
+		await expect(said(tab, COVER)).toHaveCSS('font-size', '44px');
+	});
+});
+
 test('제목의 크기와 굵기를 바꾸면 적는 동안에는 무대에만 보이고, 확정한 값은 다시 열어도 같다', async ({ page, controls }) => {
 	await columns(page, controls);
 	const title = said(page, TITLE);

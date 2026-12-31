@@ -59,8 +59,8 @@ describe('무대의 요소 도구', () => {
 		{
 			act: 'pick',
 			picked: {
-				place: { at: '1/2', tag: 'p', of: 1, text: '글' }, list: { at: '/points', shown: 0 }, own: 0, all: null, name: '글', text: '', top: true, box, unit: 0.5,
-				shift: { x: [1, 0], y: [0, 1] }, lines: { x: [0, 640], y: [] }, letters: { now: { ...letters, family: 'body' }, without: letters, scene: letters },
+				place: { at: '1/2', tag: 'p', of: 1, text: '글' }, list: { at: '/points', shown: 0 }, own: 0, all: null, letterItems: [1, 0], name: '글', text: '', top: true, box, unit: 0.5,
+				shift: { x: [1, 0], y: [0, 1] }, lines: { x: [0, 640], y: [] }, letters: { now: { ...letters, family: 'body', role: 'sans' }, without: letters, scene: letters },
 				width: { now: 10, without: 20 }, aligns: false, warn: ['outside', 'overlap', 'pushes']
 			},
 			columns: { place: { at: '1/2', tag: 'div' }, own: null, box, split: 5, widths: [1, 2], base: [2, 1], pair: true, swapped: false }
