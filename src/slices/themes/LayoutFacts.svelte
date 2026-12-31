@@ -19,15 +19,15 @@
 {#if spec}
 	<!-- 항목마다 왼쪽에 선을 긋고, 줄마다 맨 앞의 선은 상자 밖으로 밀어 가린다 -->
 	<div class="mb-2 overflow-hidden">
-	<dl class="-ml-[calc(var(--spacing)*2+1px)] flex flex-wrap gap-y-1 text-2xs text-muted-foreground" data-layout-facts>
-		{#each facts as [label, name] (name)}
-			{@const text = textOf(spec, name)}
-			{@const differs = other !== null && textOf(other, name) !== text}
-			<div class="flex gap-1 border-l border-input px-2 leading-none">
-				<dt>{label}</dt>
-				<dd class={['tabular-nums', differs && 'font-semibold text-foreground']} data-differs={differs ? name : undefined}>{text}</dd>
-			</div>
-		{/each}
-	</dl>
+		<dl class="-ml-[calc(var(--spacing)*2+1px)] flex flex-wrap gap-y-1 text-2xs text-muted-foreground" data-layout-facts>
+			{#each facts as [label, name] (name)}
+				{@const text = textOf(spec, name)}
+				{@const differs = other !== null && textOf(other, name) !== text}
+				<div class="flex gap-1 border-l border-input px-2 leading-none">
+					<dt>{label}</dt>
+					<dd class={['tabular-nums', differs && 'font-semibold text-foreground']} data-differs={differs ? name : undefined}>{text}</dd>
+				</div>
+			{/each}
+		</dl>
 	</div>
 {/if}
