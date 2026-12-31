@@ -41,26 +41,27 @@ function readJson(command, env = {}) {
  * 1.5배 걸린다. 적지 않은 파일은 시험 하나를 2초로 센다.
  */
 const BROWSER_SECONDS = {
-	'editor-list': 610, 'editor-save': 310, 'editor-inspector': 290, 'editor-element': 280, 'request-pins': 280, 'check-scenes': 270,
-	'editor-controls': 200, 'editor-import': 180, 'deck-check': 170, 'hub-a11y': 170, requests: 170, 'scene-watch': 160, 'editor-send': 150,
-	assets: 140, 'editor-ratio': 140, 'library-requests': 140, 'baked-deck': 130, 'deck-removal': 130, 'deck-review': 130,
-	'editor-media': 130, 'editor-replace': 130, 'theme-write': 130, 'free-layout-editor': 120, present: 120, 'editor-workspaces': 110,
-	'presenter-reopen': 110, slides: 110, workspaces: 110, 'library-write': 100, presenter: 100, 'scene-list': 100, 'ux-theme-target': 100,
-	finals: 90, 'pointing-present': 90, 'presenter-notes-edit': 90, 'request-objects': 90, 'working-copy': 90, 'deck-arrival': 80,
-	'deck-creation': 80, decks: 80, 'editor-paste': 80, 'editor-playback': 80, 'presenter-note-requests': 80, 'take-strip': 80,
-	'free-layout': 70, 'hub-land': 70, 'live-bakes': 70, 'presenter-review': 70, themes: 70, 'ux-present-source': 70, 'editor-history': 60,
-	'effect-scenes': 60, 'hub-shell': 60, 'library-pointing': 60, 'deck-rename': 50, 'default-scenes': 50, 'detail-history': 50,
-	'experiment-cleanup': 50, 'library-recovery': 50, 'library-removal': 50, offline: 50, pdf: 50, 'present-requests': 50,
-	'request-roundtrip': 50, 'scene-recovery': 50, 'synced-deck': 50, 'take-recovery': 50, 'theme-export': 50, 'unused-slides': 50,
-	'ux-experiment-scope': 50, 'bake-equivalence': 40, 'editor-conflict': 40, 'editor-present': 40, morph: 40, 'morph-pseudo': 40,
-	preload: 40, 'presenter-marks': 40, 'presenter-version': 40, 'sync-status': 40, 'theme-removal': 40, authoring: 30, 'editor-adjust': 30,
-	'editor-transitions': 30, 'frame-timing': 30, 'inspector-media-focus': 30, library: 30, 'pointing-scenes': 30, 'presenter-rehearsal': 30,
-	'rapid-morph': 30, 'take-chooser': 30, 'take-removal': 30, 'theme-judgment-conflict': 30, thumbnails: 30, 'write-review': 30, capture: 20,
-	'deck-start': 20, 'editor-theme': 20, 'final-present': 20, 'hub-screens': 20, 'library-canvas': 20, 'library-initial': 20,
-	'library-judgment-conflict': 20, 'library-usage': 20, 'media-clock': 20, 'media-owner': 20, 'morph-hidden': 20, 'overlay-values': 20,
-	'page-frame': 20, 'preload-media': 20, 'presenter-recovery-layout': 20, 'scene-compare': 20, stage: 20, 'take-merge': 20,
-	'taste-canvas': 20, 'theme-scope': 20, 'theme-specimen': 20, transitions: 20, 'ux-request-copy': 20, 'write-service': 20,
-	'theme-live-selection': 10
+	'editor-list': 510, 'editor-element': 330, 'check-scenes': 320, 'editor-save': 310, 'editor-inspector': 210, 'deck-review': 200,
+	'editor-controls': 200, 'request-pins': 190, 'editor-import': 180, 'deck-check': 170, 'hub-a11y': 170, requests: 170,
+	'scene-watch': 160, assets: 140, 'editor-boxes': 140, 'editor-ratio': 140, 'editor-slide-grid': 140, 'baked-deck': 130,
+	'editor-media': 130, 'editor-replace': 130, 'theme-write': 130, 'editor-send': 120, 'free-layout-editor': 120, 'request-objects': 120,
+	'editor-workspaces': 110, present: 110, 'presenter-reopen': 110, slides: 110, workspaces: 110, 'deck-removal': 100,
+	'library-pointing': 100, 'library-requests': 100, 'library-write': 100, presenter: 100, 'scene-list': 100, 'editor-migrate': 90,
+	'editor-picture-insert': 90, 'hub-land': 90, 'presenter-review': 90, themes: 90, 'working-copy': 90, decks: 80, 'editor-playback': 80,
+	'presenter-note-requests': 80, 'deck-creation': 70, 'deck-rename': 70, 'editor-paste': 70, 'effect-scenes': 70,
+	'experiment-cleanup': 70, 'live-bakes': 70, 'pointing-present': 70, 'present-requests': 70, 'presenter-notes-edit': 70,
+	'ux-present-source': 70, 'ux-theme-target': 70, 'deck-arrival': 60, 'editor-history': 60, finals: 60, 'free-layout': 60,
+	'hub-shell': 60, 'take-strip': 60, 'theme-detail': 60, 'default-scenes': 50, 'library-recovery': 50, 'library-removal': 50, offline: 50,
+	pdf: 50, 'presenter-version': 50, 'request-roundtrip': 50, 'scene-recovery': 50, 'synced-deck': 50, 'take-recovery': 50,
+	'theme-export': 50, 'unused-slides': 50, 'bake-equivalence': 40, 'detail-history': 40, 'editor-adjust': 40, 'editor-conflict': 40,
+	morph: 40, 'morph-pseudo': 40, preload: 40, 'presenter-marks': 40, 'presenter-rehearsal': 40, 'sync-status': 40, 'theme-removal': 40,
+	'ux-experiment-scope': 40, authoring: 30, 'editor-present': 30, 'editor-transitions': 30, 'frame-timing': 30,
+	'inspector-media-focus': 30, library: 30, 'rapid-morph': 30, 'take-chooser': 30, 'take-removal': 30, 'theme-judgment-conflict': 30,
+	'theme-specimen': 30, thumbnails: 30, 'write-review': 30, capture: 20, 'deck-start': 20, 'editor-theme': 20, 'final-present': 20,
+	'hub-screens': 20, 'library-canvas': 20, 'library-initial': 20, 'library-judgment-conflict': 20, 'library-usage': 20, 'media-clock': 20,
+	'media-owner': 20, 'morph-hidden': 20, 'overlay-values': 20, 'page-frame': 20, 'pointing-scenes': 20, 'preload-media': 20,
+	'presenter-recovery-layout': 20, 'scene-compare': 20, stage: 20, 'take-merge': 20, 'taste-canvas': 20, 'theme-scope': 20,
+	transitions: 20, 'write-service': 20, 'theme-live-selection': 10, 'ux-request-copy': 10
 };
 
 /** 첫 조각의 잡은 모든 조각의 목록을 대조하고 `pnpm check:scenes`도 돌린다. 그만큼 시험을 덜 맡긴다. */
