@@ -155,6 +155,12 @@ async function prepare(req: BakeRequestJson, ports: Ports, outputs: 'single' | '
 const embeddedSizes = (media: ReadItem[]) =>
 	media.filter((item) => !(item.placed.placement instanceof SideFile)).map(({ bytes }) => bytes.byteLength);
 
+/** 문서의 lang. 언어를 정하지 않았거나 두 언어를 섞어 쓰는 덱은 ko 다. 발표 문서와 같다 */
+function contentLanguage(data: unknown): 'ko' | 'en' {
+	const deck = typeof data === 'object' && data !== null && 'deck' in data ? data.deck : null;
+	return typeof deck === 'object' && deck !== null && 'language' in deck && deck.language === 'en' ? 'en' : 'ko';
+}
+
 /** HTML 문자열을 쓰는 동안만 잡아 둔다. 다음 형식에는 코드와 검증된 원시 바이트만 넘긴다. */
 async function writeBaked({ order, media, data, style, script, theme }: Prepared, limit = constants.MAX_STRING_LENGTH): Promise<BakeJson> {
 	const embedded = embeddedSizes(media);
@@ -167,7 +173,7 @@ async function writeBaked({ order, media, data, style, script, theme }: Prepared
 				base64: !includeBytes || placed.placement instanceof SideFile ? '' : base64Of(bytes)
 			}))
 		);
-		return htmlDocument({ style, phData: jsonForScript(phDataJson(data, table)), script, theme });
+		return htmlDocument({ lang: contentLanguage(data), style, phData: jsonForScript(phDataJson(data, table)), script, theme });
 	};
 	// 먼저 매체 칸의 내용만 비운 HTML 로 길이를 잰다. base64 의 글자에는 JSON·script 이스케이프가 붙지 않는다.
 	if (embedded.length && (exceedsStringLimit(embedded, 0, limit) || exceedsStringLimit(embedded, render(false).length, limit))) {

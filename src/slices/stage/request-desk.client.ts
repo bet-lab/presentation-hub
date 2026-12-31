@@ -459,6 +459,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 
 	const element = doc.createElement('div');
 	element.className = 'ph-request-dock';
+	element.lang = 'ko';
 	const rows = createRequestRows({ requests: o.requests, hub, effects: o.effects, changed: () => {
 		if (closed) return;
 		drawList();

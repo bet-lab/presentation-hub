@@ -79,6 +79,7 @@ export function linked(doc: Document, text: string): (Node | string)[] {
 export function createStatusView(doc: Document, pressed: (act: Act, line: StatusLine) => void): StatusView {
 	const element = doc.createElement('div');
 	element.className = 'ph-request-status';
+	element.lang = 'ko';
 	element.setAttribute('role', 'status');
 	element.hidden = true;
 	let drawn = '';

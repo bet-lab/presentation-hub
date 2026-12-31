@@ -138,6 +138,7 @@ function missingNotice(root: HTMLElement, slides: { number: number; scene: strin
 	const notice = doc.createElement('div');
 	notice.dataset.componentWarning = '';
 	notice.className = 'ph-missing-notice';
+	notice.lang = 'ko';
 	const text = doc.createElement('div');
 	text.setAttribute('role', 'alert');
 	const heading = doc.createElement('strong');
