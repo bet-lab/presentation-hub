@@ -303,6 +303,26 @@ test('두 탭이 서로 다른 곳을 고치면 묻지 않고 함께 저장하�
 	await expect(button(page, '되돌리기')).toBeDisabled();
 });
 
+test('200번 고친 뒤 바깥 변경을 합치고 되돌리거나 다시 실행해도 바깥 글이 남는다', async ({ site, page }) => {
+	await titles(page, site);
+	const saving = await holdSave(page);
+	for (let i = 1; i <= 200; i++) await rename(page, '발표 ' + i);
+	await saving.held;
+	await expect(status(page)).toHaveAttribute('data-pending', '200');
+
+	const theirs = retitled(site.original, 'local-rule', '다른 곳에서 고친 규칙');
+	await writeFile(deckFile(site), source(theirs));
+	await commit(site, '슬라이드 제목 고치기');
+	const joined = { ...theirs, title: '발표 200' };
+	expect((await saving.release()).request().postData()).toBe(source(joined));
+	await saved(page);
+	const previous = { ...theirs, title: '발표 199' };
+	await write(page, joined, () => button(page, '되돌리기').click());
+	expect(await readFile(deckFile(site), 'utf8')).toBe(source(previous));
+	await write(page, previous, () => button(page, '다시 실행').click());
+	expect(await readFile(deckFile(site), 'utf8')).toBe(source(joined));
+});
+
 test('저장하는 사이 파일을 고친 커밋이 들어와도 겹치지 않으면 함께 저장하고 보던 구간에 머문다', async ({ site, page }) => {
 	await open(page, site);
 	const field = await segmentTitleField(page, 'local-rule');

@@ -39,7 +39,13 @@ jobs:
         with:
           cache: chrome
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chrome
+      # 받는 도중에 연결이 끊기면 잡이 통째로 실패해, 그 커밋을 허브에 올리지 못한다. 두 번까지 다시 받는다.
+      - run: |
+          for left in 2 1 0; do
+            pnpm exec playwright install --with-deps chrome && exit 0
+            [ "$left" = 0 ] || sleep 10
+          done
+          exit 1
       - run: pnpm build
       - name: update snapshots
         env:

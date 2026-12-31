@@ -5,7 +5,7 @@ import { segmentMediaUses } from '../../src/slices/deck-catalog/index.server.ts'
 import { withBuiltinSvg } from '../../src/slices/media/index.server.ts';
 import { previewDeck } from '../../src/slices/scene-catalog/index.server.ts';
 import { sceneMetasOf, type GenerationsJson } from '../../src/slices/stage-build/index.server.ts';
-import { specimenDeck, specimenDiagram } from '../../src/slices/themes/index.server.ts';
+import { specimenDeck, specimenPictures } from '../../src/slices/themes/index.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
 import { FIXTURE_CONTENT } from './build.ts';
 
@@ -16,13 +16,13 @@ export async function emptyContent(root: string) {
 }
 
 const unexpected = async (): Promise<never> => { throw new Error('내용 덱이나 매체를 읽었다'); };
-export const diagram = withBuiltinSvg({ serve: unexpected, verified: unexpected }, specimenDiagram);
+export const diagram = withBuiltinSvg({ serve: unexpected, verified: unexpected }, specimenPictures);
 
 export function specimenPorts(current: GenerationsJson) {
 	const scenes = sceneMetasOf(current);
 	return {
 		open: unexpected,
-		specimen: (height: 720 | 800) => openDeckText(specimenDeck(height, diagram.ref), scenes),
+		specimen: (height: 720 | 800, language: 'ko' | 'en') => openDeckText(specimenDeck(height, diagram.refs, language), scenes),
 		expand: (input: Parameters<typeof expandDeck>[0]) => expandDeck(input, scenes),
 		preview: previewDeck,
 		hashes: (segment: Parameters<typeof segmentMediaUses>[0][number]) =>

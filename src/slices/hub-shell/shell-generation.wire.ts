@@ -17,7 +17,8 @@ export function paletteScenesOf(generation: ShellGenerationJson): PaletteSceneJs
 }
 
 /** 읽기를 마친 뒤의 null id는 성공한 세대가 없다는 뜻이다. 대기 중인 응답은 별도로 둔다. */
-export type GenerationSummary = ShellGenerationJson & { id: string | null };
+/** themeStyles 는 그 세대에 실린 테마의 id 와 CSS 주소다. */
+export type GenerationSummary = ShellGenerationJson & { id: string | null; themeStyles: Record<string, string> };
 export type LayoutGeneration = GenerationSummary
 	| { id: null; pending: Promise<GenerationSummary | null> }
 	| { id: null; starting: true };
@@ -29,7 +30,8 @@ export function readGeneration(data: unknown): GenerationSummary | null {
 			id: v.nullable(v.string()),
 			scenes: v.array(v.string()),
 			sceneNames: v.array(v.string()),
-			themeErrors: v.array(v.object({ theme: v.string(), rule: v.string(), message: v.string() }))
+			themeErrors: v.array(v.object({ theme: v.string(), rule: v.string(), message: v.string() })),
+			themeStyles: v.record(v.string(), v.string())
 		}), v.check(({ scenes, sceneNames }) => scenes.length === sceneNames.length))
 	}), data);
 	return parsed.success ? parsed.output.generation : null;

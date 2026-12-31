@@ -1,4 +1,5 @@
 /** 앞 모습을 남기는 일이 반영을 막거나 약속을 바꾸지 않는지와, 올린 뒤 같은 실험에서 이어 고치는 길을 실제 저장소에서 본다. */
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { landBranch, landCommit, type LandPorts } from '../../src/slices/content-landing/index.server.ts';
 import { deck, name, openChanges, segment } from './changes-fixture.ts';
@@ -84,16 +85,77 @@ describe('막혔을 때', { timeout: 120_000 }, () => {
 		expect(await f.git('status', '--porcelain')).toBe('');
 	});
 
-	it('검사하는 사이 라이브가 움직이면 새 커밋도 올리지 않는다', async () => {
+	it('검사하는 사이 라이브가 움직이면 그 위에 앞 모습을 다시 남긴 뒤 한 번만 반영한다', async () => {
 		const { f } = await edited();
 		f.landing.during = async () => {
 			f.landing.during = async () => {};
 			await f.commitLive({ 'notes.txt': '먼저 들어온 저장\n' });
 		};
-		expect((await f.land()).status).toBe(409);
-		expect(await f.git('log', '-1', '--format=%s')).toBe('라이브 저장\n');
-		expect(names(await liveDeck(f))).toEqual({});
 		expect((await f.land()).body.kept).toEqual([{ deck: 'book', segments: ['a'] }]);
+		expect(await f.git('log', '-1', '--format=%s', 'HEAD^1')).toBe('라이브 저장\n');
+		expect(await f.git('show', 'HEAD:notes.txt')).toBe('먼저 들어온 저장\n');
+		expect(f.checked).toHaveLength(2);
+		expect(f.checked[1]).toBe(await f.tip(f.git));
+		expect(f.landing.published).toBe(1);
+		expect(names(await liveDeck(f))).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
+	});
+
+	it.each(['화면', '명령'])('%s 반영에서 병합이 던지면 경로 없이 원인을 한 번만 기록한다', async (from) => {
+		const { f, live } = await edited();
+		const { tag } = await f.changes();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const old = process.env.TMPDIR;
+		try {
+			vi.stubEnv('TMPDIR', join(f.root, '없는 폴더'));
+			const response = from === '화면' ? await f.post('land', tag) : await f.land();
+			expect(response.status).toBe(503);
+			const kind = from === '화면' ? 'experiment' : 'land';
+			expect(warn).toHaveBeenCalledOnce();
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed: ' + kind + ' · ENOENT'));
+			expect(warn.mock.calls[0][0]).not.toContain(f.root);
+		} finally {
+			vi.stubEnv('TMPDIR', old);
+			warn.mockRestore();
+		}
+		expect(await f.tip(f.git)).toBe(live);
+	});
+
+	it('화면 승인 검사 중 다른 덱을 두 번 저장하면 마지막 라이브에서 다시 합친다', async () => {
+		const { f, source } = await edited();
+		const seen = await f.changes();
+		const article = 'decks/article/deck.json';
+		f.landing.during = async () => {
+			if (f.checked.length < 3) await f.commitLive({ [article]: format({ ...deck(segment('z')), id: 'article', title: '글' + f.checked.length }) });
+		};
+		expect((await f.post('land', seen.tag)).status).toBe(200);
+		expect(f.checked).toHaveLength(3);
+		expect(await f.tip(f.git)).toBe(f.checked.at(-1));
+		expect(await f.git('show', 'HEAD:' + article)).toContain('글2');
+		expect(await f.git('show', 'HEAD:' + path)).toContain('고침');
+		expect((await parents(f))[1]).toBe(source);
+		expect(f.landing.published).toBe(1);
+	});
+
+	it('화면 승인 검사 중 같은 슬라이드를 고치면 겹친 편집으로 거절한다', async () => {
+		const { f } = await edited();
+		const seen = await f.changes();
+		f.landing.during = () => f.commitLive({ [path]: format(deck(segment('a', '라이브'), segment('b'), segment('c'))) });
+		expect((await f.post('land', seen.tag)).status).toBe(409);
+		expect(await f.git('show', 'HEAD:' + path)).toContain('라이브');
+		expect(f.landing.published).toBe(0);
+	});
+
+	it.each(['커밋', '파일', '편집권'])('화면 승인 검사 중 실험의 %s 변경은 라이브 이동과 함께 일어나도 412다', async (what) => {
+		const { f } = await edited();
+		const seen = await f.changes();
+		f.landing.during = async () => {
+			await f.commitLive({ 'memo.txt': '검사 중 저장' });
+			if (what === '커밋') await f.edit({ 'work.txt': '추가' });
+			if (what === '파일') await f.put(f.work, { 'work.txt': '수정' });
+			if (what === '편집권') expect((await f.post('take', (await f.changes()).tag)).status).toBe(200);
+		};
+		expect((await f.post('land', seen.tag)).status).toBe(412);
+		expect(f.landing.published).toBe(0);
 	});
 
 	it('고르는 일이 실패해도 반영은 전과 같이 끝나고, 동기화는 앞 모습을 묻지 않는다', async () => {

@@ -266,6 +266,7 @@ export function createPreviewDrawing(o: PreviewOptions) {
 
 	return {
 		draw,
+		source: (load: number) => showing?.message.seq.value === load ? showing : null,
 		hand,
 		layoutTool,
 		elementTool,

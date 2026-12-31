@@ -4,6 +4,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
+	import { shortcut } from './editor-clipboard.client.ts';
 	import InspectorChoice from './InspectorChoice.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import {
@@ -11,6 +12,7 @@
 	} from './inspector.client.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonValue } from './format.wire.ts';
+	import { duplicateBoxes } from './free-layout-boxes.client.ts';
 	import { boxKinds, newBox, sceneSpace, type NewBox } from './free-layout.client.ts';
 	import type { FieldJson } from './ports.ts';
 
@@ -41,6 +43,12 @@
 	const boxes = $derived(view.segment?.scene === 'free-layout' && name === 'boxes');
 	const shared = $derived(boxes && context.picked?.segment === view.segment?.id ? context.picked?.index : undefined);
 	const index = $derived(Math.min(shared ?? selected, items.length - 1));
+	// 고른 상자가 되돌리기로 없어져 무대도 놓았으면 그 번호의 다른 상자를 열어 두지 않고 바로 아래 상자로 돌아간다.
+	let opened = untrack(() => shared);
+	$effect.pre(() => {
+		if (shared === undefined && opened !== undefined) selected = Math.max(0, opened - 1);
+		opened = shared;
+	});
 	// 되돌리기로 없어진 항목의 번호를 남기면 다시 붙여넣을 때 새 행으로 초점이 튄다.
 	$effect(() => {
 		if (selected >= items.length && selected > 0) selected = Math.max(0, items.length - 1);
@@ -60,6 +68,7 @@
 	let landing: NewBox['kind'] | null = null;
 	const icons = { text: Type, image: Image, shape: Shapes, video: Video };
 	const touch = '[@media(hover:none)]:h-11';
+	const wide = [touch, '[@media(hover:none)]:min-w-11'];
 	let issue = $state('');
 	const options = $derived(items.map((item, i) => ({ value: String(i), label: (i + 1) + '. ' + itemName(item, field) })));
 	const moving = $derived(drag !== null && drag.revision === view.revision && view.writable);
@@ -119,6 +128,12 @@
 	function place(what: NewBox) {
 		const { deck, segment } = view;
 		return segment ? append(newBox(items, index, sceneSpace(deck.canvas, segment), what)) : '';
+	}
+	/** 바로 위에 복제하고 새 상자를 고른다. 덧씌운 값도 함께 옮긴다. */
+	function duplicate() {
+		const done = duplicateBoxes({ view, actions }, [index]);
+		if (typeof done === 'string') issue = done;
+		else show(done[0]);
 	}
 	const focus = (target: string) => {
 		const node = root?.querySelector<HTMLElement>(target);
@@ -286,33 +301,41 @@
 			<p class="font-medium">{label} 목록이 비어 있습니다.</p>
 			{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
 		{/if}
+		<!-- 좁아서 한 줄에 못 들면 차례를 바꾸는 단추와 상자를 다루는 단추로 나뉜다 -->
 		<div class="flex flex-wrap gap-1">
-			<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
-			<Button size="sm" variant="outline" class={touch} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
-			<Button size="sm" variant="outline" class={touch} disabled={!view.writable || items.length < 2}
-				aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={() => grab()}>{moving ? '놓기' : '순서 이동'}</Button>
-			{#if boxes && !adding}
-				<DropdownMenu.Root>
-					<DropdownMenu.Trigger>
-						{#snippet child({ props })}
-							<Button {...props} size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item>추가</Button>
-						{/snippet}
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Content align="start" class="w-32" collisionPadding={8} aria-label="더할 상자" onCloseAutoFocus={land}>
-						{#each boxKinds as kind (kind)}
-							{@const Icon = icons[kind]}
-							<DropdownMenu.Item class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onSelect={() => choice(kind)}>
-								<Icon aria-hidden="true" />{optionName(kind)}
-							</DropdownMenu.Item>
-						{/each}
-					</DropdownMenu.Content>
-				</DropdownMenu.Root>
-			{:else}
-				<Button size="sm" variant="outline" class={touch} disabled={!view.writable} data-add-item
-					aria-describedby={!items.length && description ? id : undefined} onclick={add}>{adding ? '취소' : '추가'}</Button>
-			{/if}
-			<Button size="sm" variant="ghost" class={touch} disabled={!view.writable || index < 0}
-				onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
+			<div class="flex gap-1">
+				<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index <= 0} onclick={() => move(index - 1)}>위로</Button>
+				<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index >= items.length - 1} onclick={() => move(index + 1)}>아래로</Button>
+				<Button size="sm" variant="outline" class={wide} disabled={!view.writable || items.length < 2}
+					aria-pressed={moving} onkeydown={arrows} onblur={cancel} onclick={() => grab()}>{moving ? '놓기' : '순서 이동'}</Button>
+			</div>
+			<div class="flex gap-1">
+				{#if boxes && !adding}
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger>
+							{#snippet child({ props })}
+								<Button {...props} size="sm" variant="outline" class={wide} disabled={!view.writable} data-add-item>추가</Button>
+							{/snippet}
+						</DropdownMenu.Trigger>
+						<DropdownMenu.Content align="start" class="w-32" collisionPadding={8} aria-label="더할 상자" onCloseAutoFocus={land}>
+							{#each boxKinds as kind (kind)}
+								{@const Icon = icons[kind]}
+								<DropdownMenu.Item class="[@media(hover:none)]:min-h-11" disabled={!view.writable} onSelect={() => choice(kind)}>
+									<Icon aria-hidden="true" />{optionName(kind)}
+								</DropdownMenu.Item>
+							{/each}
+						</DropdownMenu.Content>
+					</DropdownMenu.Root>
+				{:else}
+					<Button size="sm" variant="outline" class={wide} disabled={!view.writable} data-add-item
+						aria-describedby={!items.length && description ? id : undefined} onclick={add}>{adding ? '취소' : '추가'}</Button>
+				{/if}
+				{#if boxes}
+					<Button size="sm" variant="outline" class={wide} disabled={!view.writable || index < 0} title={`바로 위에 복제 (${shortcut('D')})`} onclick={duplicate}>복제</Button>
+				{/if}
+				<Button size="sm" variant="ghost" class={wide} disabled={!view.writable || index < 0}
+					onclick={() => write(items.filter((_, i) => index !== i), index, { remove: index })}>삭제</Button>
+			</div>
 		</div>
 		{#if adding}
 			<InspectorMedia {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />

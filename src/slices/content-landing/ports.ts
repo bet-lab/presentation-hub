@@ -157,7 +157,7 @@ export type DeckSavePorts = {
 export type BakedDeck =
 	| {
 		state: 'ready' | 'differs' | 'placeholder'; html: Uint8Array; sha256: string;
-		places?: readonly { reason: 'different' | 'unchecked'; label: string }[];
+		places?: readonly { reason: 'different' | 'unchecked' | 'migration'; label: string }[];
 		stops: number; slides: number; different: readonly number[]; unchecked: readonly number[];
 		/** 대조에 걸린 판에도 자리 표시가 남았는지 */
 		placeholder: boolean;
@@ -275,6 +275,8 @@ export type UnfinishedRequest = { text: string; target: { scenes: readonly strin
 export type RequestPorts = {
 	/** 글을 고치며 번호만 뺀 대상도 같은 요청인지 확인한다. */
 	sameRequest(file: string, before: JsonValue, after: RequestBody): boolean;
+	/** 실제로 본문이 바뀌었고 그 글이 지금 요청에 남아 있는지 확인한다. */
+	matchesEdit(file: string, before: JsonValue, after: JsonValue, current: RequestBody): boolean;
 	/** 저장할 판의 덱 원문과 같은 작업 공간의 장면·테마로 해당 구간의 그림을 대조한다. */
 	picture?(workspace: string | null, deck: string, source: string, segment: string): Promise<string | null>;
 	path(deck: string | null, id: string): string | null;
@@ -284,7 +286,7 @@ export type RequestPorts = {
 	/** 지워도 되는지 정할 때 쓴다. 목록에서 열 수 없는 요청도 세고, 읽지 못한 파일이 있으면 그 경로를 준다. */
 	unfinished(files: readonly LibraryFile[]): { ok: true; requests: UnfinishedRequest[] } | { ok: false; path: string };
 	change(workspace: string | null, files: RequestFiles, file: string, patch: RequestChange): Promise<
-		{ ok: true; request: RequestBody; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
+		{ ok: true; request: RequestBody; previousStatus: string | undefined; bytes: Uint8Array | null } | { ok: false; issues: SourceIssue[] }
 	>;
 	/** 명령과 읽기 전용 공간은 같은 폴더의 Git 이력이 있을 때만 원본을 대조한다. */
 	folder(workspace: string | null, root: string, head?: string): Promise<{ requests: readonly LibraryFile[]; rows: RequestRow[] }>;

@@ -9,10 +9,16 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
 	import { built, readDecks, type DeckSummary, type Positions } from './comparison.wire.ts';
-	import { applyRefusal, comparison, loadStops, problems, readJson, shelved } from './comparison.client.ts';
+	import { applyRefusal, comparison, loadStops, problems, readJson, shelved, statuses } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
+	import { SPECIMEN_LANGUAGES, SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
+	import { themeSpecs } from './theme-spec.svelte.ts';
+	import SpecimenOptions from './SpecimenOptions.svelte';
+	import ThemeGallery from './ThemeGallery.svelte';
+	import LayoutFacts from './LayoutFacts.svelte';
+	import ThemeSpec from './ThemeSpec.svelte';
 	import { deckThemes } from './deck-theme.svelte.ts';
-	import { columnLabel, duplicateDeckIds, fullPositionLabel, slidePlaces, SPECIMEN_LABELS } from './positions.client.ts';
+	import { columnLabel, duplicateDeckIds, fullPositionLabel, slidePlaces } from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
 	import ThemeRow from './ThemeRow.svelte';
 	import ThemeToolbar from './ThemeToolbar.svelte';
@@ -47,15 +53,22 @@
 		? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back) : '');
 	const base = $derived(prefix + (deck ? '/decks/' + encodeURIComponent(deck) : '/themes/specimen'));
+	/** 견본의 화면 높이와, 모든 테마에 똑같이 쓰라고 고른 말. 내용 덱에는 걸지 않는다 */
+	const height = $derived(!deck && params.get('height') === '800' ? 800 : 720);
+	const lang = $derived(deck ? undefined : SPECIMEN_LANGUAGES.find((language) => language === params.get('lang')));
+	const stopsUrl = $derived(base + '/stops' + (height === 800 ? '?height=800' : ''));
 	const pair = $derived(params.get('view') === 'pair');
+	const detail = $derived(params.get('view') === 'detail');
+	/** 상세에서 견본 대신 글꼴·색·레이아웃의 값을 본다 */
+	const specShown = $derived(detail && params.get('spec') === '1');
 	const large = $derived(params.get('large') === '1');
 	let directory = $state.raw<Book | null>(null);
 	let decks = $state.raw<DeckSummary[]>([]);
-	let loaded = $state.raw<{ base: string; info: Positions }>();
-	const info = $derived(loaded?.base === base ? loaded.info : undefined);
+	let loaded = $state.raw<{ url: string; info: Positions }>();
+	const info = $derived(loaded?.url === stopsUrl ? loaded.info : undefined);
 	let previous = '';
 	let failure = $state('');
-	let stopsConfirmed = $state.raw<{ base: string; reload: number }>();
+	let stopsConfirmed = $state.raw<{ url: string; reload: number }>();
 	let stopsLoading = $state(false);
 	let connection = $state<'waiting' | 'ready' | 'lost'>('waiting');
 	let reconnectEvents: (() => void) | undefined;
@@ -152,11 +165,12 @@
 	}
 	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
 	const total = $derived(info?.stops ?? 0);
-	const places = $derived(slidePlaces(info?.slideStops, total, deck ? undefined : SPECIMEN_LABELS));
+	const places = $derived(slidePlaces(info?.slideStops, total, deck ? undefined : SPECIMEN_LAYOUTS.map(({ name }) => name)));
 	const slideCount = $derived(
 		places?.[0]?.totalSlides ?? (deck ? (decks.find((item) => item.id === deck)?.segmentCount ?? null) : null)
 	);
 	const ratio = $derived(info ? info.canvas.w + '/' + info.canvas.h : '16/9');
+	const canvas = $derived(info?.canvas ?? { w: 1280, h: height });
 	const stop = $derived(Math.max(0, Math.min(total - 1, Math.floor(Number(params.get('stop'))) || 0)));
 	const currentPlace = $derived(places?.[stop] ?? null);
 	const count = $derived(Math.min(total, pair ? 1 : width < 560 ? 2 : width < 800 ? 3 : width < 1000 ? 4 : 5));
@@ -168,9 +182,13 @@
 	const visible = $derived(Array.from({ length: count }, (_, i) => start + i));
 	const visiblePlaces = $derived(visible.map((index) => ({ index, place: places?.[index] ?? null })));
 	const caption = (i: number) => fullPositionLabel(places?.[i] ?? null, i, total);
+	const languageOf = (theme: ThemeMeta) => lang ?? specimenLanguage(theme);
 	const url = (theme: ThemeMeta, path: string) => base + '/' + path + '?' + new SvelteURLSearchParams({
-		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? ''
+		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? '',
+		...(!deck && languageOf(theme) === 'en' && { lang: 'en' }), ...(height === 800 && { height: '800' })
 	});
+	const styleOf = (theme: ThemeMeta) => generation?.themeStyles[theme.id];
+	const specs = themeSpecs(() => (large ? [] : pair ? rows : specShown && selected ? [selected] : []).map((theme) => ({ id: theme.id, css: styleOf(theme), canvas })));
 	const unread = $derived([
 		session.problem,
 		failure,
@@ -178,12 +196,12 @@
 		sourceError && '출처를 불러오지 못했습니다.',
 		deckError && '덱 목록을 불러오지 못했습니다.'
 	].filter(Boolean).join(' '));
-	const stopsSynced = $derived(!!info && !failure && stopsConfirmed?.base === base && stopsConfirmed.reload === reload);
+	const stopsSynced = $derived(!!info && !failure && stopsConfirmed?.url === stopsUrl && stopsConfirmed.reload === reload);
 	const applyBlockedReason = $derived.by(() => {
 		if (!deck || !catalog?.deckWritable) return '';
 		if (stopsLoading || session.refreshing || connection === 'waiting') return '최신 덱 정보를 확인하는 중입니다.';
 		if (session.problem) return '테마 목록을 다시 불러오기 전까지 적용할 수 없습니다.';
-		if (failure) return loaded?.base === base
+		if (failure) return loaded?.url === stopsUrl
 			? '최신 덱 정보를 확인하지 못해 적용할 수 없습니다. 다시 불러온 뒤 적용해 주세요.'
 			: '덱 정보를 확인할 수 없어 적용할 수 없습니다.';
 		if (connection === 'lost') return '변경 알림 연결이 복구된 뒤 적용할 수 있습니다.';
@@ -199,6 +217,9 @@
 	const isApplyLocked = (themeId: string): boolean =>
 		applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId) || !!refusalOf(themeId);
 	const requestBlocked = $derived(session.problem || catalog?.held || catalog?.issues.some(({ file }) => file.startsWith('themes/' + selectedId + '/')));
+	/** 요청에 적는 견본의 말과 비율. 처음 보이는 한국어 16:9는 적지 않는다 */
+	const specimenNote = (theme: ThemeMeta) =>
+		(!deck && languageOf(theme) === 'en' ? ' · 영어 견본' : '') + (height === 800 ? ' · 16:10' : '');
 	let left = false;
 	/** 저장하는 동안 다른 테마로 옮겼으면 지금 보고 있는 판정 칸을 건드리지 않는다. */
 	function unfoldRequest(theme: string) {
@@ -227,7 +248,7 @@
 
 	// 주소나 선택 칸에서 고른 테마의 줄과 판정 칸이 화면 밖이면 보인다. 그림이나 판만 바뀔 때는 움직이지 않는다.
 	// 남긴 요청이 뒤늦게 실려 판정 칸이 길어지면 줄을 다시 맞춘다. 그 사이 스크롤했으면 그 자리에 둔다.
-	const wanted = $derived(!large && info && params.get('theme') ? selectedId : undefined);
+	const wanted = $derived(!large && !detail && info && params.get('theme') ? selectedId : undefined);
 	let aligned: { id: string; dock: number; y: number } | undefined;
 	$effect(() => {
 		if (!wanted) { aligned = undefined; return; }
@@ -339,23 +360,23 @@
 	$effect(() => {
 		const abort = new AbortController();
 		const currentReload = reload;
-		const currentBase = base;
-		if (previous !== currentBase) {
-			previous = currentBase;
+		const currentUrl = stopsUrl;
+		if (previous !== currentUrl) {
+			previous = currentUrl;
 			loaded = undefined;
 			stopsConfirmed = undefined;
 			failure = '';
 		}
 		stopsLoading = true;
-		loadStops(currentBase + '/stops', abort.signal).then((value) => {
+		loadStops(currentUrl, abort.signal).then((value) => {
 			if (abort.signal.aborted) return;
-			loaded = value.info ? { base: currentBase, info: value.info } : undefined;
-			stopsConfirmed = value.info && !value.failure ? { base: currentBase, reload: currentReload } : undefined;
+			loaded = value.info ? { url: currentUrl, info: value.info } : undefined;
+			stopsConfirmed = value.info && !value.failure ? { url: currentUrl, reload: currentReload } : undefined;
 			failure = value.failure;
 		}).catch(() => {
 			if (abort.signal.aborted) return;
 			stopsConfirmed = undefined;
-			failure = loaded?.base === currentBase
+			failure = loaded?.url === currentUrl
 				? (deck
 					? '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시하며, 다시 불러오기 전까지 테마를 적용할 수 없습니다.'
 					: '장면 목록을 다시 불러오지 못했습니다. 마지막으로 확인한 덱을 표시합니다.')
@@ -499,8 +520,8 @@
 				<div class={['flex flex-wrap items-center justify-between gap-x-6 gap-y-2', (judging || narrow) && 'mt-2']}>
 					{#if !params.has('request') || params.get('theme') === selected.id}
 						{@render requests({ theme: selected.id }, requestBlocked ? null : catalog.writable, info && total && !errorFor(selected.id) ? {
-							label: selected.name + ' · ' + (deck ? title + ' ' : '') + caption(stop), unfold: judging ? undefined : unfoldRequest,
-							basis: { picture: ['theme', deck, stop, info.generation, info.input].join(':'), canvas: info.canvas },
+							label: selected.name + ' · ' + (deck ? title + ' ' : '') + caption(stop) + specimenNote(selected), unfold: judging ? undefined : unfoldRequest,
+							basis: { picture: ['theme', deck, stop, info.generation, info.input, ...(!deck && languageOf(selected) === 'en' ? ['en'] : [])].join(':'), canvas: info.canvas },
 							stop, render: requestPreview
 						} : undefined)}
 					{:else}
@@ -522,14 +543,28 @@
 	{/if}
 {/snippet}
 
+{#snippet options()}
+	{#if !deck && !specShown}<SpecimenOptions lang={lang ?? ''} {height} {update} />{/if}
+{/snippet}
+
+{#snippet unreadSpec(className?: string)}
+	<LoadFailure inline class={className} message="테마의 값을 불러오지 못했습니다." retry={specs.retry} />
+{/snippet}
+
+{#snippet facts(theme: ThemeMeta)}
+	{@const { spec, failed } = specs.of(styleOf(theme))}
+	{#if failed}{@render unreadSpec('mb-2')}{/if}
+	<LayoutFacts {spec} other={rows.length === 2 ? specs.of(styleOf(theme === rows[0] ? rows[1] : rows[0])).spec : null} />
+{/snippet}
+
 {#snippet copyButton(theme: ThemeMeta)}
 	<Button variant="ghost" size="icon" class="[@media(hover:none)]:min-w-11" aria-label={theme.name + ' 에이전트용 주소 복사'} title={'theme:' + theme.id} onclick={() => copy(theme)}><AtSign /></Button>
 {/snippet}
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
-	<ThemeToolbar bind:height={toolbarHeight} bind:toolbarElement {selection} {themes} {directory} {decks} {duplicateDecks} {deck} set={params.get('set') ?? ''} {pair} {large} {total} {stop} {places}
+	<ThemeToolbar bind:height={toolbarHeight} bind:toolbarElement {selection} {themes} {directory} {decks} {duplicateDecks} {deck} set={params.get('set') ?? ''} {pair} {detail} {large} {total} {stop} {places}
 		usable={!deck && !!catalog?.deckWritable && decks.length > 0} canFind={themes.length > 1} {finding} bind:findButton
-		status={copied} {update} {choose} {jump} {close} {toggleFind} {copyButton} />
+		status={copied} {update} {choose} {jump} {close} {toggleFind} {copyButton} {options} />
 	{#if large && finding && themes.length > 1}
 		<div
 			bind:this={findBar}
@@ -541,7 +576,7 @@
 				onSelect={(id) => void findTheme(id)} onEscapeEmpty={() => void toggleFind()} />
 		</div>
 	{/if}
-	<div class="space-y-4 p-page">
+	<div class="space-y-4 p-page max-sm:space-y-3 max-sm:pt-2">
 	{#if !large && (themes.length > 1 || deck)}
 		<div class="flex flex-wrap items-center gap-2" data-theme-find>
 			{#snippet compareTarget()}
@@ -557,10 +592,13 @@
 			{:else}
 				{@render compareTarget()}
 			{/if}
+			{@render options()}
 		</div>
+	{:else if !large}
+		{@render options()}
 	{/if}
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
-	{#each errors.filter((entry) => !(large ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
+	{#each errors.filter((entry) => !(large || detail ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
 		<p data-theme-error={error.theme}>{error.theme} {error.message}</p>
 	{/each}
 	{#if catalog && themes.every((theme) => theme.id === 'default')}
@@ -592,6 +630,7 @@
 								{/if}
 							</div>
 						{/if}
+						<div class="xl:hidden empty:hidden">{@render options()}</div>
 						<ThemeTargetBar mode="enlarged" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
 							{applyBlockedReason} {applyBlockId}
@@ -599,6 +638,31 @@
 							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={useEnlarged} />
 						{@render sources(selected)}
 						{#if selected.reinterpret.length}<Reinterpretation theme={selected} />{/if}
+					</div>
+				{:else if detail}
+					<div class="min-w-0 space-y-4" data-detail={selected.id}>
+						<div class="flex flex-wrap items-center gap-2 [@media(hover:none)]:[&_[data-slot=button]]:min-h-11 [@media(hover:none)]:[&_[data-slot=button]]:min-w-11">
+							<h2 class="min-w-0 text-base font-semibold break-keep wrap-anywhere">{selected.name}</h2>
+							<span class="text-2xs text-muted-foreground">{statuses[selected.status]}</span>
+							{@render copyButton(selected)}
+							{@render use(selected)}
+							<div role="group" aria-label="상세 보기" class="ml-auto flex gap-1">
+								<ToggleButton pressed={!specShown} onclick={() => update({ spec: null })}>{deck ? '슬라이드' : '견본'}</ToggleButton>
+								<ToggleButton pressed={specShown} onclick={() => update({ spec: '1', theme: selected?.id ?? null })}>스펙</ToggleButton>
+							</div>
+						</div>
+						{#if errorFor(selected.id)}
+							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
+						{:else if specShown}
+							{@const css = styleOf(selected)}
+							{@const { spec, failed } = specs.of(css)}
+							{#if spec}<ThemeSpec theme={selected} {spec} />
+							{:else if failed}{@render unreadSpec()}
+							{:else}<p role="status">{css ? '테마의 값을 불러오고 있습니다.' : '이 테마는 지금 빌드에 들어 있지 않아 값을 읽을 수 없습니다.'}</p>{/if}
+						{:else}
+							<ThemeGallery theme={selected} {places} {total} {stop} {ratio} layouts={deck ? [] : SPECIMEN_LAYOUTS}
+								src={(index) => url(selected, 'thumbnails/' + index)} {check} {watchPicture} show={(index, id) => show(selected, index, id)} />
+						{/if}
 					</div>
 				{:else}
 					<div data-board class="min-w-0 space-y-3">
@@ -619,13 +683,13 @@
 							{#each rows as theme (theme.id)}
 								<ThemeRow {theme} chosen={theme === selected} comparing={theme === other} unsaved={theme === selected ? '' : unsavedState(session.editor(theme.id))} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
 									src={(index) => url(theme, 'thumbnails/' + index)} {check} {watchPicture}
-									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} {use} {sources} {copyButton} />
+									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} use={deck && using ? use : undefined} {sources} {copyButton} facts={pair ? facts : undefined} />
 								{#if narrow && theme === selected}<div class={['min-w-0', abreast && 'order-last col-span-full']}>{@render judge()}</div>{/if}
 							{/each}
 						</div>
 					</div>
 				{/if}
-				{#if large || !narrow}
+				{#if large || detail || !narrow}
 					<div class={['min-w-0', !narrow && 'docked']} bind:offsetHeight={dock}>{@render judge()}</div>
 				{/if}
 			</div>

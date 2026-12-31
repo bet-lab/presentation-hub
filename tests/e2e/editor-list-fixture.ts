@@ -35,8 +35,8 @@ export type Site = { url: string; root: string; git: ReturnType<typeof gitIn> };
 
 /** 덱을 넣기 전에 그때의 파일로 남긴 커밋이다. 글이 null이면 그 파일을 지운다. */
 type Past = { at: string; title: string; files: Record<string, string | null> };
-/** decks는 더 넣을 덱, files는 내용 폴더에서 시작하는 경로와 글, themes는 시험용 내용에서 가져올 테마, at은 덱을 넣은 커밋의 때다. */
-type More = { decks?: DeckJson[]; files?: Record<string, string>; themes?: string[]; past?: Past[]; at?: string };
+/** decks는 더 넣을 덱, files는 내용 폴더에서 시작하는 경로와 글이나 바이트, themes는 시험용 내용에서 가져올 테마, at은 덱을 넣은 커밋의 때다. */
+type More = { decks?: DeckJson[]; files?: Record<string, string | Buffer>; themes?: string[]; past?: Past[]; at?: string };
 export const test = base.extend<{ more: More; site: Site }>({
 	more: [{}, { option: true }],
 	site: async ({ browserName, more }, use) => {

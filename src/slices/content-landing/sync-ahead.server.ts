@@ -2,14 +2,14 @@
 import { readHead } from './checkout.server.ts';
 import { readTransferFiles } from './committed-files.server.ts';
 import { logTransfer, type SyncMedia, type SyncObject } from './sync-flow.server.ts';
-import { bindSync, tracking, type SyncSite, type SyncTarget } from './sync-refs.server.ts';
+import { bindSync, tracking, type SyncSite, type SyncTarget, type Tips } from './sync-refs.server.ts';
 import { connect } from './sync-remote.server.ts';
 
 /**
  * silent면 원격이 방금 답하지 않았다. media는 차례 안의 회차가 쓸 매체 통로다. missed는 그 통로가 미리 나르지 않은 매체를 만나 멈췄는지다.
  * 그때의 결과는 버리고, 차례를 비운 뒤 다시 나른다.
  */
-export type SyncAhead = { silent: boolean; media: SyncMedia; missed: () => boolean };
+export type SyncAhead = { tip?: string; unchanged?: string; silent: boolean; media: SyncMedia; missed: () => boolean };
 
 const notCarried = new Error('미리 나르지 않은 매체입니다.');
 type Direction = 'download' | 'upload';
@@ -55,18 +55,22 @@ async function objectsOf(site: SyncSite, media: SyncMedia, commit: string): Prom
  * 원격 설정, 추적 브랜치나 매체 정보가 잘못돼 여기서 멈춘 까닭은 큐 안의 회차가 판정한다. last는 회차가 더 다시 나르지 않을 때 참이다.
  */
 export async function goAhead(target: SyncTarget, media: SyncMedia, last: boolean): Promise<SyncAhead> {
+	let before: Tips;
 	let site: SyncSite;
 	let git: Awaited<ReturnType<typeof connect>>;
 	try {
 		site = await bindSync(target);
-		await tracking(site);
+		before = await tracking(site);
 		git = await connect(site);
 	} catch {
 		return { silent: false, ...through(media, [], last) };
 	}
-	let tip: string | null;
+	let tip: string | undefined;
+	let same: boolean;
 	try {
-		tip = await git.observe('main');
+		const tips = await git.tips();
+		tip = tips.get('main');
+		same = tips.size === before.size && [...tips].every(([key, value]) => before.get(key) === value);
 		if (tip) await git.take(tip);
 	} catch {
 		return { silent: true, ...through(media, [], last) };
@@ -76,7 +80,9 @@ export async function goAhead(target: SyncTarget, media: SyncMedia, last: boolea
 	let own: SyncObject[];
 	try {
 		incoming = await objectsOf(site, media, tip);
-		own = await objectsOf(site, media, (await readHead(site)).text);
+		const head = (await readHead(site)).text;
+		same &&= head === tip;
+		own = head === tip ? incoming : await objectsOf(site, media, head);
 	} catch {
 		return { silent: false, ...through(media, [], last) };
 	}
@@ -101,11 +107,11 @@ export async function goAhead(target: SyncTarget, media: SyncMedia, last: boolea
 		await media.upload(own);
 	} catch (error) {
 		const problem = media.problem(error);
-		if (problem === 'offline') return ended({ direction: 'upload', error });
+		if (problem === 'offline') return { ...ended({ direction: 'upload', error }), tip };
 		// 너무 큰 것만 남았으면 올리기는 연결하기 전에 멈춘다. 다른 허브가 그 매체를 뺐을 수 있으므로, 반영한 커밋으로 차례 안에서 다시 본다.
 		if (problem !== 'oversize') failure = { direction: 'upload', error };
 	}
 	// 두 커밋을 합친 커밋은 원격 main의 매체도 쓴다. 라이브가 더는 쓰지 않아 올릴 수 없는 매체가 여기 남아 있어도 회차를 막지 않는다.
 	const lost = await offer(incoming);
-	return ended(failure ?? lost);
+	return { ...ended(failure ?? lost), tip, ...(same && { unchanged: tip }) };
 }

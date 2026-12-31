@@ -25,9 +25,10 @@
 	const copy = copyable();
 	/** 손가락으로 누르는 화면에서는 단추를 44px로 키운다. */
 	const touch = '[@media(hover:none)]:min-h-11';
-	let { row, author, context, client, writable, canCreate, drafts, pictures, remove, close }: {
+	let { row, author, editor, context, client, writable, canCreate, drafts, pictures, remove, close }: {
 		row: RequestRow;
 		author: string;
+		editor?: string;
 		context: string;
 		client: RequestClient;
 		writable: boolean;
@@ -96,7 +97,10 @@
 			</h3>
 			{#if row.request}
 				<p class="mt-1 text-xs text-muted-foreground" aria-live="polite">
-					{context} · 요청자 {author} · {statusNames[row.request.status]} · <time datetime={row.request.at}>{requestDay(row.request.at)}</time>
+					{context}{#if !editor} · 요청자 {author}{/if} · {statusNames[row.request.status]} · <time class="whitespace-nowrap" datetime={row.request.at}>{requestDay(row.request.at)}</time>
+					{#if editor}
+						<span class="block">요청자 {author} · <span class="inline-block max-w-full align-top">마지막 수정 {editor}</span></span>
+					{/if}
 				</p>
 			{:else}
 				<p class="mt-1 text-xs text-muted-foreground">{context} · 요청자 {author}</p>

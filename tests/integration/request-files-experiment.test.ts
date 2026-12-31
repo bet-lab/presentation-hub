@@ -56,7 +56,7 @@ async function post({ writes }: Open, target: object, text = '키워 주세요')
 	return { status: response.status, body: await response.json() };
 }
 /** hub request reply 가 보내는 두 물음을 차례로 보낸다. 답이 없으면 hub request wait --take 처럼 진행 중으로 바꾼다 */
-async function reply({ writes, work }: Open, id: string, text?: string) {
+async function reply({ writes, work }: Open, id: string, text?: string, replace = false) {
 	const found = await commandCheckout(work, process.env);
 	if (!found?.checkout) throw new Error('작업 사본이 아니다');
 	const send = async (more: object, tag?: string) => writes.requestReply(new Request(origin + '/api/hub/request', {
@@ -66,7 +66,7 @@ async function reply({ writes, work }: Open, id: string, text?: string) {
 	}));
 	const read = await send({ action: 'read' });
 	expect(read.status).toBe(200);
-	const response = await send({ action: 'reply', ...(text === undefined ? { status: 'doing' } : { status: 'done', reply: text }) }, read.headers.get('etag') ?? '');
+	const response = await send({ action: 'reply', ...(replace && { replace }), ...(text === undefined ? { status: 'doing' } : { status: 'done', reply: text }) }, read.headers.get('etag') ?? '');
 	return { status: response.status, body: await response.json() };
 }
 /** 최근 커밋부터 제목과 바뀐 파일 */
@@ -205,7 +205,9 @@ it('실험의 답은 자동 저장처럼 내용 전체를 검사하지 않고 �
 	const open = await openChanges();
 	const { body: { id } } = await post(open, { segment: 'a' });
 	for (const text of ['키웠습니다', '더 키웠습니다']) {
-		expect(await reply(open, id, text)).toMatchObject({ status: 200, body: { request: { status: 'done', reply: text } } });
+		const replacing = text === '더 키웠습니다';
+		if (replacing) expect(await reply(open, id, text)).toMatchObject({ status: 409 });
+		expect(await reply(open, id, text, replacing)).toMatchObject({ status: 200, body: { request: { status: 'done', reply: text } } });
 		expect(await commits(open, 1)).toEqual([{ title: `요청 상태와 답 저장 ${id}`, files: [`decks/book/requests/${id}.json`] }]);
 		expect(await open.requests()).toMatchObject([{ id, status: 'done', reply: text }]);
 		expect(await open.trial('status', '--porcelain')).toBe('');

@@ -344,7 +344,6 @@ it.each(['sha1', 'sha256'] as const)('%s 고정 뒤 실험이 이동해도 검�
 	await barrier.started(builds + 1);
 	await putDeck(draft, 'book', book('늦은 변경'));
 	const late = await commit(draft);
-	const stale = save(hub, tag);
 	expect(await head()).toBe(initial);
 	expect(await list(hub)).toEqual(before);
 	await barrier.open();
@@ -358,7 +357,7 @@ it.each(['sha1', 'sha256'] as const)('%s 고정 뒤 실험이 이동해도 검�
 	expect(parents).toEqual(format === 'sha1' ? [now, initial, expected] : [expected, initial]);
 	// 직접 만든 작업 사본은 허브가 맞추지 않고 할 일만 알린다.
 	expect(landed.output.includes('직접 만든 사본은 main 합치기')).toBe(format === 'sha1');
-	expect((await stale).status).toBe(412);
+	expect((await save(hub, tag)).status).toBe(412);
 	expect((await git('rev-parse', branch)).trim()).toBe(late);
 	expect(shown(await readFile(join(root, deck), 'utf8'))).toEqual(JSON.parse(book('검사한 판')));
 	expect(await readFile(join(draft, deck), 'utf8')).toBe(book('늦은 변경'));
@@ -376,6 +375,32 @@ it.each(['sha1', 'sha256'] as const)('%s 고정 뒤 실험이 이동해도 검�
 		expect(res.status).toBe(200);
 		expect(await res.text()).toContain('/g/' + after.generation + '/');
 	}
+});
+
+it('실험 빌드를 멈춘 사이 저장이 끝나고 새 부모 위에서만 게시한다', { timeout: 120_000 }, async () => {
+	const { start, draft, git, head } = await setup();
+	await putDeck(draft, 'book', book('실험'));
+	const source = await commit(draft);
+	const barrier = await builderBarrier();
+	cleanup.push(barrier.cleanup);
+	const hub = await start(barrier);
+	await list(hub);
+	const tag = await etag(hub);
+	const builds = await barrier.starts();
+	await barrier.hold();
+	const landing = post(hub, { branch });
+	await barrier.started(builds + 1);
+	const saving = save(hub, tag);
+	await barrier.started(builds + 2);
+	await barrier.release(builds + 2);
+	expect((await saving).status, hub.output()).toBe(204);
+	const saved = await head();
+	await barrier.open();
+	expect((await landing).status, hub.output()).toBe(200);
+	expect((await git('log', '-1', '--format=%P')).trim()).toBe(saved + ' ' + source);
+	expect(await git('show', 'HEAD:' + file)).toBe(title('저장'));
+	expect(shown(await git('show', 'HEAD:' + deck))).toEqual(JSON.parse(book('실험')));
+	expect(await barrier.starts()).toBe(builds + 3);
 });
 
 it('저장을 검사하는 동안 들어온 직접 만든 브랜치는 저장 커밋 위에 두 부모를 유지해 합친다', { timeout: 120_000 }, async () => {

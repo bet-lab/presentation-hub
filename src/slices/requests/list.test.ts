@@ -112,6 +112,8 @@ it('비슬라이드의 실제 장면이나 쪽을 열되 그림 파일 주소 �
 	const samples: [RequestTargetJson, string][] = [
 		[{ scene: 'chart', focus: { ...focus, picture: 'scene:ink:1280/800:1:abc' } }, 'theme=ink&ratio=16%3A10&progress=0.6&solo=1'],
 		[{ theme: 'ink', focus: { ...focus, picture: 'theme:slides:12:abc:def' } }, 'large=1&stop=12&deck=slides'],
+		[{ theme: 'ink', focus: { ...focus, picture: 'theme::11:abc:def:en' } }, 'large=1&stop=11&lang=en&height=800'],
+		[{ theme: 'ink', focus: { ...focus, canvas: { w: 1280, h: 720 }, picture: 'theme::11:abc:def' } }, 'large=1&stop=11&lang=ko&'],
 		[{ item: 'deck-cellular', focus: { ...focus, picture: 'page:4:/image.png' } }, 'sheet=4'],
 		[{ item: 'asset-picture', focus: { ...focus, picture: 'capture:7:/original.png' } }, 'capture=7']
 	];
@@ -185,6 +187,18 @@ it('옛 요청은 출처를 유지하며 이름이 맞으면 내 새 답·미완
 	expect(received.legacyMatch).toBe(true);
 	expect(requestView(list, '?requester=me&status=done&deckFilter=id:mine', fresh, { viewer }).legacyMatch).toBe(false);
 	expect(requestView(list, '?requester=id:one&status=all', fresh, { viewer }).groups[0][1]).toEqual([mine]);
+});
+
+it('마지막 수정자도 동명 계정이면 요청자와 같은 순번으로 구별하고, 고치기만 한 사람은 요청자 목록에 넣지 않는다', () => {
+	const edited = { ...answered('edited'), lastEditor: other };
+	const view = requestView([edited], '?status=all', new Set(), { viewer: null });
+	expect(view.author(edited)).toBe('지민 · 1');
+	expect(view.editor(edited)).toBe('지민 · 2');
+	expect([...view.requesters.keys()]).not.toContain('id:' + other.id);
+	expect(requestView([edited], '', new Set(), { viewer: other }).editor(edited)).toBe('나 (지민 · 2)');
+	const here = { ...edited, lastEditor: { id: 'local', name: '이 기기' } };
+	expect(view.editor(here)).toBe('이 기기');
+	expect(view.editor(answered('mine'))).toBeUndefined();
 });
 
 it('옛 이름 하나로 두 출처만 찾고, 접속자를 몰라도 같은 주소에서 실명을 노출하지 않는다', () => {

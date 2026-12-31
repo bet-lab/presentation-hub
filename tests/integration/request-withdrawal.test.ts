@@ -164,7 +164,7 @@ describe('요청 거두기와 다시 열기', { timeout: 150_000 }, () => {
 
 		// 남이 받은 요청을 또 받지 않고, 먼저 온 답을 지우며 받지도 않는다
 		expect(await reply(1, '--status', 'doing')).toContain('이미 진행 중인 요청이라');
-		await reply(0, '--reply', '맞췄습니다.');
+		await reply(0, '--revision', doing.headers.get('etag')!.slice(1, -1), '--reply', '맞췄습니다.');
 		const answered = await (await fetch(hub.url + path)).text();
 		expect(await reply(1, '--status', 'doing')).toContain('이미 답한 요청이라');
 		expect(await (await fetch(hub.url + path)).text()).toBe(answered);
@@ -248,7 +248,7 @@ describe('요청 거두기와 다시 열기', { timeout: 150_000 }, () => {
 		const line = (await cli(hub, repo.root, 0, 'request', 'list')).split('\n').find((text) => text.startsWith(pin.id));
 		expect(line).toMatch(/ · 다시 열림 · book · /);
 		expect(line?.endsWith(' · ' + kept)).toBe(true);
-		await cli(hub, repo.root, 0, 'request', 'reply', 'book', pin.id, '--reply', '마저 줄였습니다.');
+		await cli(hub, repo.root, 0, 'request', 'reply', 'book', pin.id, '--revision', etag(await pin.raw()).slice(1, -1), '--reply', '마저 줄였습니다.');
 		expect(JSON.parse(await pin.raw())).toEqual({ ...reopened, status: 'done', reply: '마저 줄였습니다.' });
 
 		// 빈 글이나 다른 상태로는 잇지 않는다.

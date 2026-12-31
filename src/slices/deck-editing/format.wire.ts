@@ -198,6 +198,11 @@ export function replaceSegmentProps(deck: DeckJson, segment: number, next: { pro
 	if (!Number.isInteger(segment) || segment < 0 || segment >= deck.segments.length) {
 		throw new RangeError(`구간 번호가 덱 밖이다: ${segment}`);
 	}
+	return { ...deck, segments: deck.segments.map((s, i) => i === segment ? withSegmentProps(s, next) : s) };
+}
+
+/** 여러 장을 옮길 때 구간마다 덱 전체를 복사하지 않는다. */
+export function withSegmentProps(segment: SegmentJson, next: { props: JsonValue; sceneVersion: number }): SegmentJson {
 	const props = next.props;
 	if (!isJsonObject(props)) throw new TypeError('props 는 JSON 객체다');
 	// 덱을 읽는 경계와 같게 칸마다 본다
@@ -210,8 +215,5 @@ export function replaceSegmentProps(deck: DeckJson, segment: number, next: { pro
 	if (!Number.isSafeInteger(next.sceneVersion) || next.sceneVersion < 1) {
 		throw new RangeError(`sceneVersion 은 1 이상의 정수다: ${next.sceneVersion}`);
 	}
-	return {
-		...deck,
-		segments: deck.segments.map((s, i) => (i === segment ? { ...s, sceneVersion: next.sceneVersion, props } : s))
-	};
+	return { ...segment, sceneVersion: next.sceneVersion, props };
 }

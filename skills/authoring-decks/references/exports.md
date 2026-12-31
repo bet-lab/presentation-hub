@@ -22,10 +22,10 @@ Capture only after readiness resolves. Use integers from zero through `count - 1
 
 To build new candidates from a reference set, follow `presentation-hub-absorbing-themes`. At `/w/<name>/themes` in a workspace, choose a deck and a stop and view two candidates side by side. That choice lives only in the address. After landing, open the same stop at `/themes` in live and copy `theme:<id>` for each candidate.
 
-The base path is a content deck, `/decks/<deck-id>`, or the hub's built-in specimen, `/themes/specimen`. For a workspace, prefix it with `/w/<name>`. The specimen has six segments and eight stops made from default scenes. It adds no deck to the content folder. `/decks/specimen` means only a content deck of that name.
+The base path is a content deck, `/decks/<deck-id>`, or the hub's built-in specimen, `/themes/specimen`. For a workspace, prefix it with `/w/<name>`. The specimen has eleven segments and fourteen stops made from default scenes. It adds no deck to the content folder. `/decks/specimen` means only a content deck of that name.
 
 1. Append `/stops` to the base path and read `title`, `canvas`, `stops`, `generation` and `input`. `stops` is a count.
-2. Append `?theme=<theme-id>&generation=<generation>&comparison=<input>` to `/capture` or `/thumbnails/<number>`, using the values you received. To switch candidates, change only `theme`. The specimen's default height is 720. To view it at 1280 × 800, add `height=800` to all three addresses.
+2. Append `?theme=<theme-id>&generation=<generation>&comparison=<input>` to `/capture` or `/thumbnails/<number>`, using the values you received. To switch candidates, change only `theme`. The specimen's default height is 720. To view it at 1280 × 800, add `height=800` to all three addresses. Its text is Korean unless you add `lang=en`; the stops and the comparison value are the same in both languages.
 3. A 409 means the deck or the generation changed. Discard the earlier pictures and start again from `/stops`. Without `generation` and `comparison`, each request reads the current version.
 
 To see how a past version of a content deck looks with today's scenes and theme, add `at=<commit>` to all three addresses. Take the full commit name from `/api/decks/<id>/history`, or `/api/w/<name>/decks/<id>/history` in a workspace. In a checkout, `hub deck history <id> --json` prints the same list from its own `HEAD`. `/stops` lists in `dropped` the ids of segments that today's scenes cannot read. Stop numbers count the segments that remain.

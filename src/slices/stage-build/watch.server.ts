@@ -7,6 +7,7 @@ import { pathScopeOf, realOrSame } from './path-scope.server.ts';
 import {
 	buildEventOf,
 	type BuildEventJson,
+	type BuildJson,
 	type BuildRequestJson,
 	type BuiltGenerationJson,
 	type FontNoticeFolderJson,
@@ -32,6 +33,8 @@ import { DEFAULT_WATCH_MODE, watchTree, type TreeWatch, type WatchMode } from '.
 const SETTLE_MS = 150;
 /** 빌더 프로세스의 제한 시간 */
 const BUILD_TIMEOUT_MS = 120_000;
+/** 기기 탓으로 끊긴 빌드를 다시 시작하기까지. 잇달아 끊기면 다음 값으로 넘어가고 마지막 값에 머문다 */
+const RETRY_MS: readonly number[] = [10_000, 30_000, 60_000, 300_000];
 
 /**
  * 감시가 받은 변화 하나. path 는 감시를 건 폴더(허브의 src/, 내용 뿌리) 기준의 상대 경로이고, 이름 없이 온 알림은 null 이다.
@@ -76,6 +79,8 @@ type Options = {
 	onChange?(change: WatchChangeJson, affects: (source: SourceUse) => boolean): void;
 	/** 감시의 방식. 없으면 이 기기의 것(tree-watch.server.ts)이다. 시험이 다른 기기의 길을 볼 때 고른다. 서버는 쓰지 않는다 */
 	watchMode?: WatchMode | undefined;
+	/** 끊긴 빌드를 다시 시작하기까지. 시험만 짧게 준다 */
+	retryMs?: readonly number[] | undefined;
 };
 
 export function createGenerations(o: Options, startBlocked = false) {
@@ -106,6 +111,10 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 	let pendingHub = false;
 	let confirmAdopted = false;
 	let cleanup: Promise<void> | undefined;
+	const retryMs = o.retryMs ?? RETRY_MS;
+	/** 기기 탓으로 잇달아 끊긴 횟수 */
+	let interruptions = 0;
+	let retry: ReturnType<typeof setTimeout> | undefined;
 	const stop = new AbortController();
 
 	// 같은 빌드의 원본 상태와 의존 표를 한 번에 교체한다. 실패 뒤 복구 알림에도 직전 표가 필요하다.
@@ -122,7 +131,18 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		pinned.changed();
 	};
 
+	// 제한 시간이나 자원 때문에 끊긴 빌드는 파일이 바뀌지 않아도 다시 한다. 내용을 거절한 빌드는 고칠 때까지 기다린다.
+	const retryInterrupted = (reply: BuildJson) => {
+		if (reply.ok || !reply.interrupted) {
+			interruptions = 0;
+			return;
+		}
+		retry = setTimeout(() => queue.changed(), retryMs[Math.min(interruptions, retryMs.length - 1)]);
+		interruptions += 1;
+	};
+
 	const buildOnce = async (): Promise<void> => withGenerationJob(request.cacheDir, async () => {
+		clearTimeout(retry);
 		if (paused) {
 			pendingContent = true;
 			return;
@@ -151,6 +171,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 			pendingHub ||= buildingHub;
 			return;
 		}
+		retryInterrupted(reply);
 		const event = buildEventOf(reply);
 		if (reply.ok) {
 			await rememberGeneration(request.cacheDir, request.contentRoot, reply.manifest.id);
@@ -328,6 +349,7 @@ export function createGenerationWatch(o: Options, startBlocked = false) {
 		close: async () => {
 			closed = true;
 			changes = undefined;
+			clearTimeout(retry);
 			stopWatching();
 			// 도는 빌더는 끝내고, 그 프로세스가 끝날 때까지 기다린다
 			stop.abort();

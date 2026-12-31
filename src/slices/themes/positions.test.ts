@@ -10,10 +10,10 @@ import {
 	optionLabel,
 	positionPrimary,
 	slidePlaces,
-	SPECIMEN_LABELS,
 	stopForSlideKey
 } from './positions.client.ts';
-import { specimenDeck } from './specimen.values.ts';
+import { specimenDeck, specimenPictures } from './specimen.values.ts';
+import { SPECIMEN_LAYOUTS } from './specimen-layouts.values.ts';
 
 // 공개 예제(examples/content/decks/pages/deck.json)와 같은 9장·11장면 분포(3번 슬라이드에 기본 장면 + 멈춤점 2개 = 3장면)
 const PAGES_COUNTS = [1, 1, 3, 1, 1, 1, 1, 1, 1];
@@ -57,26 +57,24 @@ it('총 장면 수(11)가 같고 슬라이드별 분포만 달라지면 각 정�
 	expect(columnLabel(moved[4], 4, 11)).toBe('슬라이드 5 · 장면 1/3');
 });
 
-it('내장 견본 덱의 자리 표는 specimen.values.ts 의 실제 장면 수 분포와 같은 경로를 쓰고 표지 등 이름을 유지한다', () => {
-	const parsed: { segments: { beats: unknown[] }[] } = JSON.parse(specimenDeck(720, 'media:' + 'a'.repeat(64)).text);
+it('내장 견본 덱의 자리 표는 specimen.values.ts 의 실제 장면 수 분포와 같은 경로를 쓰고 레이아웃 이름을 붙인다', () => {
+	const parsed: { segments: { beats: unknown[] }[] } = JSON.parse(specimenDeck(720, specimenPictures, 'ko').text);
 	const counts = parsed.segments.map((segment) => segment.beats.length + 1);
-	const expectedTotal = counts.reduce((sum, count) => sum + count, 0);
-	expect(counts).toEqual([1, 1, 1, 1, 1, 3]);
-	expect(SPECIMEN_LABELS).toHaveLength(parsed.segments.length);
-
-	const places = slidePlaces(counts, expectedTotal, SPECIMEN_LABELS);
-	expect(places).not.toBeNull();
+	expect(counts).toEqual([1, 1, 1, 1, 1, 3, 1, 1, 1, 1, 2]);
+	const names = SPECIMEN_LAYOUTS.map(({ name }) => name);
+	const places = slidePlaces(counts, 14, names);
+	expect(places).toHaveLength(14);
 	if (!places) return;
-	expect(places).toHaveLength(8);
-	expect(places[0]).toMatchObject({ slide: 1, totalSlides: 6, scene: 1, sceneCount: 1, label: '표지', stop: 1, totalStops: 8 });
-	expect(places[5]).toMatchObject({ slide: 6, totalSlides: 6, scene: 1, sceneCount: 3, label: '도형', stop: 6, totalStops: 8 });
-	expect(places[7]).toMatchObject({ slide: 6, totalSlides: 6, scene: 3, sceneCount: 3, label: '도형', stop: 8, totalStops: 8 });
-	expect(columnLabel(places[0], 0, 8)).toBe('슬라이드 1 · 표지');
-	expect(columnLabel(places[5], 5, 8)).toBe('슬라이드 6 · 장면 1/3');
+	expect(places[0]).toMatchObject({ slide: 1, totalSlides: 11, scene: 1, sceneCount: 1, label: '표지', stop: 1, totalStops: 14 });
+	expect(places[7]).toMatchObject({ slide: 6, totalSlides: 11, scene: 3, sceneCount: 3, label: '도형 배치', stop: 8, totalStops: 14 });
+	expect(columnLabel(places[0], 0, 14)).toBe('슬라이드 1 · 표지');
+	expect(optionLabel(places[1], 1, 14)).toBe('두 단 · 슬라이드 2 / 11');
+	// 화면마다 이름과 장면 번호를 함께 적어 같은 슬라이드의 멈춤점을 가린다.
+	expect(columnLabel(places[5], 5, 14)).toBe('도형 배치 · 장면 1/3');
+	expect(optionLabel(places[6], 6, 14)).toBe('도형 배치 · 슬라이드 6 / 11 · 장면 2 / 3');
 
-	// 슬라이드 수가 라벨 표와 달라지면 어긋난 이름을 붙이지 않고 번호만 유지한다.
-	const altered = slidePlaces([1, 1, 1, 1, 4], 8, SPECIMEN_LABELS);
-	expect(altered).not.toBeNull();
+	// 슬라이드 수가 이름표와 달라지면 어긋난 이름을 붙이지 않고 번호만 유지한다.
+	const altered = slidePlaces([1, 1, 1, 1, 4], 8, names);
 	expect(altered?.[0].label).toBeUndefined();
 	expect(columnLabel(altered?.[0] ?? null, 0, 8)).toBe('슬라이드 1 · 장면 1/1');
 });

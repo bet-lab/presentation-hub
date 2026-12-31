@@ -179,7 +179,7 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 		expect(await git('status', '--porcelain')).toBe('');
 	});
 
-	it('반영 검사 도중에 들어온 첫 저장은 방금 생긴 파일을 덮지 않는다', async () => {
+	it.each(['검사 중', '반영 뒤'])('%s 첫 저장과 반영이 서로 먼저 만든 파일을 덮지 않는다', async (when) => {
 		const repo = await fixture();
 		const draft = join(repo.dir, 'draft');
 		await repo.git('worktree', 'add', '-qb', 'branch', draft);
@@ -194,10 +194,23 @@ describe('테마의 조건부 저장', { timeout: 120_000 }, () => {
 		await barrier.hold();
 		const landing = post(hub, 'land', { branch: 'branch' });
 		await barrier.started(builds + 1);
-		const late = save(hub, path, tag, { status: 'adopted' });
+		const store = () => save(hub, path, tag, { marks: { note: '저장' } });
+		if (when === '검사 중') {
+			const saving = store();
+			await barrier.started(builds + 2);
+			await barrier.release(builds + 2);
+			expect((await saving).status, hub.output()).toBe(204);
+			const saved = await repo.head();
+			await barrier.open();
+			expect((await landing).status, hub.output()).toBe(409);
+			expect(await repo.head()).toBe(saved);
+			expect((await get(hub, path)).value).toMatchObject({ marks: { note: '저장' } });
+			expect(await repo.git('status', '--porcelain')).toBe('');
+			return;
+		}
 		await barrier.open();
 		expect((await landing).status, hub.output()).toBe(200);
-		expect((await late).status).toBe(412);
+		expect((await store()).status).toBe(412);
 		expect((await get(hub, path)).value).toEqual(added);
 		expect(await repo.head()).toBe((await gitIn(draft)('rev-parse', 'HEAD')).trim());
 	});

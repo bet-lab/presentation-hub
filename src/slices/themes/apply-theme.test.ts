@@ -47,7 +47,7 @@ async function screen(answer: Promise<Response>) {
 	const idle = { base: null, remote: null, draft: null, editable: false, saving: false, saved: false, failure: '', readError: '' };
 	const { target, close } = showThemes({
 		eventsUrl: '/events', query: '?deck=rules&theme=paper', move: async (search) => { moves.push(search); }, refresh: nothing, pending: false,
-		generation: { id: 'one', scenes: [], themeErrors: [] },
+		generation: { id: 'one', scenes: [], themeErrors: [], themeStyles: {} },
 		openEditor: () => ({ ...idle, change: vi.fn(), discard: vi.fn(), refresh: nothing, reload: nothing, submit: nothing }),
 		keepDrafts: vi.fn(), openEvents: () => Object.assign(new EventTarget(), { readyState: 1, close() {} }),
 		watchPicture: () => () => {}, format: () => null, readDirectory: () => null

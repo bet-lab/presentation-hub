@@ -1,5 +1,6 @@
 /** 다른 곳의 편집을 얹은 편집 탭. 얹은 뒤에 되돌리기가 그 편집을 지우거나, 보던 구간과 하던 일을 놓치는지 확인한다. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as merging from './deck-merge.client.ts';
 import type { EditorPosition, Peek } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
@@ -86,6 +87,25 @@ async function tab(names: string | DeckJson = 'abcd', position: EditorPosition |
 }
 
 describe('다른 곳의 편집을 얹은 탭', () => {
+	it.each(['일반 편집', '지난 판 복원', '복원 취소'])('%s 뒤 두 번 합쳐도 바로 되돌릴 칸까지만 계산한다', async (mode) => {
+		const t = await tab();
+		if (mode !== '일반 편집') {
+			const op = { kind: 'restoreDeck', deck: deck('Abcd') } as const;
+			expect(t.restore(op)).toBe(true);
+			if (mode === '복원 취소') expect(t.takeBack(op)).toBe(true);
+		}
+		for (let i = 0; i < 200; i++) expect(t.write('b', String(i))).toBe(true);
+		const merge = vi.spyOn(merging, 'mergeDecks');
+		for (const [letters, tag] of [['abCd', 'b'], ['abCD', 'c']]) {
+			merge.mockClear();
+			await t.outside(deck(letters), tag);
+			expect(merge).toHaveBeenCalledTimes(2);
+		}
+		expect(t.step('undo')).toBe(true);
+		expect(t.titles).toBe((mode === '지난 판 복원' ? 'A' : 'a') + '198CD');
+		expect(t.kept).toHaveBeenCalledTimes(mode === '복원 취소' ? 1 : 0);
+	});
+
 	it('보던 구간에 닿지 않은 편집이면 무대와 걸어 본 값, 고른 구간을 건드리지 않고 담았다고 알린다', async () => {
 		const t = await tab();
 		t.connect();
@@ -157,10 +177,65 @@ describe('다른 곳의 편집을 얹은 탭', () => {
 		t.write('b', '나');
 		await t.outside(deck('Abcd'), 'c');
 		expect(t.titles).toBe('A나cd');
-		expect(t.kept).toHaveBeenCalledOnce();
+		expect(t.kept).not.toHaveBeenCalled();
 		expect(t.step('undo')).toBe(true);
+		expect(t.kept).toHaveBeenCalledOnce();
 		expect(t.titles).toBe('Abcd');
 		expect(t.step('undo')).toBe(false);
+	});
+
+	it('복원보다 뒤에 한 편집에서 이력이 끊기면 더 먼 복원의 알림도 걷는다', async () => {
+		const t = await tab();
+		expect(t.restore({ kind: 'restoreDeck', deck: deck('Abcd') })).toBe(true);
+		t.write('b', '나');
+		await t.save('b');
+		t.write('c', '다');
+		await t.outside(titled('A외cd'), 'c');
+		expect(t.kept).not.toHaveBeenCalled();
+		expect(t.step('undo')).toBe(true);
+		expect(t.kept).toHaveBeenCalledOnce();
+		expect(t.titles).toBe('A외cd');
+		expect(t.state.canUndo).toBe(false);
+	});
+
+	it('바깥이 같은 장을 다시 원래대로 고쳐도 첫 합치기 때 끊긴 칸은 되살리지 않는다', async () => {
+		const t = await tab();
+		t.write('a', '가');
+		t.write('a', 'a');
+		t.write('b', '나');
+		t.write('c', '다');
+		await t.outside(deck('Abcd'), 'b');
+		await t.outside(deck('abcD'), 'c');
+		expect(t.step('undo')).toBe(true);
+		expect(t.step('undo')).toBe(true);
+		expect(t.titles).toBe('abcD');
+		expect(t.state.canUndo).toBe(false);
+	});
+
+	it('바깥도 똑같이 고쳐 복원할 칸이 빠지면 그 알림만 한 번 걷는다', async () => {
+		const t = await tab();
+		expect(t.restore({ kind: 'restoreDeck', deck: deck('Abcd') })).toBe(true);
+		t.write('b', '나');
+		await t.outside(deck('Abcd'), 'b');
+		await t.outside(deck('AbcD'), 'c');
+		expect(t.kept).not.toHaveBeenCalled();
+		expect(t.step('undo')).toBe(true);
+		expect(t.kept).toHaveBeenCalledOnce();
+		expect(t.titles).toBe('AbcD');
+		expect(t.state.canUndo).toBe(false);
+	});
+
+	it('복원한 칸이 빠진 것을 알기 전에 이력을 새로 시작해도 그 알림을 걷는다', async () => {
+		const t = await tab();
+		expect(t.restore({ kind: 'restoreDeck', deck: deck('Abcd') })).toBe(true);
+		t.write('b', '나');
+		await t.outside(deck('Abcd'), 'b');
+		await t.save('c');
+		expect(t.kept).not.toHaveBeenCalled();
+		await t.outside(deck('A나cD'), 'd');
+		expect(t.titles).toBe('A나cD');
+		expect(t.state.canUndo).toBe(false);
+		expect(t.kept).toHaveBeenCalledOnce();
 	});
 
 	it('바깥도 똑같이 고쳤으면 아무것도 바꾸지 않게 된 칸을 빼 되돌리기가 막히지 않는다', async () => {

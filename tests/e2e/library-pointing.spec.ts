@@ -142,6 +142,25 @@ test('공용 컴포넌트의 SVG 막대와 테마의 실제 표지 글을 서로
 	await expect(staleMark).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('영어 16:10 견본에 남긴 요청을 요청 화면에서 다시 열면 같은 견본에 표시가 남는다', async ({ page, library }) => {
+	const { url, root } = await experiment(await library.start(), library.repo, 'specimens');
+	await page.goto(url + '/themes?large=1&stop=11&lang=en&height=800&theme=' + PAPER);
+	await page.locator('[data-point-request]').click(ready);
+	await pickObject(page, '.ph-stage:not([inert]) h2', 'Rows and dots');
+	await field(page).press('End');
+	await page.keyboard.insertText(' 제목을 줄여 줘.');
+	const left = await saved(page, root);
+	expect(left).toMatchObject({ target: { theme: PAPER, focus: { picture: expect.stringMatching(/^theme::11:.*:en$/), canvas: { w: 1280, h: 800 } } } });
+	await page.goto(url + '/requests?request=' + left.id);
+	const link = page.getByRole('region', { name: '요청 내용' }).locator('a[href*="mark=1"]').first();
+	await expect(link).toHaveAttribute('href', /stop=11&lang=en&height=800/, ready);
+	await link.click();
+	const board = page.locator('[data-request-picture]');
+	await expect(board.locator('[data-picture-mark="1"]')).toBeVisible(ready);
+	await expect(board.frameLocator('iframe').locator('.ph-stage:not([inert]) h2')).toHaveText('Rows and dots');
+	await expect(page.getByRole('dialog')).not.toContainText('표시했던 그림과 현재 그림이 다릅니다.');
+});
+
 test('낮은 데스크톱 격자에서 가리켜 저장한 요청과 복사 단추를 함께 보여 준다', async ({ page, library }) => {
 	await page.setViewportSize({ width: 1366, height: 650 });
 	const { url, root } = await experiment(await library.start(), library.repo, 'point-grid');

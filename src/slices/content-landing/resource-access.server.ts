@@ -30,7 +30,7 @@ type Service = {
 	/** 라이브에 검토할 변경이나 중단 기록이 없다고 마지막 대조가 확인했다. */
 	clean(): boolean;
 	byName?: ExperimentOwner['byName'];
-	authorize(apply: Turn): Promise<Response>;
+	authorize(apply: Turn, liveDeck: boolean): Promise<Response>;
 	validate: ValidateWrite;
 	complete(before: string, report: WriteReport, name?: string): Response;
 };
@@ -196,13 +196,13 @@ export function createResourceAccess(o: Service) {
 		const entry = { resources };
 		if (name === undefined) saving.add(entry);
 		try {
-			return await save(name, apply, files);
+			return await save(name, resources, apply, files);
 		} finally {
 			saving.delete(entry);
 		}
 	}
 
-	async function save(name: string | undefined, apply: (site: Site) => Promise<Response>, files?: FilesTurn) {
+	async function save(name: string | undefined, resources: readonly string[], apply: (site: Site) => Promise<Response>, files?: FilesTurn) {
 		if (await o.openingWriter === undefined) return unavailable();
 		return o.authorize(async (tx, live) => {
 			const current = await lap('recover', () => tx.recover());
@@ -221,7 +221,7 @@ export function createResourceAccess(o: Service) {
 			const recovered = await lap('recover', () => experiment.recover());
 			if (recovered.problem) return paused();
 			return apply({ writer: tree, tx: experiment, head: recovered.head });
-		});
+		}, name === undefined && resources.some((path) => path.startsWith('decks/')));
 	}
 
 	/**

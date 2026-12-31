@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
+import { acceptedTypes, FORMAT_HEAD_BYTES, readFormat } from './media-format.wire.ts';
 import { MediaType, UnsupportedFormat } from './media-hash.values.ts';
 
 // 형식마다 실제 인코더가 쓰는 머리의 꼴을 손으로 짓는다(ffmpeg 가 낸 파일의 앞부분과 같은 꼴이다)
@@ -100,6 +100,14 @@ describe('readFormat', () => {
 		long.set(ftyp('isom', 'isom', 'mp41'));
 		expect(typeOf(long.subarray(0, FORMAT_HEAD_BYTES))).toBe('video/mp4');
 		expect(typeOf(long)).toBe('video/mp4');
+	});
+
+	it('화면이 받는 형식의 목록은 머리에서 읽는 형식 전부와 같다', () => {
+		const heads = [
+			bytes([0x89], 'PNG', [0x0d, 0x0a, 0x1a, 0x0a]), bytes([0xff, 0xd8, 0xff, 0xe0]), bytes('RIFF', [0, 0, 0, 0], 'WEBP'), ftyp('avif', 'avif'),
+			bytes('GIF89a'), utf8('<svg/>'), ftyp('mp42', 'mp42'), ebml('webm'), ftyp('qt  ', 'qt  ')
+		];
+		expect(acceptedTypes).toEqual(heads.map(typeOf));
 	});
 
 	it('읽은 형식은 받는 형식의 값 그대로다', () => {

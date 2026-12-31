@@ -79,6 +79,7 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 	let document: string | null = null;
 	let page: Document | null = null;
 	let seq = 0;
+	let migration: { seq: number; resolve(value: unknown): void } | null = null;
 	let load = 0;
 	let result: PreviewResultJson | null = null;
 	let batch = 0;
@@ -147,6 +148,7 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		// 편집 이력의 덱은 불변이다. 같은 판에서 눈금만 바뀌면 전체 덱을 다시 보내지 않는다.
 		const input = loaded === deck ? undefined : inputOf(deck);
 		if (input) {
+			migration?.resolve(null);
 			loaded = deck;
 			load = next;
 		}
@@ -177,8 +179,16 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 	/** 현재 창·문서·세대·덱·그림이 맞는 답 하나와 그 뒤의 더 새 배치만 반영한다. */
 	const onMessage = (event: MessageEvent<unknown>): void => {
 		if (closed || event.origin !== origin || !event.source || event.source !== frame.contentWindow ||
-			!page || page !== frame.contentDocument || !selected || !seq) return;
-		const reply = readPreviewReply(event.data);
+			!page || page !== frame.contentDocument || !selected) return;
+		const data = event.data;
+		if (migration && typeof data === 'object' && data && 'type' in data && data.type === 'preview-migrated' &&
+			'seq' in data && data.seq === migration.seq && 'document' in data && data.document === document &&
+			'load' in data && data.load === load && 'rows' in data) {
+			migration.resolve(data.rows);
+			return;
+		}
+		if (!seq) return;
+		const reply = readPreviewReply(data);
 		if (!reply || reply.generation !== id) return;
 		// 무대는 걸지 못한 값이 달라질 때만 알린다. 그사이 새 그림을 청했어도 같은 문서의 마지막 답이 지금 상태다
 		if (reply.type === 'values-missing') {
@@ -235,6 +245,27 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 	host.addEventListener('message', onMessage);
 	frame.addEventListener('load', onLoad);
 	return {
+		async migrate(deck: DeckJson, ids: string[]): Promise<unknown> {
+			const child = frame.contentWindow;
+			if (closed || !child || !document || page !== frame.contentDocument || committed?.deck !== deck) return null;
+			// 파일 저장이나 그리기 실패가 덱을 비워도, 그림의 성공 여부와 무관하게 같은 입력으로 옮긴다.
+			if (selected !== committed || loaded !== deck) cancel();
+			if (loaded !== deck || !seq) return null;
+			const requested = load;
+			migration?.resolve(null);
+			const serial = ++sequence;
+			const reply = Promise.withResolvers<unknown>();
+			migration = { seq: serial, resolve: reply.resolve };
+			const timeout = setTimeout(() => reply.resolve(null), timeoutMs);
+			try {
+				child.postMessage({ type: 'preview-migrate', document, load, seq: serial, ids }, origin);
+				const rows = await reply.promise;
+				return !closed && committed?.deck === deck && load === requested && page === frame.contentDocument ? rows : null;
+			} finally {
+				clearTimeout(timeout);
+				if (migration?.seq === serial) migration = null;
+			}
+		},
 		show(deck: DeckJson, target: PreviewTargetJson) {
 			quit();
 			committed = selected = { deck, target };
@@ -277,6 +308,7 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		dispose() {
 			if (closed) return;
 			closed = true;
+			migration?.resolve(null);
 			quit();
 			clearTimeout(timer);
 			host.removeEventListener('message', onMessage);

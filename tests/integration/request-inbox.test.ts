@@ -1,7 +1,7 @@
 /** 격리한 Git과 실제 저장·조회 경로에서 요청의 작성자와 편집한 구간을 대조한다. */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { chmod, link, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, link, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sceneMeta } from '@presentation-hub/scene-kit/core';
 import { expect, it } from 'vitest';
@@ -15,7 +15,7 @@ import { HUB } from '../helpers/build.ts';
 import { gitIn } from '../helpers/content-repo.ts';
 import { deck, name, openChanges, segment } from './changes-fixture.ts';
 import { fixture, format, path } from './deck-save-fixture.ts';
-import { put } from './theme-fixture.ts';
+import { fixture as libraryFixture, put, site } from './theme-fixture.ts';
 
 const origin = 'http://127.0.0.1:3679';
 const proxy = { 'x-forwarded-for': '100.64.0.7', 'tailscale-user-name': 'Reader' };
@@ -34,6 +34,18 @@ function call(
 	return edited(request, () => handle(request));
 }
 
+async function service(root: string, close: (() => Promise<void>)[]) {
+	const scenes = async () => ({ scenes: [sceneMeta(title)] });
+	const writes = createWriteService({ hubRoot: HUB, contentRoot: root }, {
+		readCheckout, listWorkspaces, validate: async () => true,
+		decks: { ...deckSaveApi(scenes, scenes), workspaceChanged() {}, workspaceSaved() {} },
+		requests: { ...requestApi(HUB), eventRevision: () => 'seen', changed() {}, workspaceChanged() {}, workspaceListChanged() {} }
+	}, { testResources: false, localOrigin: origin });
+	close.push(writes.close);
+	await writes.ready;
+	return writes;
+}
+
 /** 두 슬라이드와 허브가 발급하지 않은 기존 요청이 있는 라이브를 연다. */
 async function open() {
 	const repo = await fixture();
@@ -44,14 +56,7 @@ async function open() {
 	});
 	await repo.git('add', '-A');
 	await repo.git('commit', '-qm', '요청 등록 ' + old);
-	const scenes = async () => ({ scenes: [sceneMeta(title)] });
-	const writes = createWriteService({ hubRoot: HUB, contentRoot: repo.root }, {
-		readCheckout, listWorkspaces, validate: async () => true,
-		decks: { ...deckSaveApi(scenes, scenes), workspaceChanged() {}, workspaceSaved() {} },
-		requests: { ...requestApi(HUB), eventRevision: () => 'seen', changed() {}, workspaceChanged() {}, workspaceListChanged() {} }
-	}, { testResources: false, localOrigin: origin });
-	repo.close.push(writes.close);
-	await writes.ready;
+	const writes = await service(repo.root, repo.close);
 	const list = (request: Request) => writes.requests(request, {});
 	/** 개인화 응답을 읽되 이벤트가 도착한 판과 캐시 금지도 함께 확인한다. */
 	async function inbox(who: Record<string, string>) {
@@ -192,7 +197,7 @@ it('수동 작업 사본은 공용 폴더의 안전한 지정만 쓰며 잘못�
 }, 120_000);
 
 it('같은 표시 이름도 구별하고, 답변·다시 열기·삭제 복원에도 처음 등록한 사람과 기존 원문 계약을 유지한다', async () => {
-	const { list, writes, post, inbox, old, git, root } = await open();
+	const { list, writes, post, inbox, old, git, root, dir, close } = await open();
 	expect((await call(list, first, 'POST', { ...draft, requester: local })).status).toBe(400);
 	const id = await post(first);
 	const other = await post(second);
@@ -216,18 +221,120 @@ it('같은 표시 이름도 구별하고, 답변·다시 열기·삭제 복원�
 	const raw = await call(item, second);
 	expect(await raw.text()).toBe(await readFile(join(root, one.row(id).file), 'utf8'));
 	expect(JSON.parse(one.row(id).raw)).not.toHaveProperty('requester');
+	const people = { requester: one.viewer, lastEditor: two.viewer };
 	let tag = one.row(id).etag;
-	for (const body of [{ status: 'done', reply: '고쳤습니다.' }, { status: 'open', more: '조금 더 줄여 주세요.' }]) {
-		const updated = await call(item, { ...second, 'if-match': tag }, 'PUT', body);
+	for (const body of [
+		{ text: '한 줄로 줄여 주세요.' }, { status: 'doing' }, { status: 'done', reply: '고쳤습니다.' },
+		{ status: 'open', more: '조금 더 줄여 주세요.' }
+	]) {
+		const updated = await call(item, { ...('text' in body ? second : first), 'if-match': tag }, 'PUT', body);
 		expect(updated.status).toBe(200);
 		tag = updated.headers.get('etag');
+		expect((await inbox(first)).row(id)).toMatchObject(people);
 	}
+	const plain = await (await call(list, first, 'GET', undefined, '')).text();
+	expect(plain).not.toMatch(/lastEditor|requester|Reader/);
 	const removed = await call(item, { ...second, 'if-match': tag }, 'DELETE');
 	expect(removed.status).toBe(200);
 	const back = await call(item, { ...second, 'if-none-match': '*' }, 'POST', { undelete: (await removed.json()).commit });
 	expect(back.status).toBe(201);
-	expect((await inbox(second)).row(id).requester).toEqual(one.viewer);
+	const restored = (await inbox(second)).row(id);
+	expect(restored).toMatchObject(people);
+	expect(restored.raw).not.toMatch(/lastEditor|requester|Reader/);
 	expect(await git('log', '--committer=hub@localhost', '--format=%an %ae %B')).not.toContain('@example.invalid');
+
+	// 다른 허브에는 Git 이력과 같은 저장소 키만 건넨다.
+	const copy = join(dir, 'other');
+	await gitIn(dir)('clone', '-q', '--no-local', root, copy);
+	await copyFile(join(root, '.git/hub-editor.key'), join(copy, '.git/hub-editor.key'));
+	const remote = await service(copy, close);
+	const shared = await (await call((request) => remote.requests(request, {}), second)).json();
+	expect(shared.viewer).toEqual(two.viewer);
+	expect(shared.requests).toEqual(expect.arrayContaining([
+		expect.objectContaining({ id, ...people, raw: restored.raw, etag: restored.etag }),
+		expect.objectContaining({ id: here, requester: local }), expect.objectContaining({ id: old, requester: null })
+	]));
+}, 120_000);
+
+it('마지막 글을 직접 고친 계정만 보이고 같은 계정이나 확인하지 못한 편집이면 앞 이름을 지운다', async () => {
+	const { post, writes, inbox, root, git } = await open();
+	const id = await post(first);
+	const item = (request: Request) => writes.requests(request, { id, deck: 'book' });
+	const { viewer: requester } = await inbox(first);
+	const { viewer: editor } = await inbox(second);
+	async function edit(who: Record<string, string>, text: string) {
+		const tag = (await call(item, {})).headers.get('etag') ?? '';
+		expect((await call(item, { ...who, 'if-match': tag }, 'PUT', { text })).status).toBe(200);
+		const row = (await inbox(first)).row(id);
+		expect(row.requester).toEqual(requester);
+		return row;
+	}
+	expect((await edit(second, '다른 사람')).lastEditor).toEqual(editor);
+	expect((await edit(first, '다른 사람')).lastEditor).toEqual(editor);
+	expect((await edit(first, '처음 쓴 사람')).lastEditor).toBeUndefined();
+	expect((await edit({}, '이 기기')).lastEditor).toEqual(local);
+	expect((await edit(proxy, '이름만 있는 접속')).lastEditor).toBeUndefined();
+	const row = await edit(second, '다시 고침');
+	await put(root, row.file, { ...row.request, text: '허브 밖에서 고침' });
+	await git('add', '-A');
+	await git('commit', '-qm', '요청 글 수정 ' + id);
+	expect((await inbox(first)).row(id).lastEditor).toBeUndefined();
+}, 120_000);
+
+it('계정 없이 등록한 옛 요청은 같은 이름의 사람이 고쳐도 마지막 수정을 따로 적지 않는다', async () => {
+	const { root, writes, inbox } = await open();
+	const { ids: [mine] } = await register(root, 'Reader');
+	const { ids: [theirs] } = await register(root, 'Writer');
+	const { viewer } = await inbox(first);
+	for (const id of [mine, theirs]) {
+		const item = (request: Request) => writes.requests(request, { id, deck: 'book' });
+		const tag = (await call(item, {})).headers.get('etag') ?? '';
+		expect((await call(item, { ...first, 'if-match': tag }, 'PUT', { text: '한 줄로 줄여 주세요.' })).status).toBe(200);
+	}
+	const rows = await inbox(first);
+	expect(rows.row(mine).requester).toMatchObject({ source: 'git', name: viewer.name });
+	expect(rows.row(mine).lastEditor).toBeUndefined();
+	expect(rows.row(theirs).lastEditor).toEqual(viewer);
+}, 120_000);
+
+it('두 허브에서 따로 고친 글을 합치면 수정자를 비우고, 그 뒤에 고친 사람부터 다시 적는다', async () => {
+	const { root, dir, close, post, writes, inbox, git } = await open();
+	const id = await post(first);
+	const copy = join(dir, 'other');
+	await gitIn(dir)('clone', '-q', '--no-local', root, copy);
+	await copyFile(join(root, '.git/hub-editor.key'), join(copy, '.git/hub-editor.key'));
+	const remote = await service(copy, close);
+	const edit = async (hub: typeof writes, who: Record<string, string>, text: string) => {
+		const item = (request: Request) => hub.requests(request, { id, deck: 'book' });
+		const tag = (await call(item, {})).headers.get('etag') ?? '';
+		expect((await call(item, { ...who, 'if-match': tag }, 'PUT', { text })).status).toBe(200);
+	};
+	const { viewer } = await inbox(second);
+	await edit(writes, second, '두 줄로 줄여 주세요.');
+	expect((await inbox(first)).row(id).lastEditor).toEqual(viewer);
+	await edit(remote, second, '한 줄로 줄여 주세요.');
+	await git('fetch', '-q', copy);
+	await git('merge', '-q', '-X', 'theirs', '-m', '다른 허브와 합침', 'FETCH_HEAD');
+	const merged = (await inbox(first)).row(id);
+	expect(merged.request.text).toBe('한 줄로 줄여 주세요.');
+	expect(merged.lastEditor).toBeUndefined();
+	await edit(writes, second, '제목만 남겨 주세요.');
+	expect((await inbox(first)).row(id).lastEditor).toEqual(viewer);
+}, 120_000);
+
+it('참고·애셋·테마와 덱의 요청은 같은 등록 경로에서 최초 계정을 남긴다', async () => {
+	const { root, close } = await libraryFixture();
+	const writes = await service(root, close);
+	const list = (request: Request) => writes.requests(request, {});
+	const targets = [{ item: site.id }, { item: 'asset-paper' }, { theme: 'ink' }, { segment: 'first' }];
+	for (const target of targets) {
+		const created = await call(list, first, 'POST', { target, deck: 'segment' in target ? 'book' : null, text: draft.text });
+		expect(created.status).toBe(201);
+	}
+	const { viewer, requests } = await (await call(list, first)).json();
+	expect(viewer).toMatchObject({ name: 'Reader' });
+	expect(requests).toHaveLength(targets.length);
+	for (const row of requests) expect(row.requester).toEqual(viewer);
 }, 120_000);
 
 it('다른 계정이 글에서 번호를 빼도 최초 요청자와 남은 표시의 그림 판을 유지한다', async () => {
@@ -247,13 +354,15 @@ it('다른 계정이 글에서 번호를 빼도 최초 요청자와 남은 표�
 	expect(after.request.target).toEqual({ segment: 'a', marks: [marks[1]] });
 	expect.soft(after.requester).toEqual(before.viewer);
 	expect.soft(after.place.samePicture).toBe(true);
-	expect(await git('log', '-1', '--format=%B')).not.toContain('Hub-Inbox');
+	expect(after.lastEditor).toEqual((await inbox(second)).viewer);
+	expect(await git('log', '-1', '--format=%B')).toContain('Hub-Inbox: edit ' + after.lastEditor.id);
 	// 남은 번호의 좌표까지 고친 파일에는 처음 기록을 붙이지 않는다.
 	await put(root, after.file, { ...after.request, target: { segment: 'a', marks: [{ ...marks[0], n: 2 }] } });
 	await git('add', '-A');
 	await git('commit', '-qm', '남은 영역을 옮김');
 	const moved = (await inbox(first)).row(id);
 	expect(moved.requester).toBeNull();
+	expect(moved.lastEditor).toBeUndefined();
 	expect(moved.place.samePicture).not.toBe(true);
 }, 120_000);
 
@@ -273,6 +382,7 @@ it.each([
 	expect(saved.status).toBe(200);
 	const after = (await inbox(second)).row(id);
 	expect(after.requester).toEqual(before.viewer);
+	expect(after.lastEditor).toEqual((await inbox(second)).viewer);
 	expect(after.request.target).toEqual(target);
 	expect(after.request.text).toBe(edited);
 }, 120_000);
@@ -323,6 +433,20 @@ it('파일 편집 실험의 돌려보내기는 묶어서 등록하고, 대신 �
 	}
 	expect((await (await read()).json()).requests).toHaveLength(0);
 	expect(await trial('log', '-1', '--format=%B', '--', path)).not.toContain(body.viewer.id);
+}, 120_000);
+
+it('허브가 맡은 실험의 돌려보내기도 한 커밋의 모든 요청에 최초 계정을 남긴다', async () => {
+	const { writes, changes, post, trial } = await openChanges();
+	expect((await post('take', (await changes()).tag)).status).toBe(200);
+	const notes = ['a', 'b'].map((segment) => ({ deck: 'book', segment, beat: null, text: draft.text }));
+	const sent = await call((request) => writes.returnChanges(request, { name }), first, 'POST', { notes });
+	expect(sent.status).toBe(201);
+	const list = (request: Request) => writes.requests(request, { name });
+	const { viewer, requests } = await (await call(list, first)).json();
+	expect(viewer).toMatchObject({ name: 'Reader' });
+	expect(requests).toHaveLength(2);
+	for (const row of requests) expect(row.requester).toEqual(viewer);
+	expect(await trial('log', '-1', '--format=%B')).toContain('요청 2개 등록\n\nHub-Inbox: request ' + viewer.id);
 }, 120_000);
 
 it('다른 덱에 복사한 같은 번호나 같은 자리에 새로 쓴 요청에는 작성자를 물려주지 않는다', async () => {

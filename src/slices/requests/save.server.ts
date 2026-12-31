@@ -4,7 +4,7 @@ import { pointedValue } from './object-source.values.ts';
 import { markName } from './object.values.ts';
 import type { RequestTargetPorts } from './ports.ts';
 import type { RequestPlaceJson } from './place.wire.ts';
-import { continued, formatRequest, latestAsk, parseRequestPath, readRequest, validateRequest, type MarkJson, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
+import { continued, formatRequest, keepsText, latestAsk, parseRequestPath, readRequest, validateRequest, type MarkJson, type RequestCatalogJson, type RequestIssueJson, type RequestJson, type RequestTargetJson } from './request.wire.ts';
 
 type File = { path: string; decoded: { ok: true; value: unknown } | { ok: false; issues: RequestIssueJson[] } };
 /** 대상과 함께 온 글은 새 요청이고, 글만 오면 열린 요청의 글을 고친다. more는 완료한 요청을 다시 열 때 더 필요한 점이다. */
@@ -42,6 +42,16 @@ export function sameRequest(file: string, before: unknown, after: unknown) {
 	const old = readRequest(file, before);
 	const now = readRequest(file, after);
 	return old.ok && now.ok && old.value.at === now.value.at && sameTarget(old.value.target, now.value.target);
+}
+
+/** 글 수정으로 열린 요청의 본문과 표시만 바뀔 수 있다. 이후의 답과 재열기는 편집으로 세지 않는다. */
+export function matchesEdit(file: string, before: unknown, after: unknown, current: { at: string; text: string; target: unknown }) {
+	const old = readRequest(file, before);
+	const edited = readRequest(file, after);
+	return old.ok && edited.ok && old.value.status === 'open' && edited.value.status === 'open' &&
+		old.value.at === edited.value.at && edited.value.at === current.at && old.value.text !== edited.value.text &&
+		sameTarget(old.value.target, edited.value.target) && isDeepStrictEqual(edited.value.target, current.target) &&
+		keepsText(current.text, edited.value.text);
 }
 
 /** 목록에 실을 대상의 이름. 검사와 저장에는 쓰지 않는다. */
@@ -155,7 +165,7 @@ export async function openRequests(
 		const request: RequestJson = checked.value;
 		const unchanged = old && old.status === request.status && old.reply === request.reply && old.text === request.text;
 		return {
-			ok: true as const, request,
+			ok: true as const, request, previousStatus: old?.status,
 			bytes: unchanged ? null : new TextEncoder().encode(formatRequest(request))
 		};
 	}

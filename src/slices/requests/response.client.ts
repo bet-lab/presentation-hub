@@ -12,6 +12,7 @@ export type RequestPerson = v.InferOutput<typeof account>;
 /** 요청 파일과 그 파일을 조회할 때의 표시 정보다. 표시 정보는 저장 본문에 넣지 않는다. */
 export type RequestRow = {
 	requester?: RequestPerson | v.InferOutput<typeof legacy> | null;
+	lastEditor?: RequestPerson;
 	recentEdit?: 'slide' | 'deck';
 	workspace: string | null;
 	file: string;
@@ -52,6 +53,7 @@ const listing = v.object({
 	workspace: nullableName, writable: v.boolean(), canCreate: v.optional(v.boolean()), held: v.boolean(),
 	requests: v.array(v.object({
 		requester: v.optional(v.fallback(v.nullable(v.union([account, legacy])), null)),
+		lastEditor: v.fallback(v.optional(account), undefined),
 		recentEdit: v.fallback(v.optional(v.picklist(['slide', 'deck'])), undefined),
 		file: v.string(), deck: nullableName, id: nullableName, etag: tag, raw: v.string(),
 		request: v.unknown(), issues: v.array(issue), place: v.optional(v.nullable(placeSchema), null)
@@ -124,7 +126,7 @@ export async function readList(response: Response, workspace: string | null, pre
 	if (data.workspace !== workspace) return null;
 	const old = new Map(previous.map((row) => [row.file, row]));
 	// 이름과 자리는 요청 파일이 그대로여도 덱이나 참고가 바뀌면 달라진다.
-	const seenAs = ({ issues, place, requester, recentEdit }: RequestRow) => JSON.stringify([issues, place, requester, recentEdit]);
+	const seenAs = ({ issues, place, requester, lastEditor, recentEdit }: RequestRow) => JSON.stringify([issues, place, requester, lastEditor, recentEdit]);
 	const seen = new Set<string>();
 	const requests: RequestRow[] = [];
 	for (const raw of data.requests) {

@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { chmod, cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	createGenerations,
@@ -52,6 +53,7 @@ async function watch(o: {
 	builderJs?: string;
 	cacheDir?: string;
 	watchMode?: WatchMode;
+	retryMs?: readonly number[];
 }): Promise<Watch> {
 	const cache = await tempDir('ph-watch-cache-');
 	const events: BuildEventJson[] = [];
@@ -69,7 +71,8 @@ async function watch(o: {
 				const at = hooks.findIndex((hook) => hook.path === change.path);
 				if (at !== -1) hooks.splice(at, 1)[0]?.run();
 			},
-			watchMode: o.watchMode
+			watchMode: o.watchMode,
+			retryMs: o.retryMs
 		});
 	} catch (error) {
 		await cache.cleanup();
@@ -912,6 +915,49 @@ describe('감시 빌드의 시작과 뿌리', () => {
 			expect(current.generation).toBeNull();
 			expect(current.lastBuild?.ok).toBe(false);
 			expect(JSON.stringify(current)).not.toContain(content.root);
+		} finally {
+			await w.close();
+			await content.cleanup();
+		}
+	});
+
+	it('첫 빌드의 빌더가 답하지 못하고 끝나면 파일이 바뀌지 않아도 다시 빌드한다', async () => {
+		const content = await copyFixtureContent();
+		const tmp = await tempDir('ph-watch-retry-');
+		const builderJs = join(tmp.dir, 'builder.mjs');
+		// 두 번은 답 없이 죽고, 세 번째부터 진짜 빌더에 넘긴다.
+		await writeFile(builderJs, [
+			"import { appendFileSync, readFileSync } from 'node:fs';",
+			`const runs = ${JSON.stringify(join(tmp.dir, 'runs'))};`,
+			"appendFileSync(runs, '.');",
+			'if (readFileSync(runs).length < 3) process.exit(3);',
+			`await import(${JSON.stringify(pathToFileURL(BUILDER).href)});`,
+			''
+		].join('\n'));
+		// 늦게 온 운영체제의 알림이 다시 빌드한 것이 아님을 보이려고 훑어 견주는 감시를 쓴다.
+		const w = await watch({ contentRoot: content.root, builderJs, watchMode: 'poll', retryMs: [50] });
+		try {
+			expect((await w.gens.current()).generation).toBeNull();
+			const event = await w.next(0, ({ ok }) => ok);
+			expect((await w.gens.current()).generation?.manifest.id).toBe(okId(event));
+			expect(w.events.map(({ ok }) => ok)).toEqual([false, false, true]);
+		} finally {
+			await w.close();
+			await tmp.cleanup();
+			await content.cleanup();
+		}
+	});
+
+	it('내용을 거절한 빌드는 파일을 고칠 때까지 다시 하지 않는다', async () => {
+		const content = await copyFixtureContent();
+		await writeFile(join(content.root, SAMPLE), '<p>{</p>\n');
+		// 운영체제의 감시는 복사할 때의 알림을 늦게 주어 한 번 더 빌드할 수 있다. 훑어 견주는 감시에서는 다시 한 빌드만 는다.
+		const w = await watch({ contentRoot: content.root, watchMode: 'poll', retryMs: [0] });
+		try {
+			expect((await w.gens.current()).lastBuild?.ok).toBe(false);
+			await sleep(400);
+			await w.settled();
+			expect(w.events).toHaveLength(1);
 		} finally {
 			await w.close();
 			await content.cleanup();

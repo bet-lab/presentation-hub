@@ -84,7 +84,10 @@ export const test = base.extend<{ pins: PinSite; own: { fill(root: string): Prom
 			};
 			await use({
 				url, root, git, file: (path) => readFile(join(root, path), 'utf8'), cli,
-				reply: async (deck, id, text) => { await cli(root, 'request', 'reply', deck, id, '--reply', text); },
+				reply: async (deck, id, text) => {
+					const { revision } = JSON.parse(await cli(root, 'request', 'show', id, '--deck', deck, '--json'));
+					await cli(root, 'request', 'reply', deck, id, '--revision', revision, '--reply', text);
+				},
 				async bake(deck) {
 					const out = join(home, deck + '.html');
 					const args = [join(HUB, 'build/bake.js'), deck, '--content', root, '--mode', 'inline', '--out', out];

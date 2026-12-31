@@ -5,8 +5,9 @@ import {
 } from '../slices/content-landing/index.server.ts';
 import { readDeckShape, segmentTitle, type SceneMetaListJson } from '../slices/deck-editing/index.server.ts';
 import { capture, decodeLibraryJson, tilePiece } from '../slices/references/index.server.ts';
-import { openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces, sameRequest, unfinishedRequests } from '../slices/requests/index.server.ts';
+import { matchesEdit, openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces, sameRequest, unfinishedRequests } from '../slices/requests/index.server.ts';
 import { scanCommittedScenes, scanScenes } from '../slices/scene-catalog/index.server.ts';
+import { specimenLanguage } from '../slices/themes/index.server.ts';
 import { checkLibraryMedia, readLibrary, readLibraryFolder, themeApi } from './library.server.ts';
 
 type SceneNames = SceneMetaListJson['scenes'];
@@ -29,7 +30,7 @@ function connect(
 			decode: decodeLibraryJson, readDeckShape, current: decks, scenes
 		})
 	}, requestPlaces({ refs, themes, decks, scenes: metas }, {
-		segmentTitle: (segment) => segmentTitle(segment, metas.find(({ id }) => id === segment.scene)), pieceName: tilePiece, capture
+		segmentTitle: (segment) => segmentTitle(segment, metas.find(({ id }) => id === segment.scene)), pieceName: tilePiece, capture, specimenLanguage
 	}));
 }
 
@@ -41,7 +42,7 @@ export function requestApi(hubRoot: string, live: () => Promise<SceneMetaListJso
 		connect(workspace, files, await scanCommittedScenes(hubScenes, files.scenePaths), await metas(), history);
 	return {
 		path: requestPath,
-		location: parseRequestPath, sameRequest,
+		location: parseRequestPath, sameRequest, matchesEdit,
 		read: async (workspace: string | null, files: RequestFiles, history?: { root: string; head: string }) =>
 			(await open(workspace, files, history)).rows,
 		unfinished: (files: RequestFiles['requests']) => unfinishedRequests(decode(files)),

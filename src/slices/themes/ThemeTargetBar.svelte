@@ -42,6 +42,9 @@
 		const duplicate = duplicateDecks.has(choice.id);
 		return { id: choice.id, label, duplicate, idOnly: duplicate && label === choice.id };
 	}));
+	/** 블록 태그 앞뒤의 공백은 그릴 때 사라진다. 이어 읽는 글은 한 문자열로 만든다. */
+	const position = $derived(positionPrimary(place, stop, total) + (place ? ` (전체 ${place.stop}/${place.totalStops})` : ''));
+	const specimenSummary = $derived(['견본 덱', slideCount && `슬라이드 ${slideCount}장`, selected && `비교 중 · ${selected.name}`].filter(Boolean).join(' · '));
 	$effect.pre(() => { if (deck || !canChooseDeck) pickingDeck = false; });
 
 	async function closePicker() {
@@ -181,9 +184,7 @@
 				{/if}
 				{#if total > 0}
 					<span aria-hidden="true">·</span>
-					<span class="tabular-nums" data-target-position>
-						{positionPrimary(place, stop, total)}{#if place} (전체 {place.stop}/{place.totalStops}){/if}
-					</span>
+					<span class="tabular-nums" data-target-position>{position}</span>
 				{/if}
 			</p>
 			{#if applyBlockedReason}
@@ -195,7 +196,8 @@
 		{/if}
 	</div>
 {:else if selected || total > 0}
-	<p data-target-summary="specimen" class="min-w-0 flex-1 text-2xs text-muted-foreground max-sm:basis-full">
-		견본 덱{slideCount ? ` · 슬라이드 ${slideCount}장` : ''}{#if selected} · 비교 중 · {selected.name}{/if}{#if total > 0} · <span class="tabular-nums" data-target-position>{positionPrimary(place, stop, total)}{#if place} (전체 {place.stop}/{place.totalStops}){/if}</span>{/if}
+	<!-- 휴대폰에서는 바로 위의 고르개 셋이 같은 덱, 테마, 자리를 보이므로 그림에 자리를 준다. 옆자리가 좁은 화면에서는 아래 줄로 내려 접히지 않게 한다 -->
+	<p data-target-summary="specimen" class="min-w-0 flex-1 text-2xs text-muted-foreground max-[87rem]:order-last max-[87rem]:basis-full max-sm:sr-only">
+		{total > 0 ? specimenSummary + ' · ' : specimenSummary}{#if total > 0}<span class="tabular-nums" data-target-position>{position}</span>{/if}
 	</p>
 {/if}
