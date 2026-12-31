@@ -37,12 +37,14 @@
 	import { shareWriteState } from './write-state.client.ts';
 
 	let {
+		openEvents,
 		settings,
 		generation,
 		workspace,
 		unread = 0,
 		children
 	}: {
+		openEvents?: (url: string) => import('./editor-entry.client.ts').Events;
 		/** 서버가 쿠키에서 읽은 사이드바의 펼침과 너비 */
 		settings: ShellSettingsJson;
 		/** 지금 세대의 테마 오류와 장면. 페이지 화면이 새 세대 알림에 레이아웃을 다시 읽으면 새로워진다 */
@@ -149,7 +151,7 @@
 	<ShellKeys {current} bind:paletteOpen bind:tableOpen />
 	<Sidebar {current} {workspace} {modifier} {unread} bind:width bind:resizing {release} onfind={() => (paletteOpen = true)} oninfo={openInfo} />
 	<SidebarPart.Inset bind:ref={main} tabindex={-1} class="min-w-0">
-		<Header decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} notice={build.outdated ? { text: '새 버전', tone: 'news' } : build.update?.alert ?? null} oninfo={openInfo} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
+		<Header {openEvents} decks={catalog.decks} path={page.route.id === '/(hub)/w/[name]/changes' && !lost ? path.place : undefined} title={lost ? '없는 화면' : editor.active && !choosing ? '덱 편집' : titleAt(page.route.id)} {workspace} {unread} themeErrors={summary.current?.themeErrors ?? []} {reviewAction} notice={build.outdated ? { text: '새 버전', tone: 'news' } : build.update?.alert ?? null} oninfo={openInfo} onreview={() => void review?.openFromSync()} onfallback={() => main?.focus()} bind:experiment />
 		<span id="content" bind:this={start} tabindex="-1" class="sr-only">본문</span>
 		{#if workspace === null}
 			<WriteReview bind:this={review} bind:reviewAction bind:stopped={writeStopped}

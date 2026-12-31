@@ -30,6 +30,7 @@
 	import WorkspaceMenu from './WorkspaceMenu.svelte';
 
 	let {
+		openEvents,
 		decks,
 		path,
 		title,
@@ -43,6 +44,7 @@
 		oninfo,
 		experiment = $bindable(null)
 	}: {
+		openEvents?: (url: string) => import('./editor-entry.client.ts').Events;
 		decks: ViewQuery['search'];
 		path?: ReturnType<typeof shareReviewPath>['place'] | undefined;
 		title: string;
@@ -145,7 +147,7 @@
 		{/if}
 		<RecentRemovals />
 		{#if workspace === null}
-			<SyncStatus {reviewAction} {onreview} {onfallback}
+			<SyncStatus {openEvents} {reviewAction} {onreview} {onfallback}
 				onresolve={(name) => { conflict = name; experiment = 'manage'; }} />
 		{/if}
 		<WorkspaceMenu {workspace} bind:mode={experiment} bind:chosen={conflict} />

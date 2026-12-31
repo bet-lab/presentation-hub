@@ -6,7 +6,20 @@ const relativeName = v.pipe(
 	v.regex(/^[\p{L}\p{N}_.@ -]+(?:\/[\p{L}\p{N}_.@ -]+)*$/u),
 	v.check((name) => name.split('/').every((part) => part.trim() && part !== '.' && part !== '..'))
 );
+const label = v.pipe(v.string(), v.nonEmpty(), v.maxLength(160), v.regex(/^[^@/\\\p{C}]+$/u));
+const checks = v.object({
+	decks: v.pipe(v.array(v.object({
+		deck: v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)), title: v.nullable(label), by: v.nullable(label),
+		slide: v.nullable(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
+		rule: v.fallback(v.picklist([
+			'beat-order', 'beat-out-of-range', 'beat-at-range-start', 'duplicate-segment-id', 'prop-field',
+			'deck-version-newer', 'deck-shape', 'deck-unreadable', 'pin-stray', 'theme-missing', 'media-missing', 'unknown'
+		]), 'unknown')
+	})), v.minLength(1), v.maxLength(3), v.check((items) => new Set(items.map((item) => item.deck)).size === items.length)),
+	more: v.pipe(v.number(), v.safeInteger(), v.minValue(0))
+});
 const report = v.object({
+	checks: v.fallback(v.optional(checks), undefined),
 	finalTheme: v.optional(v.strictObject({
 		id: v.pipe(v.string(), v.regex(/^\d{4}-\d{2}-\d{2}-[0-9a-f]{8}$/)),
 		theme: v.pipe(v.string(), v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?$/))
@@ -30,7 +43,7 @@ const cleanup = v.object({
 	entries: v.pipe(v.array(v.fallback(v.nullable(entry), null)), v.transform((items) => items.filter((item) => item !== null)))
 });
 const snapshot = v.object({
-	sync: v.nullable(v.object({ report: v.nullable(report), lastSyncedAt: v.nullable(instant), running: v.boolean() })),
+	sync: v.nullable(v.object({ report: v.nullable(report), pending: v.optional(v.boolean()), lastSyncedAt: v.nullable(instant), running: v.boolean() })),
 	writeBlocked: v.boolean(),
 	cleanup: v.optional(v.nullable(cleanup))
 });

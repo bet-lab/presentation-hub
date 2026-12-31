@@ -6,6 +6,8 @@ import { bindCheckout, checkAnchor, readHead, type Checkout } from './checkout.s
 import { readTransferCommandResponse } from './command-transfer.wire.ts';
 import { advances } from './objects.server.ts';
 import { freshSync, locationRecord, rememberLocation, sameLocation } from './record-location.server.ts';
+import { syncChecks } from './sync-checks.server.ts';
+import { bindSync, tracking } from './sync-refs.server.ts';
 import { afterCheck, checkInterrupted, checkRejected, retryingFetch, type CheckBackoff, type ScheduledReport } from './sync-schedule.server.ts';
 import type { SyncReport } from './sync-flow.server.ts';
 import { publishFile, regularFile } from './worktree.server.ts';
@@ -14,10 +16,11 @@ import type { WriterCheckout } from './writer-guard.server.ts';
 
 declare const __HUB_BUILD__: { revision: string | null };
 const revisionOfBuild = typeof __HUB_BUILD__ === 'undefined' ? null : __HUB_BUILD__.revision;
-type Snapshot = { report: SyncReport | null; lastSyncedAt: string | null; recheck?: true; backoff?: CheckBackoff };
+type Snapshot = { sent?: string | null; report: SyncReport | null; lastSyncedAt: string | null; recheck?: true; backoff?: CheckBackoff };
 export type SyncHistory = {
 	initial: Snapshot;
 	current(): boolean;
+	pending(): Promise<boolean>;
 	record(report: SyncReport): void;
 	now(): number;
 };
@@ -51,12 +54,13 @@ async function restore(site: Checkout, raw: string | null): Promise<Snapshot> {
 		if (!incoming) throw new Error('충돌 실험의 시작 커밋을 확인하세요.');
 		if (incoming.text === head.text || await advances(site, incoming, head)) return { report: null, lastSyncedAt };
 	}
-	if (report.state === 'synced' && report.head !== head.text) return { report: null, lastSyncedAt };
+	if (report.state === 'synced') return { sent: report.head, report: report.head === head.text ? report : null, lastSyncedAt };
 	return { report, lastSyncedAt };
 }
 
-// 이전 판이 읽는 엄격한 회차 형식은 바꾸지 않는다. 이 파일은 회차 원문에서 확인한 검사 결과의 대기 조건만 보충한다.
+// 이전 판이 읽는 엄격한 회차 형식은 바꾸지 않는다. 회차 원문과 대조할 수 있는 대기 조건과 덱 진단만 보충한다.
 const checkSchema = v.strictObject({
+	checks: v.fallback(v.optional(syncChecks), undefined),
 	revision: v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/))),
 	result: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)), periods: v.picklist([1, 2, 4, 8])
 });
@@ -92,6 +96,17 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 	const initial = await restore(site, raw);
 	let position = locationRecord(site);
 	const last = initial.report;
+	// 첫 회차 전이나 실패 뒤에는 마지막으로 확인한 원격에 이미 들어 있는 라이브를 보내려는 변경으로 세지 않는다.
+	let sent = initial.sent;
+	if (!sent) {
+		const known = await bindSync({ live, remote }).then(tracking).catch(() => null);
+		const tip = ObjectName.parse(known?.get('main'), site.format);
+		const head = await readHead(site);
+		sent = tip && tip.text !== head.text && !await advances(site, head, tip) ? tip.text : head.text;
+	}
+	if (last && checkRejected(last) && prior?.checks && prior.result === resultKey(last, initial.lastSyncedAt)) {
+		last.checks = prior.checks;
+	}
 	if (last && checkRejected(last) && (!prior || prior.revision !== revision || prior.result !== resultKey(last, initial.lastSyncedAt))) {
 		initial.recheck = true;
 	}
@@ -139,11 +154,14 @@ export async function openSyncHistory(live: WriterCheckout, remote: string, now 
 		raw = next;
 		backoff = afterCheck(report, backoff);
 		lastSyncedAt = stamp;
+		if (state === 'synced') sent = head;
 		if (checkRejected(report) || checkInterrupted(report)) {
-			const proof = JSON.stringify({ revision, result: resultKey(report, stamp), periods: backoff?.periods ?? 1 });
+			const proof = JSON.stringify({ revision, result: resultKey(report, stamp), periods: backoff?.periods ?? 1, checks: report.checks });
 			if (!publishFile(site, check, Buffer.from(proof), 0o600, current)) throw new Error('검사 기록이 바뀌었습니다.');
 			receipt = proof;
 		}
 	}
-	return { initial, current, record, now: () => lastSyncedAt ? Date.parse(lastSyncedAt) : now() };
+	// 예약은 끊김·충돌 중에 없어질 수 있다. 조회할 때마다 라이브의 실제 커밋과 견준다.
+	const pending = async () => (await readHead(site)).text !== sent;
+	return { initial, current, pending, record, now: () => lastSyncedAt ? Date.parse(lastSyncedAt) : now() };
 }

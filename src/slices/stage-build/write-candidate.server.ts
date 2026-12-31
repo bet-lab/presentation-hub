@@ -13,7 +13,7 @@ import { failureKind, openCandidateFolder, removeCandidateFolder } from './candi
 import { isMediaMetadata, listCandidate, pathsOf, plainMedia, writeCandidate } from './candidate-source.server.ts';
 import { checkCandidateContent, manifestToDraw } from './content-check.server.ts';
 import { TYPE_LINKS } from './content-link.server.ts';
-import { deckIssueLines } from './deck-check.wire.ts';
+import { deckIssueLines, placeOf } from './deck-check.wire.ts';
 import { keepAnswer, readAnswers } from './kept-answers.server.ts';
 import { pinOf, type FailedPinJson } from './pinned-scene.values.ts';
 import { pinsOf } from './pinned-scene.wire.ts';
@@ -32,7 +32,7 @@ export type CandidateInput = {
 	 * brief는 실험 밖으로 전해도 되는 줄이다. 빌더가 낸 글에는 소스가 섞일 수 있어 규칙과 장면·테마 이름까지만 담는다.
 	 * deck은 그 줄의 문제가 있는 덱이다. 덱을 읽다가 걸렸는데 어느 덱인지 모르면 null이고, 덱의 버전과 무관하면 없다.
 	 */
-	report?: (issue: string, brief: string, deck?: string | null) => void;
+	report?: (issue: string, brief: string, deck?: string | null, failure?: ContentIssueJson['failure']) => void;
 	reportLibrary?: (issue: string) => void;
 	/** 검사가 끝나지 않았을 때만 알려 준다. 내용에 대한 거절은 report로만 보낸다. */
 	interrupted?: (message: string) => void;
@@ -117,7 +117,11 @@ const sceneBlobs = (paths: ReadonlyMap<string, string>) => new Map([...paths].fl
 	path.startsWith('scenes/') && TrackedPath.parse('content', path) ? [[path.slice('scenes/'.length), entry.split(' ')[1]]] : []));
 
 const deckIssues = (deck: string, errors: Parameters<typeof deckIssueLines>[1]): ContentIssueJson[] =>
-	deckIssueLines(deck, errors).map((line) => ({ line, deck }));
+	deckIssueLines(deck, errors).map((line, index) => {
+		const error = errors[index];
+		const segment = placeOf(error.path).segment;
+		return { line, deck, failure: { rule: error.rule, slide: segment === null ? null : segment + 1 } };
+	});
 
 /** 묶은 장면의 커밋이 이 커밋의 이력에 없으면, 그것을 적은 덱의 구간이나 라이브러리의 자리마다 알린다. */
 async function strayPins(repository: string, head: string, files: readonly PinFile[]): Promise<ContentIssueJson[]> {
@@ -336,7 +340,9 @@ async function inspect(
 	const stray = await strayPins(input.contentRoot, input.commit, pinned);
 	if (stray.length) return stray;
 	const missing = listed.decks.filter((deck) => !Object.hasOwn(generation.manifest.themes, deck.theme));
-	if (missing.length) return missing.map(({ id, theme }) => ({ line: `덱 ${id}의 테마 ${theme}를 찾을 수 없습니다.` }));
+	if (missing.length) return missing.map(({ id, theme }) => ({
+		line: `덱 ${id}의 테마 ${theme}를 찾을 수 없습니다.`, deck: id, failure: { rule: 'theme-missing', slide: null }
+	}));
 	// 목록이 건너뛰는 잘못된 폴더 이름의 deck.json도 검사 성공으로 치지 않는다.
 	const decks = new Set(listed.decks.map(({ id }) => 'decks/' + id + '/deck.json'));
 	const deckDigests = new Map<string, string>();
@@ -390,7 +396,7 @@ async function checked<T>(
 			return [];
 		});
 		if (!Array.isArray(digests)) return { value: await use(built, digests) };
-		for (const { line, brief = line, deck } of digests) pinned.report?.(line, brief, deck);
+		for (const { line, brief = line, deck, failure } of digests) pinned.report?.(line, brief, deck, failure);
 		return null;
 	}, enter, answerOnly);
 	enter(step);

@@ -266,8 +266,8 @@ async function mediaStep(
 				DeckName.of(deck),
 				Detail.of(`[deck-unreadable] 덱 ${deck}: 덱 파일을 읽지 못해 가리키는 매체를 보지 못했다(JSON 이 아니거나 읽을 수 없다)`)
 			)),
-			...result.missing.map((m) => new DeckMediaIssue(DeckName.of(m.deck), missingLine(m))),
-			...result.derived.map((m) => new DeckMediaIssue(DeckName.of(m.deck), derivedLine(m)))
+			...result.missing.map((m) => new DeckMediaIssue(DeckName.of(m.deck), missingLine(m), m.segment ? Detail.of(m.segment) : null)),
+			...result.derived.map((m) => new DeckMediaIssue(DeckName.of(m.deck), derivedLine(m), m.segment ? Detail.of(m.segment) : null))
 		);
 		const items = result.items ? `와 참고 항목 ${result.items}개` : '';
 		return found.length > 0 ? new MediaFailed(found) : new MediaPassed(Detail.of(`덱 ${result.decks}개${items}가 가리키는 매체 ${result.media}개`));
@@ -352,7 +352,13 @@ export async function checkCandidateContent(
 	enter('media');
 	const media = await mediaStep(hubRoot, contentRoot, ports.checkMedia, ports.reportLibrary);
 	if (media instanceof MediaFailed) {
-		return media.found.map((issue) => ({ line: issue.line.text, ...(issue instanceof DeckMediaIssue && { deck: issue.deck.text }) }));
+		return media.found.map((issue) => ({
+			line: issue.line.text,
+			...(issue instanceof DeckMediaIssue && {
+				deck: issue.deck.text,
+				failure: { rule: 'media-missing', slide: null, segment: issue.segment?.text }
+			})
+		}));
 	}
 	if (!(media instanceof MediaPassed)) throw new Error('매체 검사를 실행하지 못했습니다.');
 	if (config === null) return null;

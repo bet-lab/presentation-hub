@@ -78,7 +78,8 @@ export class DeckMediaIssue {
 	declare private readonly nominal: void;
 	constructor(
 		readonly deck: DeckName,
-		readonly line: Detail
+		readonly line: Detail,
+		readonly segment: Detail | null = null
 	) {}
 }
 

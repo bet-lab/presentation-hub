@@ -86,6 +86,8 @@ macOS 재시동과 운영체제 갱신 뒤에는 [쓰기와 동기화 기록의 
 
 실험 반영과 동기화는 [쓰기 큐 밖에서 병합한 후보를 검사한다](architecture.md#쓰기-순서와-중단-복구). [ADR-0046](../adr/0046-prepare-landing-outside-write-queue.md)은 이 순서로 바꾸는 제안이다. 화면에서 실험을 합치는 동안 라이브만 바뀌면 새 판에서 겹침을 다시 확인한다. 검사를 끝내지 못한 동기화는 [간격을 늘려 다시 시도한다](operations.md#원격과의-동기화). 원격 연결이 끊겨도 같은 두 커밋의 대기 간격은 유지한다. 덱 검사에서 거절된 변경은 원격 커밋이나 허브 판이 바뀌면 한 번 다시 검사한다.
 
+[동기화 상태](operations.md#라이브-동기화와-알림)는 원격에 보내지 않은 라이브 저장과 조회 실패를 머리줄에서 구별한다. 검사에서 거절된 덱의 슬라이드와 마지막 편집자는 상태 창에 표시한다.
+
 차례 8 D에서 `src/apps/hub-server/`가 `content-landing`의 쓰기 큐와 동기화 예약에 `media`의 저장소와 전송을 연결한다. `src/platform/settings.server.ts`가 기기 설정을 읽고 `src/platform/git-remote.server.ts`가 Git 원격을 다룬다. `src/routes/api/hub/transfer`는 같은 기기의 명령, `sync`는 `hub-shell`의 상태 조회와 수동 요청을 받는다.
 
 차례 8 E에서 `src/routes/api/hub/drop`은 `hub drop`과 `hub restore`를 `content-landing`에 잇는다. `src/apps/hub-server/compose.ts`는 `workspaces`의 감시, `media`의 기기 파일, `stage-build`의 세대·썸네일 정리 포트를 연결한다. `capture`가 썸네일 사용을 기록하고 `hub-shell`은 `/api/hub/sync`에서 삭제 이력을 읽는다.
