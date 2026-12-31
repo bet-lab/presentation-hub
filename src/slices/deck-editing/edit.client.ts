@@ -1,5 +1,6 @@
 // 탭 안의 편집 세션. 한 동작마다 이전 덱을 되살리는 역연산을 스택에 쌓는다.
 // 파일·클립보드·장면 메타는 JSON으로 받고, 역연산은 저장하거나 다른 탭에 전송하지 않는다.
+import type { TextSteps } from './emphasis.values.ts';
 import { parseDeck, readSceneMetas, revision, type DeckIssueJson } from './deck.wire.ts';
 import { decideEdit } from './edit.decide.ts';
 import { Changed } from './edit.model.ts';
@@ -37,7 +38,7 @@ export type EditJson =
 	| { kind: 'unlinkPart'; id: string }
 	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
 	/** follow는 고친 내용을 함께 적을 버전이다. own은 list로 끼운 항목이 갖고 온 값이고, 끼운 뒤의 번호로 적는다 */
-	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift; follow?: Followers; own?: Overlays }
+	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift; edits?: TextSteps; follow?: Followers; own?: Overlays }
 	| { kind: 'swapScene'; id: string; scene: string }
 	| { kind: 'setBeats'; id: string; beats: BeatJson[] }
 	| { kind: 'setRange'; id: string; range: [number, number] | null }
@@ -47,6 +48,7 @@ export type EditJson =
 	| { kind: 'setNotes'; id: string; notes: string | null }
 	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
 	| { kind: 'setLinks'; id: string; links: NonNullable<SegmentJson['links']> }
+	| { kind: 'setMarks'; id: string; marks: SegmentJson['marks'] | null }
 	| { kind: 'setAdjust'; id: string; adjust: AdjustJson[] | null }
 	/** 요소마다의 값을 차례로 적는다. values가 null이면 그 요소의 값을 지운다 */
 	| { kind: 'spreadAdjust'; id: string; ids: string[]; items: { place: AdjustPlace; values: AdjustValues | null }[] }
@@ -153,7 +155,7 @@ function followedEdit(deck: DeckJson, { follow, own, ...op }: Extract<EditJson, 
 	if (!next.ok) return next;
 	const change = { before: before.props, followers: follow, list: op.list };
 	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, change, (look, props, list) => {
-		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(list && { list, own }) }, scenes);
+		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(op.edits && { edits: op.edits }), ...(list && { list, own }) }, scenes);
 		return done.ok ? done.deck.segments[0] : null;
 	}));
 	return { ...made, next: { ...next.deck, segments } };

@@ -2,9 +2,9 @@
 
 ## Write keys in this order
 
-A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `sections`, `section` and `marks` without adding them yet. Preserve unfamiliar transitions when editing an existing file.
+A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `sections` and `section` without adding them yet. Preserve unfamiliar transitions when editing an existing file.
 
-Keep existing `marks` as written. Each points to a field by `at` and its exact nonblank `text`, including surrounding spaces. Count matches from the left, including overlaps. In `1000`, `00` occurs twice. The second match has `nth: 2`. Omit `nth` for the first match and use an integer from 2 for later ones. Keep `bold: true`, `accent: true`, or both. Keep overlapping and unmatched marks. The same field, text and occurrence may appear only once. Do not add marks or write character offsets.
+Use `marks` for partial emphasis in `title` and `two-column` titles (`/title`) and individual `two-column` points (such as `/points/0`). Each points to a field by `at` and its exact nonblank `text`, including surrounding spaces. Count matches from the left, including overlaps. In `1000`, `00` occurs twice. The second match has `nth: 2`. Omit `nth` for the first match and use an integer from 2 for later ones. Keep `bold: true`, `accent: true`, or both. Keep overlapping and unmatched marks. The same field, text and occurrence may appear only once. When editing a marked phrase update its text and occurrence, removing deleted ranges. Never write character offsets.
 
 **Deck**
 
@@ -43,6 +43,7 @@ Keep existing `marks` as written. Each points to a field by `at` and its exact n
 | `canvas`? | Shape this segment was made for, `{ "w": 1280, "h": 720 }` or `{ "w": 1280, "h": 800 }`, with an optional `"fit": "redraw"` |
 | `links`? | Nonempty array of element links. Use the same `at` and optional `text`, `tag`, `of` as an override. Each combination must be unique. Use `{"at":"/title","to":{"segment":"end"}}` with the original segment id, or `{"at":"/image","to":{"url":"https://example.org/"}}`. Only HTTP and HTTPS are accepted. Omit `to` to disable a link. |
 | `adjust`? | Values laid over single elements. See [Override type and layout](#override-type-and-layout). |
+| `marks`? | Partial emphasis, e.g. `[{"at":"/title","text":"15분","nth":2,"bold":true,"accent":true}]`. |
 | `skip`? | Only `true` is valid. Write it after `section` if present and before `take` and `takes`. It excludes every stop from presentations, exports and new finals across all versions. Remove it to include the slide. |
 
 **Beat**

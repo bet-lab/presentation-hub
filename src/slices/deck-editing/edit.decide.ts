@@ -133,7 +133,7 @@ function rewritten({ segment, original }: Entry, from: Segment, op: SetProps | S
 	if (op instanceof SetAdjust) return original.with(op.change);
 	if (op instanceof SwapScene) return original.with(op.change).withProps(props, annotations.keptIn(props)).withAdjust(adjust.keptIn(props));
 	const before = from.body.props;
-	return original.withProps(op.props, annotations.follow(before, op.props, op.list)).withAdjust(adjust.follow(before, op.props, op.list));
+	return original.withProps(op.props, annotations.follow(before, op.props, op.list, op.edits)).withAdjust(adjust.follow(before, op.props, op.list));
 }
 
 /** 받는 구간마다 그 요소들의 값만 바꾼다 */

@@ -440,8 +440,9 @@ export function readHubMessage(
 
 // ---------- 장면에 넘기는 입력 ----------
 
-export function sceneInputJson(input: StageInput): SceneInput {
+export function sceneInputJson(input: StageInput, marks?: SceneInput['marks']): SceneInput {
 	return {
+		...(marks && { marks }),
 		progress: input.progress.value,
 		time: input.time.seconds,
 		props: input.props.entries,

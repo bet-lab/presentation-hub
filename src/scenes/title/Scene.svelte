@@ -1,7 +1,7 @@
 <script lang="ts">
-	import type { SceneInput } from '@presentation-hub/scene-kit';
+	import { MarkedText, type SceneInput } from '@presentation-hub/scene-kit';
 
-	let { props, canvas }: SceneInput = $props();
+	let { props, marks, canvas }: SceneInput = $props();
 
 	const title = $derived(typeof props.title === 'string' ? props.title : '');
 </script>
@@ -11,7 +11,7 @@
 	값을 따른다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다
 -->
 <section class="title" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h1 data-anchor="heading" data-object-from={title.trim() ? '/title' : undefined}>{title}</h1>
+	<h1 data-anchor="heading" data-object-from={title.trim() ? '/title' : undefined}><MarkedText {marks} at="/title" text={title} /></h1>
 </section>
 
 <style>

@@ -3,7 +3,7 @@ import type { THEME_COLOR_NAMES } from './theme-contract.ts';
 // 장면 props 의 칸 선언. 편집기는 이것으로 입력 화면을 만들고, 덱 검사는 이것으로 props 를 본다.
 // description 은 편집기가 칸 이름 아래에 늘 보이는 글이다. 적었을 때만 있다.
 type Described = { description?: string };
-export type TextField = Described & { kind: 'text'; label: string };
+export type TextField = Described & { kind: 'text'; label: string; emphasis?: true };
 export type MediaField = Described & { kind: 'media'; label: string; pixels?: boolean };
 // 범위와 걸음, 단위는 적었을 때만 있다. 덱 검사는 min·max 만 보고, step 은 편집기의 입력 걸음, unit 은 입력 칸 끝에 보이는 글이다.
 export type NumberField = Described & { kind: 'number'; label: string; unit?: string; min?: number; max?: number; step?: number };
@@ -37,8 +37,8 @@ export type Fields = Record<string, Field>;
 const described = <T extends Field>(field: T, description: string | undefined): T =>
 	description === undefined ? field : { ...field, description };
 
-export function text(o: { label: string; description?: string }): TextField {
-	return described<TextField>({ kind: 'text', label: o.label }, o.description);
+export function text(o: { label: string; description?: string; emphasis?: true }): TextField {
+	return described<TextField>({ kind: 'text', label: o.label, ...(o.emphasis && { emphasis: true }) }, o.description);
 }
 
 // pixels: 장면 코드가 픽셀을 직접 읽거나 텍스처로 올리는 매체

@@ -23,10 +23,10 @@ export function fold(text: string) {
 
 /** 장면이 글이라고 선언한 칸의 값. 매체, 색, 글꼴과 고르는 값은 사람이 쓴 글이 아니다. */
 type Path = (string | number)[];
-type Written = { text: string; label: string; path: Path; lengths: number[] };
+type Written = { emphasis?: true; text: string; label: string; path: Path; lengths: number[] };
 
 function written(value: unknown, field: FieldJson, path: Path, lengths: number[]): Written[] {
-	if (field.kind === 'text') return typeof value === 'string' ? [{ text: value, label: field.label, path, lengths }] : [];
+	if (field.kind === 'text') return typeof value === 'string' ? [{ text: value, label: field.label, path, lengths, ...(field.emphasis && { emphasis: true }) }] : [];
 	if (field.kind === 'list') return Array.isArray(value)
 		? value.flatMap((item, i) => written(item, field.item, [...path, i], [...lengths, value.length])) : [];
 	if (field.kind !== 'variant' || typeof value !== 'object' || value === null) return [];

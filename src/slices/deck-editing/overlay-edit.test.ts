@@ -528,9 +528,11 @@ describe('목록에서 요소 조정과 링크, 글 강조가 같은 항목을 �
 			.toMatchObject(places('/groups/1/1'));
 	});
 
-	it('글을 바꾸면 링크의 단서만 고치고 강조할 글은 그대로 둔다', () => {
-		expect(change({ points: items }, { points: ['가 15분', '다른 글', '다 15분'] }, '/points/1'))
-			.toMatchObject(places('/points/1', '다른 글'));
+	it('글을 통째로 바꾸면 링크의 단서를 고치고 지운 부분의 강조도 지운다', () => {
+		const row = change({ points: items }, { points: ['가 15분', '다른 글', '다 15분'] }, '/points/1');
+		const { adjust, links } = places('/points/1', '다른 글');
+		expect(row).toMatchObject({ adjust, links });
+		expect(row).not.toHaveProperty('marks');
 	});
 
 	it('자식 차례의 링크도 조정과 같이 글과 태그를 남기고 낡은 형제 수를 뺀다', () => {
@@ -540,4 +542,55 @@ describe('목록에서 요소 조정과 링크, 글 강조가 같은 항목을 �
 		expect(row?.links).toEqual([{ at: '1/2', tag: 'li', text: '나 15분' }]);
 		expect(row?.adjust).toEqual([{ ...row?.links?.[0], size: 40 }]);
 	});
+});
+
+it('문장 앞에 같은 수를 덧붙이면 강조한 수의 차례도 바꾸고 되돌린다', () => {
+	const title = '15분 발표 뒤 15분 토론';
+	const mark = { at: '/title', text: '15분', nth: 2, accent: true } as const;
+	const deck = deckOf([segment('a', { props: { title }, marks: [mark] })]);
+	const next = apply(deck, { kind: 'setProps', id: 'a', props: { title: '15분 전 ' + title } },
+		{ kind: 'setDeck', theme: 'night', type: { title: { font: 'mono' } } });
+	expect(next.segments[0].marks).toEqual([{ ...mark, nth: 3 }]);
+});
+
+it('같은 문장을 여러 줄 붙여넣어도 원래 항목과 옆 칸의 부분 강조를 섞지 않는다', () => {
+	const phrase = '15분 발표 뒤 15분 토론';
+	const props = content({ points: [phrase, phrase] });
+	const marks = [{ at: '/points/0', text: '15분', nth: 2, bold: true }, { at: '/points/1', text: '토론', accent: true }] as const;
+	const deck = deckOf([lined('a', { props, marks: [...marks] })]);
+	const cells = { rows: [[phrase], ['15분 전 ']], table: false };
+	const plan = planPaste(props, ['points', 0], text, cells, { before: '', after: phrase });
+	if (typeof plan === 'string') throw new Error(plan);
+	const [row] = apply(deck, { kind: 'setProps', id: 'a', props: plan.props, list: plan.list }).segments;
+	expect(row.props.points).toEqual([phrase, '15분 전 ' + phrase, phrase]);
+	expect(row.marks).toEqual([{ ...marks[0], at: '/points/1', nth: 3 }, { ...marks[1], at: '/points/2' }]);
+});
+
+it('같은 글을 공유한 버전은 각자 다른 강조로 커서에서 바꾼 숫자를 따라간다', () => {
+	const props = { title: '1000' };
+	const mark = { at: '/title', text: '00', nth: 2 };
+	const deck = deckOf([segment('a', { props, marks: [{ ...mark, bold: true }], takes: [
+		{ id: 'first', use: true, name: '사용' },
+		{ ...segment('other', { props, marks: [{ ...mark, accent: true }] }), name: '다른 버전' }
+	] })]);
+	const [row] = apply(deck, { kind: 'setProps', id: 'a', props: { title: '10000' }, follow: { other: 'board' },
+		edits: { at: '/title', steps: [{ start: 1, end: 1, insert: '0' }] } }).segments;
+	expect(row.marks).toEqual([{ ...mark, nth: 3, bold: true }]);
+	expect(row.takes?.[1]).toMatchObject({ props: row.props, marks: [{ ...mark, nth: 3, accent: true }] });
+});
+
+it('한 강조 가운데 여러 줄을 붙이면 커서 양쪽에 남은 원래 글만 각각 강조한다', () => {
+	const props = content({ points: ['15분', '15분'] });
+	const deck = deckOf([lined('a', { props, marks: [
+		{ at: '/points/0', text: '15분', bold: true }, { at: '/points/1', text: '15분', accent: true }
+	] })]);
+	const cells = { rows: [['분'], ['사이'], ['15']], table: false };
+	const plan = planPaste(props, ['points', 0], text, cells, { before: '15', after: '분' });
+	if (typeof plan === 'string') throw new Error(plan);
+	const [row] = apply(deck, { kind: 'setProps', id: 'a', props: plan.props, list: plan.list, edits: plan.edits }).segments;
+	expect(row.props.points).toEqual(['15분', '사이', '15분', '15분']);
+	expect(row.marks).toEqual([
+		{ at: '/points/0', text: '15', bold: true }, { at: '/points/2', text: '분', bold: true },
+		{ at: '/points/3', text: '15분', accent: true }
+	]);
 });

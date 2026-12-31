@@ -21,7 +21,7 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 ## Pick a starting point
 
 - **Set up a checkout, declare fields or change prop versions.** Read [Setup and scene declarations](references/declarations.md) for the exact TypeScript configuration, dependencies, imports, variants and migrations.
-- **Implement or debug movement.** Read [Rendering and replay](references/rendering.md) for all seven inputs, Svelte, imperative mounts, CSS motion, morph anchors, seeded randomness and WebGL cleanup.
+- **Implement or debug movement.** Read [Rendering and replay](references/rendering.md) for the seven required inputs, optional `marks`, Svelte, imperative mounts, CSS motion, morph anchors, seeded randomness and WebGL cleanup.
 - **Load an image, video or texture.** Read [Media and readiness](references/readiness.md) before writing a load handler or investigating a stalled capture. Mark a blank fallback for an unreadable image or video with `data-media-unread` so the presenter can see which slide is affected.
 - **Move the camera between two pictures.** Start from the bundled `examples/scenes/still-move/` folder and follow [Rest on stills and move with a clip](references/readiness.md#rest-on-stills-and-move-with-a-clip). It shows a still at each stop and plays a clip in between.
 - **Let people point at one bar, building or sensor.** The line that drew it reaches the agent without any work. Read [Let people point at what they see](references/objects.md) when things in one picture have their own number or value. For a canvas start from the bundled `examples/scenes/named-bars/` folder.

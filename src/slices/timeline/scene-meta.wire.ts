@@ -9,7 +9,7 @@ import { AnchorName, SceneId } from './segment.values.ts';
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -59,7 +59,7 @@ const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
 const Words = v.nullable(NonEmpty);
 
 const FieldShape: v.GenericSchema<unknown> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words, emphasis: v.exactOptional(v.literal(true)) }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, description: Words, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => FieldShape) }),
 	v.strictObject({ kind: v.literal('beat'), label: NonEmpty, description: Words }),

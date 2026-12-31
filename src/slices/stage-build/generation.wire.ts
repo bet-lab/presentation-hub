@@ -71,10 +71,10 @@ export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir:
 /**
  * 장면 메타의 칸. 꼴의 정본은 scene-kit 의 meta.ts 다. 이 슬라이스는 scene-kit 을 import하지 않으므로 같은 꼴을
  * 여기 다시 적고, 계약 시험(tests/contract/scene-meta.test.ts)이 둘이 같은지 본다.
- * 적지 않은 열쇠는 빠지지 않고 null·false·[] 로 채워져 있다.
+ * 글의 emphasis를 제외하면 적지 않은 열쇠는 null·false·[] 로 채워져 있다.
  */
 export type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -143,7 +143,7 @@ const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
 const Words = v.nullable(NonEmpty);
 
 const FieldShape: v.GenericSchema<FieldJson> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words, emphasis: v.exactOptional(v.literal(true)) }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, description: Words, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => FieldShape) }),
 	v.strictObject({ kind: v.literal('beat'), label: NonEmpty, description: Words }),

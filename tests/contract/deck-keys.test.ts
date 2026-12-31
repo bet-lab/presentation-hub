@@ -76,7 +76,7 @@ it('두 판독기와 쓰는 쪽의 덱·구간·버전 열쇠가 같다', () => 
 	const before = play(base);
 	if ('errors' in before) throw new Error(JSON.stringify(before.errors));
 	expect(play({ ...base, language: 'ko', firstPage: 2, segments: [{ ...plain, marks: look.marks, links: look.links }] }))
-		.toEqual({ ...before, firstPage: 2, segments: [{ ...before.segments[0], links: look.links }] });
+		.toEqual({ ...before, firstPage: 2, segments: [{ ...before.segments[0], links: look.links, marks: look.marks }] });
 });
 
 it('노트·테마 수정과 이동, 버전 남기기·전환·삭제와 구간 합치기 뒤에도 제 모습과 구역을 따른다', () => {
