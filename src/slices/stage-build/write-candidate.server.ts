@@ -444,7 +444,10 @@ export function createSavePreparation(
 			return answer.commit === commit || answer.unchanged && sameInputs(answer.paths, files);
 		},
 		async scenes() {
-			return (await early)?.scenes ?? live();
+			// 저장하지 않은 덱의 발표는 저장 준비를 기다리는 차례를 거치지 않는다.
+			const current = live();
+			if (!early) return current;
+			return Promise.race([current, early.then((answer) => answer?.scenes ?? current)]);
 		}
 	};
 }

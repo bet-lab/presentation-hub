@@ -23,12 +23,12 @@ function alive(pid: number) {
 }
 
 /** 둘 중 먼저 뜬 프로세스가 어느 쪽이든 시험이 고른 빌더만 풀어 준다. */
-async function preparing(early = false) {
+async function preparing(first: 'live' | 'check' | 'neither' = 'live') {
 	const repo = await fixture();
 	const barrier = await builderBarrier();
 	repo.close.push(barrier.cleanup);
 	await barrier.hold();
-	if (early) expect(await ensureInstalled(repo.root, repo.root, () => {}, true)).toBeNull();
+	if (first !== 'live') expect(await ensureInstalled(repo.root, repo.root, () => {}, true)).toBeNull();
 	const hub = await repo.start(['--import', loader], { PH_TEST_BUILDER: barrier.builderJs, HUB_TEST_SKIP_PREPARE: '' });
 	repo.close.push(barrier.open);
 	const list = fetch(hub.url + '/decks.json');
@@ -36,8 +36,8 @@ async function preparing(early = false) {
 	const pid = (file: string) => readFile(join(dirname(barrier.builderJs), file), 'utf8').then((text) => text.trim().split('\n'));
 	const isolated = (await pid('isolated'))[0];
 	const check = (await pid('starts')).indexOf(isolated) + 1;
-	await barrier.release(early ? check : 3 - check);
-	if (!early) expect((await list).status, hub.output()).toBe(200);
+	if (first !== 'neither') await barrier.release(first === 'check' ? check : 3 - check);
+	if (first === 'live') expect((await list).status, hub.output()).toBe(200);
 	const copies = async () => (await readdir(tmpdir())).filter((name) => name.startsWith(`ph-write-${hub.pid}-`)).length;
 	const save = (title: string, id = 'book', bytes = original) => fetch(hub.url + '/api/decks/' + id, {
 		method: 'PUT', body: format({ ...book, id, title }),
@@ -45,7 +45,7 @@ async function preparing(early = false) {
 			origin: hub.url, 'content-type': 'application/json', 'if-match': '"' + createHash('sha256').update(bytes).digest('hex') + '"'
 		}
 	});
-	return { ...repo, hub, barrier, copies, save, list, builder: Number(isolated) };
+	return { ...repo, hub, barrier, copies, save, list, builder: Number(isolated), live: 3 - check };
 }
 
 it('미리 만드는 중에 들어온 저장은 빌더를 더 띄우지 않고 그 답으로 끝난다', async () => {
@@ -97,7 +97,7 @@ it('미리 만드는 중에 끄면 빌더를 끝내고 검사 사본을 치운 �
 }, 120_000);
 
 it('첫 라이브 빌드가 멈춰 있어도 같은 태그로 겹친 두 저장은 한 번만 커밋한다', async () => {
-	const { git, head, initial, hub, barrier, save, list } = await preparing(true);
+	const { git, head, initial, hub, barrier, save, list } = await preparing('check');
 	try {
 		const results = await Promise.all([save('첫 저장'), save('첫 저장')]);
 		expect(results.map((response) => response.status).sort(), hub.output()).toEqual([204, 412]);
@@ -113,7 +113,7 @@ it('첫 라이브 빌드가 멈춰 있어도 같은 태그로 겹친 두 저장�
 }, 90_000);
 
 it('첫 라이브 빌드 중 둘째 저장과 다른 덱의 저장도 같은 장면 목록을 쓴다', async () => {
-	const { save, barrier, list, root, git } = await preparing(true);
+	const { save, barrier, list, root, git } = await preparing('check');
 	try {
 		expect((await save('첫째')).status).toBe(204);
 		const again = async (id: string) => save('둘째', id, await readFile(join(root, 'decks', id, 'deck.json'), 'utf8'));
@@ -130,5 +130,25 @@ it('첫 라이브 빌드 중 둘째 저장과 다른 덱의 저장도 같은 장
 	} finally {
 		await barrier.open();
 		await list;
+	}
+}, 90_000);
+
+it('첫 빌드 중 누른 발표는 라이브가 준비되면 저장용 빌드를 기다리지 않는다', async () => {
+	const { hub, barrier, list, live, initial, head } = await preparing('neither');
+	const present = fetch(hub.url + '/api/decks/book/present', {
+		method: 'POST', body: format({ ...book, title: '아직 저장하지 않은 발표' }),
+		headers: {
+			origin: hub.url, 'content-type': 'application/json', 'if-match': '"' + createHash('sha256').update(original).digest('hex') + '"'
+		}
+	});
+	try {
+		await barrier.release(live);
+		expect((await list).status, hub.output()).toBe(200);
+		const response = await Promise.race([present, new Promise<null>((resolve) => setTimeout(() => resolve(null), 5000))]);
+		expect(response?.status, hub.output()).toBe(201);
+		expect(await head()).toBe(initial);
+	} finally {
+		await barrier.open();
+		await present;
 	}
 }, 90_000);
