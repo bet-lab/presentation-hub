@@ -4,6 +4,8 @@ import type { JsonObject, JsonValue } from './format.wire.ts';
 import type { InspectorAsset, InspectorLibrary } from './inspector.wire.ts';
 import type { MediaKind } from './media-kinds.client.ts';
 import { pathOf, pointerOf, textHolders } from './overlay.values.ts';
+import type { ElementTool } from './element-tool.svelte.ts';
+import type { PictureTurns } from './picture-turns.client.ts';
 import type { FieldJson } from './ports.ts';
 import { isJsonObject, Props } from './props.values.ts';
 
@@ -15,6 +17,10 @@ export type InspectorContext = EditorPart & {
 	at: string | undefined;
 	/** 무대의 글을 새로 고른 횟수. 자리가 같아도 새로 골랐는지 이것으로 안다. */
 	picks: number;
+	/** 무대에서 요소를 고르고 재는 도구 */
+	tool?: Pick<ElementTool, 'seek' | 'clear' | 'picked'>;
+	/** 고른 그림의 차례. 무대와 함께 쓴다 */
+	turns: PictureTurns;
 };
 /** shift는 목록 칸에서 끼우거나 빼거나 옮긴 항목이다. 덧씌운 값이 그 항목을 따라간다 */
 export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift) => string;

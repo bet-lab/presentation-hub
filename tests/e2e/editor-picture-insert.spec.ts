@@ -24,14 +24,15 @@ test.beforeEach(async ({ page, controls }) => {
 		deck.segments = [
 			{ id: 'words', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '규칙과 무늬' }, beats: [] }, row,
 			{ id: 'grid', scene: 'image-grid', sceneVersion: 1, seed: 2, props: { title: '두 그림', pictures: [image('앞'), image('뒤')] }, beats: [] },
-			{ id: 'free', scene: 'free-layout', sceneVersion: 1, seed: 3, props: { boxes: [] }, beats: [] }
+			{ id: 'free', scene: 'free-layout', sceneVersion: 2, seed: 3, props: { boxes: [] }, beats: [] },
+			{ id: 'large', scene: 'full-image', sceneVersion: 3, seed: 4, props: { image: old, caption: '무늬', fit: 'fill', zoom: 2, centerX: 0.3, centerY: 0.4 }, beats: [] }
 		];
 	});
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
 });
 
-function png(tint: number) {
-	const photo = new PNG({ width: 96, height: 54 });
+function png(tint: number, width = 96, height = 54) {
+	const photo = new PNG({ width, height });
 	for (let i = 0; i < photo.data.length; i += 4) photo.data.set([i % 241, tint, 124, 255], i);
 	const buffer = PNG.sync.write(photo);
 	return { buffer, ref: 'media:' + sha256(buffer) };
@@ -103,6 +104,126 @@ test('그림 칸이 하나면 놓거나 붙인 그림으로 바꾸고, 저장한
 			await expect(picture).toHaveJSProperty('naturalWidth', changed ? 96 : 964);
 		});
 	}
+});
+
+test('구도를 정해 둔 큰 그림에 비율이 다른 그림을 놓거나 붙이면, 속성에서 바꿀 때처럼 자르기 창이 먼저 보인다', async ({ page, controls }, info) => {
+	await select(page, 'large');
+	const dialog = page.getByRole('dialog');
+	const files = [info.outputPath('무늬.png'), info.outputPath('다른 무늬.png')], dropped = [png(140), png(20)];
+	for (const [at, path] of files.entries()) await writeFile(path, dropped[at].buffer);
+	// 속성이 다른 탭을 보이는 동안에도 거친다
+	await page.locator('[data-inspector]').getByRole('radio', { name: '노트' }).click();
+	const seen = async () => {
+		await expect(dialog).toContainText('바꿀 그림의 구도');
+		await expect(dialog.locator('[data-crop-window]')).toBeVisible({ timeout: 15_000 });
+	};
+	await (await dragOver(page, [files[0]]))();
+	await seen();
+	await button(dialog, '취소').click();
+	await expect(cover(page)).toBeFocused();
+	await paste(page, png(170).buffer);
+	await seen();
+	await controls.save('setProps', () => button(dialog, '적용').click(), async (_, deck) => {
+		expect(deck.segments[4].props).toMatchObject({ image: fresh(), fit: 'fill', zoom: 2 });
+	});
+	// 비율이 같으면 바로 바꾼다
+	await controls.save('setProps', async () => { await (await dragOver(page, [files[1]]))(); }, async (_, deck) => {
+		expect(deck.segments[4].props).toMatchObject({ image: dropped[1].ref, zoom: 2 });
+	});
+	await expect(dialog).toHaveCount(0);
+});
+
+test('무대에 그림을 잇달아 넣으면 앞 그림의 자르기 창은 닫히고 나중 그림만 남는다', async ({ page, controls }) => {
+	await select(page, 'large');
+	const picture = stage(page).locator('img');
+	await loaded(picture);
+	const [width, height] = await picture.evaluate((node: HTMLImageElement) => [node.naturalWidth, node.naturalHeight]);
+	const dialog = page.getByRole('dialog');
+	// 창이 뜨면 더 넣을 수 없으니 뜨기 전에 함께 넣는다
+	const both = (first: Buffer, second: Buffer) => cover(page).evaluate((node, files) => {
+		for (const bytes of files) {
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File([new Uint8Array(bytes)], '무늬.png', { type: 'image/png' }));
+			node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+		}
+	}, [[...first], [...second]]);
+	const other = png(40), same = png(90, width, height), last = png(200, 60, 90);
+	await controls.save('setProps', () => both(other.buffer, same.buffer), async (_, deck) => {
+		expect(deck.segments[4].props).toMatchObject({ image: same.ref, zoom: 2 });
+	});
+	await expect(dialog).toHaveCount(0);
+	await both(other.buffer, last.buffer);
+	await expect(dialog.locator('[data-crop-window]')).toBeVisible({ timeout: 15_000 });
+	await expect(dialog.locator('img').first()).toHaveJSProperty('naturalWidth', 60);
+	await controls.save('setProps', () => button(dialog, '적용').click(), async (_, deck) => {
+		expect(deck.segments[4].props).toMatchObject({ image: last.ref, fit: 'fill' });
+	});
+	// 이미 든 그림을 나중에 넣어도 앞 그림의 창은 남지 않는다
+	await both(other.buffer, last.buffer);
+	await notice(page, '이미 들어 있는 그림입니다.');
+	await expect(dialog).toHaveCount(0);
+});
+
+for (const [name, slow] of [['먼저', 0], ['나중에', 1500]] as const) {
+	test(`속성에서 고른 그림이 ${name} 읽혀도, 뒤이어 이미 든 그림을 무대에 붙이면 자르기 창이 남지 않는다`, async ({ page }) => {
+		await select(page, 'large');
+		await loaded(stage(page).locator('img'));
+		const input = page.locator('[data-inspector] [data-field-group="media"] input[type="file"]');
+		await cover(page).evaluate(async (node, { bytes, slow, old }) => {
+			const now = await (await fetch('/media/' + old.slice(6))).blob();
+			const file = new File([new Uint8Array(bytes)], '다른 무늬.png', { type: 'image/png' });
+			const read = file.arrayBuffer.bind(file);
+			file.arrayBuffer = async () => { await new Promise((done) => setTimeout(done, slow)); return read(); };
+			const input = document.querySelector<HTMLInputElement>('[data-inspector] [data-field-group="media"] input[type="file"]');
+			if (!input) throw new Error('그림 칸이 없다');
+			Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+			input.dispatchEvent(new Event('change', { bubbles: true }));
+			const clipboardData = new DataTransfer();
+			clipboardData.items.add(new File([now], '무늬.png', { type: 'image/png' }));
+			node.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+		}, { bytes: [...png(40).buffer], slow, old });
+		await notice(page, '이미 들어 있는 그림입니다.');
+		await expect(input).toBeEnabled();
+		// 늦게 읽힌 그림이 창을 여는지까지 본다
+		await page.waitForTimeout(slow + 1500);
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		await expect(button(page, '되돌리기')).toBeDisabled();
+	});
+}
+
+test('속성에서 고른 그림은 읽는 동안 그 칸이 사라져도 고른 항목에 들어가고, 넣지 못하면 무대에 까닭을 알린다', async ({ page, controls }) => {
+	const inspector = page.locator('[data-inspector]');
+	/** 놓아줄 때까지 다 읽히지 않는 파일을 속성의 첫 매체 칸에서 고른다 */
+	const pick = (buffer: Buffer) => page.evaluate((bytes) => {
+		const input = document.querySelector<HTMLInputElement>('[data-inspector] [data-field-group="media"] input[type="file"]');
+		if (!input) throw new Error('그림 칸이 없다');
+		const file = new File([new Uint8Array(bytes)], '무늬.png', { type: 'image/png' }), read = file.arrayBuffer.bind(file);
+		file.arrayBuffer = async () => {
+			await new Promise((done) => document.addEventListener('release', done, { once: true }));
+			return read();
+		};
+		Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+		input.dispatchEvent(new Event('change', { bubbles: true }));
+	}, [...buffer]);
+	const release = () => page.evaluate(() => { document.dispatchEvent(new Event('release')); });
+	const reading = inspector.getByText('파일 확인 중');
+	await select(page, 'grid');
+	await pick(png(70).buffer);
+	await expect(reading).toBeVisible();
+	await select(page, 'words');
+	await release();
+	await notice(page, '그사이 편집 내용이 바뀌어 그림을 넣지 않았습니다. 다시 넣으세요.');
+	await controls.unchanged();
+	await select(page, 'grid');
+	const first = png(40);
+	await pick(first.buffer);
+	await expect(reading).toBeVisible();
+	await inspector.getByRole('combobox', { name: '그림 순서' }).click();
+	await page.getByRole('option', { name: /^2\./ }).click();
+	await expect(reading).toHaveCount(0);
+	await controls.save('setProps', release, async (_, deck) => {
+		expect(deck.segments[2].props.pictures).toMatchObject([{ src: first.ref }, { src: old }]);
+	});
 });
 
 test('그림 칸이 여럿이면 고른 그림만 바꾸고, 없거나 정할 수 없으면 받는다는 표시 없이 까닭을 알린다', async ({ page, controls }, info) => {

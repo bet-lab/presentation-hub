@@ -128,11 +128,11 @@ describe('buildGeneration', () => {
 	it('자유 배치 미리보기의 멈춤점과 두 매체를 읽고 잘못된 상자는 칸마다 거절한다', async () => {
 		const scenes = sceneMetasOf({ generation: sharedBuild, lastBuild: null });
 		const layout = scenes.scenes.find(({ id }) => id === 'free-layout');
-		expect(layout).toMatchObject({ name: '자유 배치', kind: 'slide', version: 1, beats: [0.17, 0.83, 1] });
+		expect(layout).toMatchObject({ name: '자유 배치', kind: 'slide', version: 2, beats: [0.17, 0.83, 1] });
 		const contentRoot = await newCache();
 		/** 같은 세대에서 나온 선언으로 실제 덱 파일을 연다. */
 		const read = async (props: unknown) => {
-			const segment = { id: 'page', scene: 'free-layout', sceneVersion: 1, seed: 1, props, beats: layout?.beats?.map((at) => ({ at })) };
+			const segment = { id: 'page', scene: 'free-layout', sceneVersion: 2, seed: 1, props, beats: layout?.beats?.map((at) => ({ at })) };
 			await putDeck(contentRoot, 'boxes', deckJson({ id: 'boxes', title: '배치', segments: [segment] }));
 			return openDeck({ contentRoot, id: 'boxes', scenes });
 		};
@@ -148,7 +148,7 @@ describe('buildGeneration', () => {
 			{ ...area, kind: 'text', width: 0, text: '', color: '#000', font: 'serif' },
 			{ ...area, kind: 'shape', shape: 'path', fill: 'url(x)', stroke: '--color-border', height: -1 },
 			{ ...area, kind: 'video', src: 'https://example.invalid/video', appear: 4 },
-			{ ...area, kind: 'image', src: 'data:,x', alt: '', style: 'display:none' },
+			{ ...area, kind: 'image', src: 'data:,x', alt: '', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5, style: 'display:none' },
 			{ ...area, kind: 'html' }
 		] });
 		if (invalid.ok) throw new Error('선언과 다른 상자를 받았다');

@@ -46,7 +46,7 @@ function source(h: number, picture: typeof native, upper = front, behind = false
 	];
 	return {
 		v: 1, id, title: '규칙과 무늬', canvas: { w: 1280, h }, theme: 'default',
-		segments: [{ id: 'patterns', scene: 'free-layout', sceneVersion: 1, seed: 7, props: { boxes }, beats: [{ at: 1, dur: 500 }] }]
+		segments: [{ id: 'patterns', scene: 'free-layout', sceneVersion: 2, seed: 7, props: { boxes }, beats: [{ at: 1, dur: 500 }] }]
 	};
 }
 

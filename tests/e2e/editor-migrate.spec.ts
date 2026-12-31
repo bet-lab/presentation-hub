@@ -56,7 +56,7 @@ test('쓰지 않던 이전 판을 골라 쓰면 그때 옮길 수 있다', async
 	await controls.open((deck) => {
 		prepare(deck);
 		deck.segments = [{
-			...image, sceneVersion: 2, props: { ...image.props, fit: 'fill' },
+			...image, sceneVersion: 3, props: { ...image.props, fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 },
 			takes: [{ id: 'a', name: '그림', use: true }, { ...chart, id: 'b', name: '차트' }]
 		}];
 	});
@@ -105,7 +105,7 @@ test('내보내기에서 해당 장을 열고 모두 옮겨도 두 그림이 같
 	}, async (tab, deck, changed) => {
 		if (!changed) return;
 		expect(deck.segments[0]).toMatchObject({ sceneVersion: 4, props: { legendPlace: 'top', showValues: false } });
-		expect(deck.segments[1]).toMatchObject({ sceneVersion: 2, props: { fit: 'fill' } });
+		expect(deck.segments[1]).toMatchObject({ sceneVersion: 3, props: { fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 } });
 		same(await picture(tab), before);
 		await select(tab, 'image');
 		same(await picture(tab), second);

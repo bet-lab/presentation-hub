@@ -1,14 +1,14 @@
 <script lang="ts">
 	import { Hand } from '@lucide/svelte';
 	import type { PinPanel } from './editor-pins.svelte.ts';
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { flushSync, tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import CoveredFrame from '$hub-ui/parts/CoveredFrame.svelte';
 	import type { BoxPick, EditorView } from './editor.client.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { JsonValue } from './format.wire.ts';
 	import { layered } from './segment-list.client.ts';
-	import { sameItem, sameValue } from './inspector.client.ts';
+	import { sameItem, sameValue, type FieldPath } from './inspector.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
@@ -20,20 +20,25 @@
 	import { drawing, scenePoint } from './free-layout-input.client.ts';
 	import { sceneSpace } from './free-layout.client.ts';
 	import { closedToPictures, createPictureInsert, fileProblem, pictureSpot } from './picture-insert.client.ts';
+	import { cropAt } from './picture-cells.client.ts';
+	import type { PictureTurns, Show } from './picture-turns.client.ts';
 	import PictureDrop from './PictureDrop.svelte';
 	import { shelf } from './picture-shelf.svelte.ts';
 	import SegmentTurns from './SegmentTurns.svelte';
 	import SlidePicture from './SlidePicture.svelte';
+	import { pointerOf } from './overlay.values.ts';
+	import PictureCrop from './PictureCrop.svelte';
 	import type { PreviewTargetJson } from './preview.client.ts';
 	import { lookOwner, nearShots, shotOf, undrawable, usedTake } from './take-view.client.ts';
 	import { previewFilm } from './take-film.client.ts';
 	import TakePlayer from './TakePlayer.svelte';
 	import TakeStrip from './TakeStrip.svelte';
 
-	let { session, view, playing, play, save, offline, pins, tool, stacked, insert, bring, previewing = $bindable(false), picked = $bindable(), interactive = $bindable(false),
+	let { session, view, playing, play, save, offline, pins, tool, turns, stacked, insert, bring, previewing = $bindable(false), picked = $bindable(), interactive = $bindable(false),
 		scrubbing = $bindable(false), layoutBusy = $bindable(false) }: {
 		pins: PinPanel;
 		tool: ElementTool;
+		turns: PictureTurns;
 		interactive?: boolean;
 		scrubbing?: boolean;
 		layoutBusy?: boolean;
@@ -150,11 +155,22 @@
 	/** 놓은 자리를 그림에서 읽을 수 없는 동안에는 상자를 만들지 않는다. 붙이는 것은 자리를 묻지 않는다 */
 	const adrift = $derived(typeof spot === 'string' || spot.kind !== 'box' || drawing(view) ? '' : view.target && 't' in view.target ?
 		'전환을 보는 중에는 놓을 자리를 알 수 없습니다. 멈춤 지점으로 옮긴 뒤 놓으세요.' : '화면을 그리는 중입니다. 그림이 보인 뒤 다시 놓으세요.');
+	/** 새 그림의 구도를 정할 칸. 속성이 보이지 않아도 여기의 자르기 창이 받는다 */
+	let cutting = $state('');
+	const crop = $derived(cutting ? cropAt(view, cutting) : null);
+	let cutter = $state<ReturnType<typeof PictureCrop>>();
+	const toCover = () => wrap?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
+	export const closedToPicture = () => closed;
+	/** 차례가 확인한 편집에서 창이 열리도록 화면을 바로 맞춘다 */
+	export function askCrop(path: FieldPath, ref: string, show: Show) {
+		flushSync(() => { cutting = pointerOf(path); });
+		void cutter?.show(ref, show);
+		return !!cutter;
+	}
 	const pictures = untrack(() => createPictureInsert(session.actions, {
 		closed: () => closed, picked: () => place, box: () => box,
 		choose: (index) => chooseBoxes([index])
-	}));
-	onDestroy(pictures.dispose);
+	}, turns));
 	/** 무대나 속성의 목록에서 고른 상자들. 지난 판을 보는 동안에는 없다 */
 	export function pickedBoxes() {
 		return segment?.scene === 'free-layout' && !view.peek ? heldBoxes(held, segment, view.outside) : [];
@@ -174,7 +190,7 @@
 	function dropPictures(event: DragEvent, files: File[]) {
 		const drawn = drawing(view);
 		const at = frame && segment && drawn && scenePoint(frame, drawn.layout, sceneSpace(size, segment), event);
-		wrap?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')?.focus({ preventScroll: true });
+		toCover();
 		if (at || typeof spot === 'string' || spot.kind !== 'box') pictures.put(files, at || undefined);
 		else session.actions.notify('놓은 자리를 알 수 없어 그림을 넣지 않았습니다. 다시 놓으세요.');
 	}
@@ -311,6 +327,7 @@
 						problem={(files) => fileProblem(files, session.actions.formats, true) || (typeof spot === 'string' ? spot : '')} drop={dropPictures} refuse={session.actions.notify} />
 				</div>
 			</div>
+			{#if crop}<PictureCrop bind:this={cutter} context={{ view, actions: session.actions, tool, turns }} {...crop} leave={toCover} />{/if}
 			{#if view.preview?.error}
 				<div role="status" class="mt-2 flex flex-wrap items-center gap-2 text-warning">
 					{view.preview.error}

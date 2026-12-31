@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type JsonObject } from './format.wire.ts';
+import { cropAt } from './picture-cells.client.ts';
 import { closedToPictures, createPictureInsert, fileProblem, pastedFiles, pictureSpot } from './picture-insert.client.ts';
+import { createPictureTurns } from './picture-turns.client.ts';
 import type { FieldJson, MediaFormats } from './ports.ts';
 import { switchTake } from './take-view.client.ts';
 
@@ -15,9 +17,13 @@ const pictures: FieldJson = {
 };
 const amount = (label: string) => ({ kind: 'number' as const, label, description: null, unit: null, min: null, max: null, step: null });
 const frame = Object.fromEntries(['x', 'y', 'width', 'height', 'rotation', 'appear'].map((name) => [name, amount(name)]));
+const number = (min: number, max: number): FieldJson => ({ kind: 'number', label: '수', description: null, min, max, step: null, unit: null });
+const view: Record<string, FieldJson> = {
+	fit: { kind: 'select', label: '맞춤', description: null, options: ['whole', 'fill'] }, zoom: number(1, 8), centerX: number(0, 1), centerY: number(0, 1)
+};
 const boxes: FieldJson = {
 	kind: 'list', description: null,
-	item: { kind: 'variant', label: '상자', description: null, tag: 'kind', cases: { image: { ...frame, src: media('그림'), alt: words } } }
+	item: { kind: 'variant', label: '상자', description: null, tag: 'kind', cases: { image: { ...frame, src: media('그림'), alt: words, ...view } } }
 };
 const scene = (id: string, fields: Record<string, FieldJson>) => ({
 	id, version: 1, name: id, kind: 'slide' as const, fields, anchors: [], beats: [], beatDur: 500, continuable: false, variantOf: null
@@ -64,8 +70,10 @@ async function open(first: string) {
 	const { actions } = session;
 	await session.saving.refresh();
 	actions.select({ segment: first, beat: 0 });
-	const insert = createPictureInsert(actions, { closed: () => state.closed, picked: () => state.picked, box: () => null, choose });
-	stops.push(session.dispose, insert.dispose);
+	const closed = () => state.closed;
+	const turns = createPictureTurns(actions, { closed, ask: () => false });
+	const insert = createPictureInsert(actions, { closed, picked: () => state.picked, box: () => null, choose }, turns);
+	stops.push(session.dispose, turns.dispose);
 	return {
 		session, actions, notify, choose, state, insert,
 		now: (id = first) => session.now().segments.find((row) => row.id === id)?.props
@@ -154,6 +162,23 @@ describe('붙여넣은 그림', () => {
 		expect(put).not.toHaveBeenCalled();
 		expect(paste(row, [file])).toBe(true);
 		expect(put).toHaveBeenCalledExactlyOnceWith([file]);
+	});
+});
+
+describe('구도가 있는 칸', () => {
+	const fields: Record<string, FieldJson> = { photo: media('그림'), caption: words, ...view };
+	const item = { photo: old, caption: '설명', fit: 'fill', zoom: 2, centerX: 0.5, centerY: 0.5 };
+	const at = (props: JsonObject, own: Record<string, FieldJson>, pointer: string) => cropAt({
+		segment: { id: 'a', scene: 'own', sceneVersion: 1, seed: 0, props, beats: [] },
+		generation: { ...generation, sceneMetas: { scenes: [scene('own', own)] } }
+	}, pointer);
+	it('장면의 칸이나 목록 항목에서 그림과 함께 묶인 구도를 찾는다', () => {
+		expect(at(item, fields, '/photo')).toMatchObject({ item, path: [], wordsLabel: '제목', fields: { media: 'photo', words: 'caption' } });
+		const list: FieldJson = { kind: 'list', description: null, item: { kind: 'variant', label: '', description: null, tag: 'kind', cases: { image: fields } } };
+		const rows = [{ kind: 'image', ...item, zoom: 3 }, { kind: 'image', ...item }];
+		expect(at({ rows }, { rows: list }, '/rows/1/photo')).toMatchObject({ item: rows[1], path: ['rows', 1] });
+		expect(at({ photo: old }, { photo: media('그림') }, '/photo')).toBeNull();
+		expect(at(item, fields, '/없음')).toBeNull();
 	});
 });
 

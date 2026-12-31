@@ -24,7 +24,7 @@ const deck = (id: string, height: number, hash = image) => JSON.stringify({
 			enter: { kind: 'push', ease: 'linear', dur: 1000 }
 		},
 		{ ...title('third'), enter: { kind: 'zoom', ease: 'linear', dur: 1000 } },
-		{ ...title('last'), scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + far, caption: '', fit: 'fill' } }
+		{ ...title('last'), scene: 'full-image', sceneVersion: 3, props: { image: 'media:' + far, caption: '', fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 } }
 	]
 });
 

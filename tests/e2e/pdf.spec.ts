@@ -66,7 +66,7 @@ const MISSING = '0'.repeat(64);
 /** 매체 칸이 있는 기본 장면과 그 칸. 그 칸만 저장소에 없는 매체로 바꾼 덱을 찍는다 */
 const LOST = [
 	{ scene: 'two-column', sceneVersion: 1, field: 'image' },
-	{ scene: 'full-image', sceneVersion: 2, field: 'image' },
+	{ scene: 'full-image', sceneVersion: 3, field: 'image' },
 	{ scene: 'pan-board', sceneVersion: 1, field: 'clip' }
 ] as const;
 
@@ -197,6 +197,8 @@ test.beforeAll(async () => {
 	await mkdir(scene, { recursive: true });
 	for (const [name, text] of Object.entries(NEVER_READY)) await writeFile(join(scene, name), text);
 	await putDeck(content.root, 'stuck', afterThree('stuck', { id: 'stuck', scene: 'never-ready', sceneVersion: 1, seed: 1, props: {}, beats: [] }));
+	// 더 새 허브에서 옮긴 덱을 앞 판의 허브가 받은 모습이다
+	await putDeck(content.root, 'newer', afterThree('newer', { ...titleSegment('last', '넷'), sceneVersion: 99 }));
 	for (const { scene, sceneVersion, field } of LOST) {
 		const preview: unknown = JSON.parse(await readFile(join(HUB, 'src/scenes', scene, 'preview.json'), 'utf8'));
 		if (typeof preview !== 'object' || preview === null) throw new Error(`${scene} 의 preview.json 이 객체가 아니다`);
@@ -269,6 +271,19 @@ test('준비 약속이 끝나지 않는 장면을 띄우는 정지 자리에서 
 	expect(await isFile(out)).toBe(false);
 });
 
+test('허브의 장면보다 새 판으로 적힌 구간이 있으면 안내 상자를 찍지 않고, 그 정지 자리와 까닭을 알리고 실패한다', async () => {
+	test.setTimeout(90_000);
+	const engine = engineOf(test.info());
+	const out = join(where().out, `newer-${engine}.pdf`);
+	const ran = await printDeck({ deck: 'newer', content: where().content, out, engine });
+	expect(ran.code, ran.output).toBe(1);
+	// 앞의 여섯 쪽은 찍히므로 상자가 놓인 바로 그 자리에서 멈춘다
+	expect(ran.output).toContain('정지 자리 7(PDF 7쪽)에서 멈췄다: 슬라이드를 그리지 못했습니다: title.');
+	expect(ran.output).toContain('scene-version-newer');
+	expect(ran.output).toContain('pdf: newer 덱을 찍지 못했다. 파일을 쓰지 않았다');
+	expect(await isFile(out)).toBe(false);
+});
+
 for (const { scene, field } of LOST) {
 	test(`${scene} 의 ${field} 칸이 읽지 못하는 매체를 가리키는 덱은 그 장면이 준비되지 못한 정지 자리에서 그 번호와 매체를 알리고 실패한다`, async () => {
 		test.setTimeout(90_000);
@@ -330,7 +345,7 @@ test('뒤에서 미리 띄운 그림이 깨지면 PDF와 자동 검사는 그림
 	const { content } = where();
 	const id = 'missing-image';
 	const preview = JSON.parse(await readFile(join(HUB, 'src/scenes/full-image/preview.json'), 'utf8'));
-	const lost = { id: 'lost', scene: 'full-image', sceneVersion: 2, seed: 1, props: { ...preview, image: `media:${MISSING}` }, beats: [] };
+	const lost = { id: 'lost', scene: 'full-image', sceneVersion: 3, seed: 1, props: { ...preview, image: `media:${MISSING}` }, beats: [] };
 	const segments = [titleSegment('one', '하나'), titleSegment('two', '둘'), lost, titleSegment('four', '넷')];
 	await putDeck(content, id, deckJson({ id, title: '그림을 읽지 못한 곳', segments }));
 	const hub = await startHub({ content });

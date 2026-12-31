@@ -64,6 +64,7 @@
 	let drag = $state<{ to: number; revision: number } | null>(null);
 	/** 새 항목에 넣을 매체를 고르는 중이다. 고르기 전에는 덱에 아무것도 더하지 않는다. */
 	let adding = $state<MediaKind | null>(null);
+	let adder = $state<ReturnType<typeof InspectorMedia>>();
 	let root = $state<HTMLElement>();
 	/** 메뉴에서 고른 상자의 종류. 고르지 않고 닫았으면 null이다. */
 	let landing: NewBox['kind'] | null = null;
@@ -163,6 +164,7 @@
 	}
 	function add() {
 		if (adding) {
+			adder?.cancel();
 			adding = null;
 			void tick().then(() => focus('[data-add-item]'));
 		} else if (field.kind === 'media') adding = mediaKind(label, name);
@@ -340,7 +342,7 @@
 			</div>
 		</div>
 		{#if adding}
-			<InspectorMedia {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />
+			<InspectorMedia bind:this={adder} {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />
 		{/if}
 		{#if index >= 0}
 			{#key slot}

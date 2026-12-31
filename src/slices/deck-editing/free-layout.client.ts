@@ -124,7 +124,8 @@ export const step = 24;
 function contents(what: NewBox): JsonObject {
 	if (what.kind === 'text') return { text: '글', color: '--color-text-primary', font: '--font-sans' };
 	if (what.kind === 'shape') return { shape: 'rect', fill: '--color-accent-muted', stroke: '--color-accent-muted' };
-	return { src: what.src, alt: '' };
+	const media = { src: what.src, alt: '' };
+	return what.kind === 'image' ? { ...media, fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } : media;
 }
 
 /**

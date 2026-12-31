@@ -604,7 +604,7 @@ it('발표에서 제외한 장만 쓰는 그림은 정리 뒤에도 바이트가
 	const gone = device('unused');
 	const deck = {
 		v: 1, id: 'talk', title: '발표', canvas: { w: 1280, h: 720 }, theme: 'default',
-		segments: [{ id: 'cover', skip: true, scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: 'media:' + kept.sha256 }, beats: [] }]
+		segments: [{ id: 'cover', skip: true, scene: 'full-image', sceneVersion: 3, seed: 1, props: { image: 'media:' + kept.sha256 }, beats: [] }]
 	};
 	await git('update-ref', 'refs/heads/topic', await commit({ ...kept.meta, 'decks/talk/deck.json': JSON.stringify(deck) }));
 	expect(await run()).toEqual([{ category: 'media', name: gone.name, deletedAt }]);
