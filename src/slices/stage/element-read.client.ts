@@ -153,7 +153,7 @@ const TRIAL = 10;
  * 요소에 스타일을 잠깐 걸어 가며 읽고, 끝나면 인라인 스타일을 되돌린다. 돌리거나 기울인 묶음에서는 값의 가로가 화면의 가로가 아니라서 실제로 옮겨
  * 보아야 안다. 한 차례 안에서 끝나 화면에는 보이지 않는다
  */
-function trying<T>(element: Element, read: (wear: (style: string) => void) => T): T {
+export function trying<T>(element: Element, read: (wear: (style: string) => void) => T): T {
 	const written = element.getAttribute('style');
 	// 전환은 길이만 없앤다. 전환할 속성을 바꾸면 돌던 전환이 끊긴다
 	const still = `${written ?? ''};transition-duration:0s!important;transition-delay:0s!important`;

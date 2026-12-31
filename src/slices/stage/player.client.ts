@@ -19,6 +19,7 @@ import {
 	type ThemeNotice
 } from './deck.model.ts';
 import { readElementCommand } from './element-tool.wire.ts';
+import { inspectStage } from './inspect.client.ts';
 import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
 import { standObjects, type ObjectDeck } from './annotation.client.ts';
@@ -137,6 +138,8 @@ export type PlayerOptions = PlayerPorts & {
 		pictures?: typeof createPictureSearch;
 		/** 겹친 물체와 터치로 고를 수 있는 가까운 물체들이다. */
 		candidates?: ReturnType<typeof answerObjectCandidates>;
+		/** 테마 화면이 캡처 틀에 물은 여백과 글자 값 */
+		inspect?: typeof inspectStage;
 		/** 발표 화면에서 앱의 주석 도구가 켜진 동안 물체를 고를 수 있게 한다 */
 		stand(deck: ObjectDeck): ReturnType<typeof standObjects>;
 		/** 캡처 문서에서 장면이 붙인 이름을 읽는 창구를 연다. 장면 검사가 쓴다 */
@@ -751,6 +754,7 @@ export function startPlayer(
 				answer,
 				pictures: createPictureSearch,
 				candidates: answerObjectCandidates(win, picker),
+				inspect: inspectStage,
 				stand: (deck) => standObjects(win, picker, deck),
 				check: (deck) => Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true })
 			},

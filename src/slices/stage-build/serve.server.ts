@@ -169,7 +169,7 @@ export type DeckDocumentInput = {
  * 넣어 낸다(덱을 읽지 못했으면 그 까닭을 싣는다).
  * 문서는 덱 파일에 따라 바뀌므로 저장해 두지 않게 한다
  */
-async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captureThemes?: readonly string[] }): Promise<Response> {
+async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captureThemes?: readonly string[]; applied?: boolean }): Promise<Response> {
 	let opened = readOpenedDeck(o.opened);
 	if (opened === null) throw new Error('덱을 연 결과의 꼴이 맞지 않다');
 	const missing = deckIsMissing(opened);
@@ -178,7 +178,7 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 	if (generation === null) return plainText(503, noGenerationText(o.generations.lastBuild));
 	// 카드와 발표는 원래의 테마 대체 동작을 지킨다. 캡처는 검사를 통과한 테마만 쓰고 덱 사본에만 반영한다.
 	if (o.captureThemes !== undefined) {
-		const selected = withCaptureTheme(generation, opened, o.captureThemes);
+		const selected = withCaptureTheme(generation, opened, o.captureThemes, o.applied);
 		if ('issue' in selected) return plainText(400, selected.issue);
 		opened = selected;
 	}
@@ -197,9 +197,11 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 
 /**
  * 없는 덱은 호출부가 먼저 걸러낸다. 거절된 덱도 주소로 지정한 테마는 검사한다. 테마를 지정하면 덱 전체 글자 설정을 뺀다. 남겨 두면
- * 테마마다 다른 글꼴과 굵기가 보이지 않는다.
+ * 테마마다 다른 글꼴과 굵기가 보이지 않는다. applied 면 덱에 그 테마를 적용한 결과다. 적용과 똑같이 테마의 이름만 바꾸고 나머지는 둔다.
  */
-export function withCaptureTheme(generation: BuiltGenerationJson, opened: OpenedDeckJson, themes: readonly string[]): OpenedDeckJson | { issue: string } {
+export function withCaptureTheme(
+	generation: BuiltGenerationJson, opened: OpenedDeckJson, themes: readonly string[], applied = false
+): OpenedDeckJson | { issue: string } {
 	const theme = themes[0] ?? (opened.ok ? opened.deck.theme : undefined);
 	if (themes.length > 1 || theme === '') return { issue: '캡처할 테마 id를 하나만 지정한다' };
 	if (theme === undefined) return opened;
@@ -207,7 +209,7 @@ export function withCaptureTheme(generation: BuiltGenerationJson, opened: Opened
 	if (issue !== null) return { issue };
 	if (!opened.ok || themes.length === 0) return opened;
 	const deck: typeof opened.deck = { ...opened.deck, theme };
-	delete deck.type;
+	if (!applied) delete deck.type;
 	return { ...opened, deck };
 }
 
@@ -269,9 +271,9 @@ export function createPresenterCards() {
 	};
 }
 
-/** 캡처 주소의 theme 매개변수는 생략하거나 하나만 준다. */
-export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonly string[]): Promise<Response> {
-	return deckDocument({ ...o, mode: 'capture', captureThemes });
+/** 캡처 주소의 theme 매개변수는 생략하거나 하나만 준다. applied 는 덱 전체 글자 설정을 남겨 적용한 결과를 그린다. */
+export function deckCaptureDocument(o: DeckDocumentInput, captureThemes: readonly string[], applied = false): Promise<Response> {
+	return deckDocument({ ...o, mode: 'capture', captureThemes, applied });
 }
 
 /**
