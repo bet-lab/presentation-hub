@@ -14,7 +14,7 @@ export function openRehearsalTime(
 	// 호출자가 표시나 노트가 든 객체를 건네도 정지 자리와 덱 식별자만 복사한다.
 	const { deck, workspace, baked, revision } = scope;
 	const source = { deck, workspace, baked, revision };
-	const points = stops.map(({ at, segment, segmentId, beat, progress }) => ({ at, segment, segmentId, beat, progress }));
+	const points = stops.map(({ at, segment, segmentId, beat, progress, page }) => ({ at, segment, segmentId, beat, progress, ...(page && { page }) }));
 	if (!validRehearsalDeck(source, points)) return null;
 	const { append, ...history } = rehearsalHistory(win, source);
 	const locate = (p: RehearsalPoint | null): number | null => {

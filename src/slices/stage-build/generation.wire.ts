@@ -928,7 +928,7 @@ export type DeckReferencesJson = { deck: string; sourceStops?: number[]; fallbac
 export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string; pictures?: Record<string, string> };
 
 /** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
-export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
+export type PresenterStopJson = { segment: number; beat: number; page?: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
 
 /** 발표자 보기가 그릴 덱. deck-catalog 의 PresenterDeckJson 과 같은 꼴이다 */
 export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800 }; stops: PresenterStopJson[] };

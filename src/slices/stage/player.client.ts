@@ -20,6 +20,7 @@ import {
 } from './deck.model.ts';
 import { readElementCommand } from './element-tool.wire.ts';
 import { checkLayout, type LayoutChecks } from './layout-check.client.ts';
+import { footerWarning } from './page-frame.client.ts';
 import { inspectStage } from './inspect.client.ts';
 import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
@@ -337,6 +338,14 @@ export function createPlayer(o: PlayerOptions): Player {
 		watch: {
 			...page.watch,
 			arrived: (at) => {
+				if (o.mode instanceof CaptureMode) {
+					const stage = o.root.querySelector<HTMLElement>('.ph-stage:not([inert])');
+					if (stage) {
+						const warning = footerWarning(stage);
+						if (warning) stage.dataset.footerWarning = warning;
+						else delete stage.dataset.footerWarning;
+					}
+				}
 				page.watch.arrived(at);
 				pictures?.arrived(at);
 				stand?.arrived();
@@ -800,7 +809,7 @@ export type BakedPresenterJson = {
 	baked?: { deck: string; revision: string };
 	title: string;
 	canvas: { w: 1280; h: 720 | 800 };
-	stops: { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } }[];
+	stops: { segment: number; beat: number; page?: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } }[];
 };
 
 /** 구운 덱의 ph-data.data. 원본 해시는 덱 안에 지키고, 주소를 줄 때만 aliases 에서 고른 해시로 바꾼다. */

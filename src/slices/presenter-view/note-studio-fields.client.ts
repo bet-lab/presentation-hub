@@ -96,15 +96,16 @@ export function studioContext(api: NotePanelApi, item: NoteRequest, file: NoteFi
 	let updateTitle: (title?: string) => void = () => {};
 	for (const index of [segment - 1, segment, segment + 1]) {
 		const row = file.segments[index];
+		const page = index + (api.firstPage ?? 1);
 		if (!row) continue;
 		const here = index === segment;
 		const before = index < segment;
 		const line = element(doc, 'div', 'ns-neighbour');
 		if (here) line.dataset.current = '';
-		const number = element(doc, 'span', 'ns-number', String(index + 1));
+		const number = element(doc, 'span', 'ns-number', String(page));
 		const content = element(doc, 'div', 'ns-idea');
 		const name = typeof row.props === 'object' && row.props && 'title' in row.props && typeof row.props.title === 'string'
-			? row.props.title : '슬라이드 ' + (index + 1);
+			? row.props.title : '슬라이드 ' + page;
 		const summary = here ? proposal?.reason : before ? proposal?.context?.before : proposal?.context?.after;
 		const heading = element(doc, 'strong', '', name);
 		if (here) updateTitle = title => { heading.textContent = title ?? name; };
@@ -120,18 +121,18 @@ export function studioContext(api: NotePanelApi, item: NoteRequest, file: NoteFi
 		host.append(line);
 		if (here) continue;
 		const ask = button(doc, 'ns-quiet', '수정 요청');
-		ask.setAttribute('aria-label', (index + 1) + '장 수정 요청');
+		ask.setAttribute('aria-label', page + '장 수정 요청');
 		ask.setAttribute('aria-expanded', 'false');
 		const form = element(doc, 'div', 'ns-follow');
 		form.hidden = true;
 		const prompt = element(doc, 'textarea', '');
-		prompt.setAttribute('aria-label', (index + 1) + '장 수정 방향');
+		prompt.setAttribute('aria-label', page + '장 수정 방향');
 		prompt.rows = 3;
 		prompt.value = (before ? '다음 장으로 자연스럽게 이어지도록 마무리를 다듬어 줘.' : '앞 장에서 이어지도록 도입부를 다듬어 줘.') +
 			(summary ? '\n' + summary : '');
 		const send = button(doc, '', '별도 요청 보내기');
 		const scope = element(doc, 'select', '');
-		scope.setAttribute('aria-label', (index + 1) + '장 수정 범위');
+		scope.setAttribute('aria-label', page + '장 수정 범위');
 		for (const [value, label] of [['both', '노트와 필요한 화면 수정'], ['note', '노트만'], ['screen', '화면만']]) {
 			const option = element(doc, 'option', '', label);
 			option.value = value;

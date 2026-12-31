@@ -32,7 +32,7 @@ export type PdfResultJson = { ok: true; pdf: Uint8Array; pages: number } | { ok:
 export type ExpandPrintDeck = ExpandDeckForCheck<SceneMetaListJson>;
 
 /** 찍을 요청, 또는 찍지 않는 까닭(issues 는 찾은 문제마다 한 줄, summary 는 무엇을 하지 못했는지) */
-export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: string[]; sourceIndices?: number[] } | { ok: false; issues: string[]; summary: string; reason?: 'unknown-stop' };
+export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: string[]; sourceIndices?: number[]; firstPage?: number } | { ok: false; issues: string[]; summary: string; reason?: 'unknown-stop' };
 
 /** 덱의 문제 하나를 규칙 이름과 자리가 앞에 붙은 한 줄로 적는다 */
 const issueLine = ({ rule, path, message }: { rule: string; path: string; message: string }): string =>
@@ -78,7 +78,8 @@ export async function preparePdf(o: {
 	const indices = captureAt !== undefined ? [captureAt] : o.pages === 'slide' ? lastStops(plan.stops) : null;
 	const path = indices && { stops: segments.length, indices };
 	return {
-		ok: true, ...(opened.sourceIndices && { sourceIndices: opened.sourceIndices }), segments,
+		ok: true, ...(opened.sourceIndices && { sourceIndices: opened.sourceIndices }),
+		...(typeof deck.firstPage === 'number' && { firstPage: deck.firstPage }), segments,
 		request: {
 			generationDir: generation.dir, generationId: generation.manifest.id,
 			document: await playerDocument({ generation, mode: 'capture', opened, derived, captureAt }),

@@ -25,7 +25,7 @@ import {
 	type Enter,
 	type Segment
 } from './plan.model.ts';
-import { InvalidValue, Millis, Progress, ProgressRange } from './progress.values.ts';
+import { InvalidValue, Millis, PageNumber, Progress, ProgressRange } from './progress.values.ts';
 import {
 	Canvas,
 	DeckId,
@@ -587,7 +587,7 @@ const frameOf = (raw: ReadSegmentJson) => {
 	if (raw.pageFrame === false) return new HidesFrame();
 	const source = optional(raw.source, SourceLine.parse);
 	if (!raw.skip) return new FollowsDeckFrame(source);
-	return source instanceof Unset ? new HidesFrame() : new SourceOnly(source);
+	return new SourceOnly(source);
 };
 
 const segmentOf = (raw: ReadSegmentJson): Segment => {
@@ -628,12 +628,14 @@ export function readDeck(raw: unknown): Deck | TimelineRejectedJson {
 	const beatErrors = parsed.output.segments.flatMap(beatIssues);
 	if (beatErrors.length > 0) return rejected(beatErrors);
 	const deck = parsed.output;
+	const footer = deck.footer && [deck.footer.text, deck.footer.date].filter(Boolean).join(' · ');
 	return new Deck(
 		must(Canvas.parse(deck.canvas.w, deck.canvas.h)),
 		must(ThemeId.parse(deck.theme)),
 		// 적지 않은 pageFrame 은 false 와 같다
-		deck.pageFrame === true ? new FrameOn() : new FrameOff(),
+		deck.pageFrame === true ? new FrameOn(optional(footer, SourceLine.parse)) : new FrameOff(),
 		optional(deck.type, Overlaid.parse),
+		must(PageNumber.parse(deck.firstPage ?? 1)),
 		deck.segments.map(segmentOf)
 	);
 }

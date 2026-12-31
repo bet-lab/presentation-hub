@@ -256,13 +256,15 @@ function describe(at: number, sight: Sight, visible: Shown, frame: StageFrame, s
 	};
 }
 
-/** 쪽 번호와 출처 줄은 장면이 아니라 무대가 그려 고를 수 있는 요소에 들지 않는다 */
+/** 쪽 번호와 출처, 바닥글은 장면이 아니라 무대가 그려 고를 수 있는 요소에 들지 않는다 */
 const isPageFrame = (scale: Scale, { x, y }: { readonly x: number; readonly y: number }): boolean =>
-	[...scale.root.shadowRoot?.querySelectorAll('.ph-page-source > span, .ph-page-number') ?? []].some((line) => {
+	[...scale.root.shadowRoot?.querySelectorAll('.ph-page-source, .ph-page-footer, .ph-page-number') ?? []].some((line) => {
 		const range = line.ownerDocument.createRange();
 		range.selectNodeContents(line);
-		const box = scale.boxOf(range.getBoundingClientRect());
-		return x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4;
+		return [...range.getClientRects()].some(rect => {
+			const box = scale.boxOf(rect);
+			return x >= box.x - 4 && x <= box.x + box.w + 4 && y >= box.y - 4 && y <= box.y + box.h + 4;
+		});
 	});
 
 export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQueryJson['pick']): InspectionJson {
@@ -282,9 +284,10 @@ export function inspectStage({ segment, canvas }: ObjectStage, pick: InspectQuer
 		}));
 		// 차례는 온 목록에서 센다. 보이는 것이 달라져도 고른 요소의 차례는 그대로다
 		const pickable: Sight = { ...sight, choices: sight.choices.filter(({ element }) => visible.has(element)) };
-		const chosen = pick === null ? -1 : 'at' in pick ? pick.at : sight.choices.findIndex(({ element }) =>
+		const page = pick !== null && 'x' in pick && isPageFrame(scale, pick);
+		const chosen = pick === null || page ? -1 : 'at' in pick ? pick.at : sight.choices.findIndex(({ element }) =>
 			element === elementAt(pickable, scale.ruler, { x: (pick.x - offset.x) / scale.times, y: (pick.y - offset.y) / scale.times }));
-		const missed = pick !== null && 'x' in pick && isPageFrame(scale, pick) ? 'page-frame' : 'empty';
+		const missed = page ? 'page-frame' : 'empty';
 		const found: InspectionJson = {
 			guides: guidesOf(sight, visible, frame, scale, canvas),
 			elements: sight.choices.map(({ element, picture }) => {

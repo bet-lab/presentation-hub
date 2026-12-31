@@ -93,7 +93,9 @@ export const bodyInPage = (settled: boolean): BodyClipJson | SkippedJson | null 
 	probe.remove();
 	const x = Math.round(box.left);
 	const width = Math.round(box.width);
-	const bottom = Math.floor(box.top + foot * scale);
+	// 여러 줄로 올라온 공통 바닥글이 있으면 그 위 끝까지만 본문 자리다
+	const footer = theme.shadowRoot?.querySelector('.ph-page-lines')?.getBoundingClientRect();
+	const bottom = Math.floor(Math.min(box.top + foot * scale, footer?.top ?? Infinity));
 	const skip = (reading: SkippedJson | null): BodyClipJson | SkippedJson | null => {
 		if (balanced === null || balanced >= bottom) return reading;
 		return { x, y: balanced, width, height: bottom - balanced, scale: 1 / scale, balance: 0, clearance: reading };

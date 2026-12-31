@@ -19,16 +19,16 @@ const deckLine = ({ id, title }: DeckJson, workspace: string | undefined) =>
 	oneLine(`덱 「${title}」 (decks/${id}/deck.json${workspace === undefined ? '' : ', 실험 ' + workspace})`);
 
 /** 번호와 제목으로 부르는 구간의 이름 */
-function nameAt({ segments }: DeckJson, { scenes }: SceneMetaListJson, index: number) {
+function nameAt({ segments }: DeckJson, { scenes }: SceneMetaListJson, index: number, firstPage = 1) {
 	const segment = segments[index];
-	return `${index + 1}번 「${segmentTitle(segment, scenes.find((meta) => meta.id === segment.scene))}」`;
+	return `${index + firstPage}번 「${segmentTitle(segment, scenes.find((meta) => meta.id === segment.scene))}」`;
 }
 
 /** 구간 하나를 적은 줄과 그 구간을 연 편집 화면의 주소. 주소 뒤에 멈춤점(&beat=)을 붙인다 */
-function slideAt(deck: DeckJson, metas: SceneMetaListJson, index: number, page: string, original = index) {
+function slideAt(deck: DeckJson, metas: SceneMetaListJson, index: number, page: string, original = index, firstPage = 1) {
 	const { id, scene } = deck.segments[index];
 	return {
-		line: `${oneLine(`- ${nameAt(deck, metas, index)} · 컴포넌트 ${scene} · segments[${original}]`)} · id ${idText(id)}`,
+		line: `${oneLine(`- ${nameAt(deck, metas, index, firstPage)} · 컴포넌트 ${scene} · segments[${original}]`)} · id ${idText(id)}`,
 		// 짝 없는 서로게이트는 주소로 적을 수 없어 encodeURIComponent가 던진다. 비워 두면 편집기가 첫 구간을 연다. 닮은 글자로 바꾸면
 		// 그 글자를 id로 가진 다른 구간이 열릴 수 있다
 		edit: `${page}?segment=${id.isWellFormed() ? encodeURIComponent(id) : ''}`
@@ -69,6 +69,6 @@ export function deckReferences(
 	return {
 		deck: deckLine(deck, at.workspace), ...(opened.sourceStops && { sourceStops: opened.sourceStops }),
 		...(opened.fallbackStops && { fallbackStops: opened.fallbackStops }),
-		slides: deck.segments.map((_, index) => slideAt(deck, metas, index, at.page, opened.sourceIndices?.[index]))
+		slides: deck.segments.map((_, index) => slideAt(deck, metas, index, at.page, opened.sourceIndices?.[index], deck.firstPage))
 	};
 }

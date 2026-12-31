@@ -1,6 +1,7 @@
 // 편집기는 흐르는 재생 시계 대신 한 프레임을 지정한다. 덱 펴기와 구간 준비·전환·그리기는 발표와 공유한다.
 import { DeckFileProblem, PlayerFault, type DeckMessage } from './deck.model.ts';
 import { Detail, Fraction } from './deck.values.ts';
+import { footerWarning } from './page-frame.client.ts';
 import { readFrame } from './frame.wire.ts';
 import { createElementTool, type ElementTool } from './element-tool.client.ts';
 import { elementReply, type ElementCommandJson, type ElementStateJson } from './element-tool.wire.ts';
@@ -204,11 +205,18 @@ export function createPreviewDrawing(o: PreviewOptions) {
 		const layout = placement(current);
 		if (!layout) return fail(request, '화면 크기를 읽지 못했다');
 		const transition = report && { ...report, seq: request.seq.value };
+		const issues = warnings(current, report);
+		const stop = current.timeline.stops[frame.stop.value];
+		if (stop?.pageFrame?.footer && !(frame.transition instanceof Transition)) {
+			const stage = o.drawing.placed(current, stop.segment)?.placed.frame.stage;
+			const message = stage && footerWarning(stage);
+			if (message) issues.push({ segment: request.segment.text, message });
+		}
 		item.ready = true;
 		o.reply({
 			type: 'preview-drawn', ...previewStamp(request), segment: request.segment.text,
 			at: frame.stop.value, progress: progress.value, time: frame.time.seconds,
-			warnings: warnings(current, report), transition, layout
+			warnings: issues, transition, layout
 		});
 		tell();
 	}

@@ -280,7 +280,7 @@ export function leavesView(mine: DeckJson, joined: DeckJson, segment: string | n
 	const { added, removed, moved, changed, settings } = deckDifference(mine, joined);
 	const at = joined.segments.findIndex(({ id }) => id === segment);
 	return !added.length && !removed.length && !moved.length && settings.every((key) =>
-		['title', 'language', 'sections', 'runs', 'footer', 'firstPage'].includes(key)) &&
+		['title', 'language', 'sections', 'runs'].includes(key) || (!joined.pageFrame && (key === 'footer' || key === 'firstPage'))) &&
 		(at < 0 || joined.segments.slice(Math.max(0, at - 1), at + 1).every(({ id }) => !changed.includes(id)));
 }
 

@@ -5,6 +5,7 @@ const count = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const name = v.pipe(v.string(), v.check((text) => text.trim().length > 0));
 const scope = v.strictObject({ deck: name, workspace: v.nullable(name), baked: v.boolean(), revision: name });
 const point = v.strictObject({
+	page: v.exactOptional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 	at: count, segment: count, segmentId: name, beat: count,
 	progress: v.pipe(v.number(), v.minValue(0), v.maxValue(1))
 });

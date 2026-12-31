@@ -91,7 +91,7 @@ export function rehearsalSegments(run: RehearsalRun, previous?: RehearsalRun) {
 			s.beat === before[i].beat && s.progress === before[i].progress && (s.firstMs > 0) === (before[i].firstMs > 0));
 		const previousMs = before && same && times.firstMs ? durations(before).firstMs : null;
 		return {
-			segmentId, segment: stops[0].segment, ...times, goalMs, previousMs,
+			segmentId, segment: stops[0].segment, ...(stops[0].page && { page: stops[0].page }), ...times, goalMs, previousMs,
 			goalDeltaMs: goalMs !== null && times.firstMs ? times.firstMs - goalMs : null,
 			previousDeltaMs: previousMs !== null ? times.firstMs - previousMs : null
 		};

@@ -28,10 +28,10 @@ type DeckPrintPorts = {
 
 /** 편집기에서 고른 장의 id로 제외 뒤의 자리를 찾는다. 파일 이름에는 편집기 목록의 번호를 쓴다. */
 function oneSlide(ready: Ready, wanted: Extract<Wanted, { format: 'png' }>, id: string) {
-	const { segments, sourceIndices } = ready;
+	const { segments, sourceIndices, firstPage } = ready;
 	const first = segments.indexOf(wanted.segment);
 	const index = new Set(segments.slice(0, first)).size;
-	const number = (sourceIndices?.[index] ?? index) + 1;
+	const number = firstPage === undefined ? (sourceIndices?.[index] ?? index) + 1 : firstPage + index;
 	return { ...ready, file: `${id}-${number}-${wanted.beat + 1}` };
 }
 
@@ -74,7 +74,7 @@ function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSig
 
 function failed(ready: Ready, result: Failure, format: string) {
 	const stop = result.stop === null ? null : failedCaptureStop(ready.segments, result.stop, result.segmentId);
-	const place = stop === null ? null : stopPlaces(ready.segments, new Set([stop + 1]), ready.sourceIndices)[0];
+	const place = stop === null ? null : stopPlaces(ready.segments, new Set([stop + 1]), ready.sourceIndices, ready.firstPage)[0];
 	if (!place) return plainText(409, `덱을 열지 못해 ${format}를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.`);
 	if (format === 'PNG') {
 		const why = result.message.startsWith('장면의 버전') ? '장면의 버전이 맞지 않아 그리지 못했습니다.'

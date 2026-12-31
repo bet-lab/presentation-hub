@@ -41,6 +41,8 @@ export const overflowsInPage = (o: { w: number; h: number; quote?: boolean; foun
 		return `무대가 장면에 내준 상자(.ph-theme)가 캔버스(${w}×${h})와 다르다(${place(whole)})`;
 	}
 	const problems: string[] = [];
+	const footer = shown.getAttribute('data-footer-warning');
+	if (footer) problems.push(footer);
 	/** 요소와 그 조상의 불투명도를 모두 곱한 값 */
 	const opacityOf = (el: Element): number => {
 		let opacity = 1;

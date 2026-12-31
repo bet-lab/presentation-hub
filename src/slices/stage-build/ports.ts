@@ -124,7 +124,7 @@ export type ExpandThumbnail = (deck: JsonValue) => {
 		scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number]; continueFrom?: number | null;
 		canvas?: JsonValue; adjust?: JsonValue;
 	}[];
-	stops: { segment: number; progress: number; at: number; pageFrame: { page: number | null; source: string | null } | null }[];
+	stops: { segment: number; progress: number; at: number; pageFrame: { page: number | null; source: string | null; footer?: string } | null }[];
 } | { errors: { message: string }[] };
 /** 기본 멈춤점을 넣은 한 구간짜리 덱이다. 촬영은 도착 자리에서 한다. */
 export type PreviewDeck = (id: string, version: number, preview: JsonValue, beats?: readonly number[] | null) =>

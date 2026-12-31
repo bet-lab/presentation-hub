@@ -334,10 +334,10 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		const stop = deck.stops[at];
 		if (stop === undefined) return;
 		const count = places.get(stop.segment.value) ?? 1;
-		parts.placeNow.textContent = String(slideNumber(stop));
+		parts.placeNow.textContent = String(stop.segment.value + 1);
 		parts.placeBeat.textContent = beatText(stop, places);
 		const beat = count > 1 ? `, 장면 ${count}개 가운데 ${stop.beat.value + 1}번째` : '';
-		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${slideNumber(stop)}번째${beat}`);
+		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${stop.segment.value + 1}번째${beat}`);
 	};
 
 	const drawNextNotes = (following: number | null): void => {
@@ -392,7 +392,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	let different = false;
 	let notice = '';
-	const number = createSlideNumber({ total: places.size, now: () => o.now(), go: (slide) => goSlide(slide), changed: () => drawStatus(linkOf(last)) });
+	const number = createSlideNumber({ first: deck.stops[0] ? slideNumber(deck.stops[0]) : 1, total: places.size, now: () => o.now(), go: (slide) => goSlide(slide), changed: () => drawStatus(linkOf(last)) });
 	const stopLayout = mountLayout(parts.main, parts.layout, deck.canvas.w / deck.canvas.h, memory, number);
 	/** 이음 상태의 자리에 그린 번호의 글 */
 	let shownTyped = '';

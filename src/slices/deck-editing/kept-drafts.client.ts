@@ -57,7 +57,11 @@ function lookAt(deck: DeckJson, place: Place): LookJson | null {
 /** 그 칸에 지금 적힌 글. 구간이나 버전, 칸이 없으면 null이다 */
 export function cellText(deck: DeckJson, place: Place): string | null {
 	const { segment, at } = place;
-	if (segment === null) return at === 'title' ? deck.title : null;
+	if (segment === null) {
+		if (at === 'footer.text' && deck.pageFrame) return deck.footer?.text ?? '';
+		if (at === 'footer.date' && deck.pageFrame) return deck.footer?.date ?? '';
+		return at === 'title' ? deck.title : null;
+	}
 	const look = lookAt(deck, place);
 	if (!look) return null;
 	if (at === 'notes') return look.notes ?? '';

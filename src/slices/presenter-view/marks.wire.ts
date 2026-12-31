@@ -4,6 +4,7 @@ import * as v from 'valibot';
 const index = v.pipe(v.number(), v.safeInteger(), v.minValue(0));
 const name = v.pipe(v.string(), v.nonEmpty());
 const point = v.strictObject({
+	page: v.exactOptional(v.pipe(v.number(), v.safeInteger(), v.minValue(1))),
 	at: index, segment: index, beat: index, segmentId: name,
 	progress: v.pipe(v.number(), v.minValue(0), v.maxValue(1))
 });

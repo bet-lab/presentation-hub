@@ -132,7 +132,7 @@ export function mountNoteRequests(api: NotePanelApi) {
 		inbox.title = detached ? '보관한 초안과 요청 보기' : '보낸 요청과 답변 보기 · 대기 중에는 복사, 수정, 삭제할 수 있습니다.';
 		const item = pending();
 		quick.hidden = editing || !item;
-		if (item) quick.title = location(item) + ' · 방금 보낸 요청을 에이전트에게 전달할 말 복사';
+		if (item) quick.title = location(item, api.firstPage) + ' · 방금 보낸 요청을 에이전트에게 전달할 말 복사';
 		const text = saved ? '이어서 요청' : '에이전트 요청';
 		if (!inbox.hidden) {
 			if (open.title !== text) {
@@ -229,7 +229,7 @@ export function mountNoteRequests(api: NotePanelApi) {
 			refresh();
 		};
 		const context = el('div', 'nr-context');
-		context.append(el('h3', '', location(spot)), el('p', 'nr-title', spot.title));
+		context.append(el('h3', '', location(spot, api.firstPage)), el('p', 'nr-title', spot.title));
 		const excerpt = el('div', 'nr-excerpt');
 		const fields = el('div', 'nr-fields');
 		let anchor: number | undefined;
@@ -394,7 +394,7 @@ export function mountNoteRequests(api: NotePanelApi) {
 		}
 		for (const item of snapshot) {
 			const row = action('', '', () => review(item), 'nr-item');
-			row.append(el('strong', '', location(item)), el('span', '', status(item)), el('p', '', item.prompt));
+			row.append(el('strong', '', location(item, api.firstPage)), el('span', '', status(item)), el('p', '', item.prompt));
 			if (item.author) row.append(el('small', '', '요청자 ' + item.author));
 			body.append(row);
 		}
@@ -484,7 +484,7 @@ export function mountNoteRequests(api: NotePanelApi) {
 		const title = state === 'reply' && !proposal?.outcome && !unconfirmed ? '수정안 검토' : '노트 요청 · ' + status(item);
 		const update = shell(state, title, undefined, item);
 		const meta = el('div', 'nr-meta');
-		meta.append(el('strong', '', location(item)), el('span', '', scopes[item.scope]));
+		meta.append(el('strong', '', location(item, api.firstPage)), el('span', '', scopes[item.scope]));
 		if (item.author) meta.append(el('span', 'nr-author', '요청자 ' + item.author));
 		body.append(meta);
 		if (item.end) body.append(el('mark', '', item.source.slice(item.start, item.end)));
