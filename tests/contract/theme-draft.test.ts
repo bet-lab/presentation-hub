@@ -64,3 +64,11 @@ it('색의 앞뒤 공백을 무시하고 슬라이드 배경색에만 투명도�
 	expect(result.errors['--color-slide-bg']).toContain('불투명');
 	expect(previewValues({ '--color-slide-bg': ' #123456FF ' }, spec, canvas).values).toEqual({ '--color-slide-bg': '#123456FF' });
 });
+
+it('원본의 픽셀 덧셈과 뺄셈을 풀어 남은 폭 16px을 검사한다', () => {
+	const source = { ...spec, value: () => ({ state: 'read', text: 'calc(100px - 40px + 20px)' } as const) };
+	const left = (text: string) => previewValues({ '--layout-margin-left': text }, source, canvas);
+	expect(left('1184').notices).toEqual({});
+	expect(left('1184').values).toEqual({ '--layout-margin-left': '1184px' });
+	expect(left('1185').errors['--layout-margin-left']).toContain('16px');
+});

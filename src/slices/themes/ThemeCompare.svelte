@@ -49,7 +49,7 @@
 	const drafts = new SvelteMap<string, Draft & { candidate: CandidateForm }>();
 	untrack(() => keepDrafts)({
 		get held() { return session.held; },
-		get drafting() { return session.drafting || [...drafts.values()].some(({ input }) => Object.keys(input).length); },
+		get drafting() { return session.drafting || [...drafts.values()].some(({ input, candidate }) => !candidate.form.saved && Object.keys(input).length); },
 		refresh: session.refresh
 	});
 	const catalog = $derived(session.catalog);

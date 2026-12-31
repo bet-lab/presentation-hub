@@ -30,12 +30,23 @@ function candidateCss(source: string, from: string, draft: Draft, contract: Cont
 		});
 	});
 	root.walkRules((rule) => { rule.selector = scope.processSync(rule.selector); });
-	const rename = (text: string) => valueParser(text).walk((node) => {
+	const rename = (text: string, family = false) => valueParser(text).walk((node, index, nodes) => {
 		if (node.type === 'function' && node.value.toLowerCase() === 'url') return false;
 		if ((node.type !== 'string' && node.type !== 'word') || !node.value.toLowerCase().startsWith(from + '__')) return;
-		const name = id + node.value.slice(from.length);
-		// 숫자로 시작하는 ID도 글꼴과 애니메이션 이름으로 쓰려면 따옴표가 필요하다.
-		node.value = node.type === 'word' && /^\d/.test(id) ? '"' + name + '"' : name;
+		node.value = id + node.value.slice(from.length);
+		if (node.type !== 'word' || !/^\d/.test(id)) return;
+		// 숫자로 시작하는 이름은 따옴표로 묶는다. 글꼴은 쉼표 앞까지 여러 낱말이 한 이름이다.
+		if (family) {
+			for (let i = index + 1; i < nodes.length; i++) {
+				const next = nodes[i];
+				if (next.type === 'space' || next.type === 'comment') continue;
+				if (next.type !== 'word') break;
+				node.value += ' ' + next.value;
+				next.value = '';
+				if (nodes[i - 1].type === 'space') nodes[i - 1].value = '';
+			}
+		}
+		node.value = '"' + node.value + '"';
 	}).toString();
 	root.walkAtRules(/keyframes$/i, (rule) => { rule.params = rename(rule.params); });
 	const remaining = new Map(Object.entries(values));
@@ -46,7 +57,7 @@ function candidateCss(source: string, from: string, draft: Draft, contract: Cont
 			decl.value = edited;
 			remaining.delete(decl.prop);
 		}
-		if (/^(?:--|font|(?:-webkit-)?animation)/i.test(decl.prop)) decl.value = rename(decl.value);
+		if (/^(?:--|font|(?:-webkit-)?animation)/i.test(decl.prop)) decl.value = rename(decl.value, /^(?:--|font)/i.test(decl.prop));
 	});
 	if (remaining.size) return { message: '원본에 없는 값입니다. 테마 스펙을 확인해 주세요.' };
 	return { css: root.toString() };

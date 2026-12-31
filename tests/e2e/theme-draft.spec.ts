@@ -317,3 +317,28 @@ test('후보 ID가 겹치거나 응답을 잃어도 입력을 남기고, 저장�
 	expect((await git('rev-parse', 'HEAD^')).trim()).toBe(before);
 	expect((await git('diff', '--name-only', before, 'HEAD')).trim().split('\n').every((path) => path.startsWith('themes/paper-wide/'))).toBe(true);
 });
+
+for (const edited of [false, true]) {
+	test(edited ? '후보 저장 후 다시 편집하면 이동 전에 묻는다' : '후보 저장 후 열지 않고 이동해도 묻지 않는다', async ({ page, library }) => {
+		test.setTimeout(120_000);
+		const hub = await library.start();
+		await page.goto(hub.url + '/themes?theme=' + PAPER + '&view=detail');
+		await edit(page).click({ timeout: WAIT });
+		await readyStage(page, PAPER, 0);
+		await field(page, '왼쪽 여백').fill('84');
+		await field(page, '후보 ID').fill('saved-wide');
+		await field(page, '후보 이름').fill('저장한 여백');
+		await button(page, '새 후보로 저장').click();
+		await expect(button(page, '후보 열기')).toBeEnabled({ timeout: WAIT });
+		if (edited) await field(page, '왼쪽 여백').fill('92');
+		await page.locator('#close-stage').click();
+		const questions: string[] = [];
+		page.on('dialog', (dialog) => {
+			questions.push(dialog.message());
+			return dialog.accept();
+		});
+		await page.locator('[data-slot=sidebar]').getByRole('link', { name: '참고', exact: true }).click();
+		await expect(page).toHaveURL(hub.url + '/library');
+		expect(questions).toEqual(edited ? [expect.stringContaining('저장하지 않은 내용')] : []);
+	});
+}

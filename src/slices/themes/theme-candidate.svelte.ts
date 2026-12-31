@@ -31,7 +31,8 @@ export function candidateForm(api: string, from: string, tag: string | null) {
 				form.saved = id;
 				form.retry = '';
 			} else if (!result.ok && result.status < 500) {
-				form.retry = '';
+				// 재시도가 외부 변경이나 권한에 막히면 앞선 저장의 결과는 아직 모른다.
+				if (result.status !== 409 && result.status !== 403) form.retry = '';
 				form.problem = result.status === 403 ? '쓰기 권한이 없습니다. 허브에서 편집할 수 있는지 확인해 주세요.'
 					: readRefusal(answer) ?? '입력한 값과 원본을 확인하고 다시 저장해 주세요.';
 			} else throw new Error();

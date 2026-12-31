@@ -18,6 +18,17 @@ const minSpace = 16;
 
 /** 캔버스만으로 정할 수 있는 길이만 환산한다. 글꼴이나 부모에 따른 길이는 실제 무대에서 확인한다. */
 function marginPixels(text: string, canvas: Canvas) {
+	// 브라우저가 픽셀로 보여 주는 고정 여백도 저장할 때는 원본 계산식으로 읽힌다.
+	const sum = /^calc\(([^()]*)\)$/i.exec(text);
+	if (sum) {
+		const parts = sum[1].trim().split(/\s+([+-])\s+/);
+		let pixels = 0;
+		for (let i = 0; i < parts.length; i += 2) {
+			if (!/^(?:\d+(?:\.\d+)?|\.\d+)px$/i.test(parts[i])) return null;
+			pixels += (parts[i - 1] === '-' ? -1 : 1) * Number.parseFloat(parts[i]);
+		}
+		return Number.isFinite(pixels) && pixels >= 0 ? pixels : null;
+	}
 	const match = /^(\d+\.?\d*|\.\d+)(px|vw|vh)$/i.exec(text);
 	if (!match) return null;
 	const unit = match[2].toLowerCase();

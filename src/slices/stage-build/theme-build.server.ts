@@ -243,10 +243,14 @@ export async function candidateSource(
 	const theme = { id, base: 'content', bytes, resolve: (name: string) => name } as const;
 	const { passed: [original] } = checkThemes([theme], { sources, hub, content: '.' }, contract);
 	if (!original || themeSignature(original)[1] !== expected) return null;
-	const folders = new Set(original.fonts.map(({ path }) => dirname(path)));
+	// 여러 글꼴이 함께 따르는 이용 조건은 글꼴 폴더의 상위 폴더에도 둔다.
+	const folders = new Set(['.']);
+	for (const { path } of original.fonts) {
+		for (let parent = dirname(path); !folders.has(parent); parent = dirname(parent)) folders.add(parent);
+	}
 	const assets = new Map(original.fonts.map(({ path, bytes }) => [path, bytes]));
 	for (const [path, bytes] of sources) {
-		if ((folders.has(dirname(path)) || dirname(path) === '.') && isFontNotice(basename(path))) assets.set(path, bytes);
+		if (folders.has(dirname(path)) && isFontNotice(basename(path))) assets.set(path, bytes);
 	}
 	return { css: bytes.toString('utf8'), assets: [...assets].map(([path, bytes]) => ({ path, bytes })) };
 }

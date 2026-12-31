@@ -9,7 +9,7 @@ import { createThemeRemoval } from './theme-removal.server.ts';
 import { createLibraryRemoval } from './library-removal.server.ts';
 import { libraryResource, validWorkspace, type LibraryTarget } from './library.wire.ts';
 import type { CanvasTarget, LibraryFile, LibraryPorts, LibraryResult, RequestPorts } from './ports.ts';
-import { readOnly, type Access, type ResourceAccess } from './resource-access.server.ts';
+import { readOnly, saveProblem, type Access, type ResourceAccess } from './resource-access.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { deckFiles, deckThemes, serveTheme, themeTag } from './theme-service.server.ts';
 import { conditionalJson, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -193,7 +193,7 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 				validate: themes ? (commit) => o.validate(commit, undefined, sceneFailures)
 					: (commit) => o.validate(commit, before)
 			});
-			if (report.problem === 'invalid' && sceneFailures.length) return refused(422, sceneFailures[0]);
+			if (report.problem === 'invalid' && report.head === head && sceneFailures.length) return refused(422, sceneFailures[0]);
 			// 거절 사유도 처음 고정한 판과 저장하려던 원문으로만 재현한다.
 			if (!themes && report.problem === 'invalid') {
 				const paths = new Set(changes.map((file) => file.path));
@@ -201,11 +201,13 @@ export function createLibraryService(o: ResourceAccess, ports?: LibraryPorts, as
 				const issues = ports.themes.introduced(before, after);
 				if (issues.length) return rejected({ ok: false, issues });
 			}
-			const response = o.complete(head, report, name);
+			const response = 'id' in batch
+				? saveProblem(o, head, report, name, '내용 검사를 통과하지 못했습니다. 테마와 덱의 오류를 확인해 주세요.')
+					?? Response.json({ id: batch.id }, { status: 201, headers: responseHeaders() })
+				: o.complete(head, report, name);
 			if (response.ok) {
 				if (name === undefined) ports.changed();
 				else ports.workspaceChanged(name);
-				if ('id' in batch) return Response.json({ id: batch.id }, { status: 201, headers: responseHeaders() });
 				if (create) {
 					const { bytes } = changes[0];
 					return new Response(Buffer.from(bytes), { status: 201, headers: responseHeaders(fileTag(bytes)) });

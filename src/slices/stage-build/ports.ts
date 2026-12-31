@@ -102,6 +102,8 @@ export type CommittedMediaJson = { path: string; bytes: Uint8Array; mode: string
 
 /** 사본에는 Git 정보가 없다. 기기 매체만 원래 저장소의 공용 폴더를 보고 덱·메타·관계는 사본에서 읽는다. */
 export type CandidatePorts = {
+	/** 저장 화면에는 선택자나 원문이 섞인 진단 대신 검사에 걸린 테마 ID만 전한다. */
+	themeFailure?(id: string): void;
 	readCheckout(root: string): Promise<{ commonDir: string } | null>;
 	listScenes: ListScenes;
 	listDecks(contentRoot: string, generation: { manifest: SceneCheckInputJson['manifest'] }): Promise<{
