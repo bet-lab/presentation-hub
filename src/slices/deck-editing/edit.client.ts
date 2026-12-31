@@ -50,7 +50,7 @@ export type EditJson =
 	| { kind: 'spreadAdjust'; id: string; ids: string[]; items: { place: AdjustPlace; values: AdjustValues | null }[] }
 	| { kind: 'setCanvas'; canvas: DeckJson['canvas']; redraw: string[] }
 	| { kind: 'setFit'; keep: string[]; redraw: string[] }
-	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null }
+	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null; language?: DeckJson['language'] | null }
 	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
 	| { kind: 'restoreDeck'; deck: DeckJson }
 	| { kind: 'restoreSegment'; deck: DeckJson; id: string }

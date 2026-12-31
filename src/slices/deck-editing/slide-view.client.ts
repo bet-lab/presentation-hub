@@ -4,12 +4,19 @@ import type { Excerpt } from './segment-search.client.ts';
 import type { FoundSlide, Slide } from './slide-find.client.ts';
 import type { Shot } from './take-view.client.ts';
 
-/** 모두 펼친 마지막 단계의 그림. width를 주면 그 폭으로 줄인 것을 청한다. 아직 성공한 빌드가 없으면 null이다 */
-export function slideShot({ look, stops, id, deck }: Slide, workspace?: string, width?: 384 | 768): Shot | null {
+/** 모두 펼친 마지막 단계의 그림. width를 주면 그 폭으로 줄인 것을, theme을 주면 그 테마로 그린 것을 청한다. 아직 성공한 빌드가 없으면 null이다 */
+export function slideShot({ look, stops, id, deck }: Slide, workspace?: string, width?: 384 | 768, theme?: string): Shot | null {
 	if (!look) return null;
-	const url = pictureUrl({ id: deck.id, ...(workspace !== undefined && { workspace }) }, { segment: id, beat: stops, look });
-	return width === undefined ? { key: `${look}-${stops}`, url } : { key: `${look}-${stops}-w${width}`, url: url && `${url}&width=${width}` };
+	const url = pictureUrl({ id: deck.id, ...(workspace !== undefined && { workspace }) }, { segment: id, beat: stops, look, ...(theme !== undefined && { theme }) });
+	const key = `${look}-${stops}` + (theme === undefined ? '' : `-${theme}`);
+	return width === undefined ? { key, url } : { key: `${key}-w${width}`, url: url && `${url}&width=${width}` };
 }
+
+/** 고른 슬라이드를 다른 테마로 미리 볼 때 쓰는 값 */
+export const themedSlides = (slides: readonly Slide[], workspace?: string) => slides.map((slide) => ({
+	key: slide.key, theme: slide.deck.theme, language: slide.deck.language, canvas: slide.deck.canvas,
+	shot: (theme: string) => slideShot(slide, workspace, 384, theme)
+}));
 
 /** 이 기기의 날짜. 올해가 아니면 해도 적는다 */
 export function editedDay(edited: number, now = new Date()): string {

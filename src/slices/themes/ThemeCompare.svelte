@@ -9,7 +9,7 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
 	import { built, readDecks, type DeckSummary, type Positions } from './comparison.wire.ts';
-	import { applyRefusal, comparison, loadStops, problems, readJson, shelved, statuses } from './comparison.client.ts';
+	import { applyRefusal, comparison, filterOf, loadStops, problems, readJson, shelved, statuses } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { SPECIMEN_LANGUAGES, SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
 	import { themeSpecs } from './theme-spec.svelte.ts';
@@ -20,6 +20,8 @@
 	import LayoutFacts from './LayoutFacts.svelte';
 	import ThemeSpec from './ThemeSpec.svelte';
 	import { deckThemes } from './deck-theme.svelte.ts';
+	import { deckLanguageName, languageRefusal, languageWarning, themeFit, unfitReason, usableThemes, type DeckLanguage } from './theme-language.wire.ts';
+	import ThemeFilter from './ThemeFilter.svelte';
 	import { columnLabel, duplicateDeckIds, fullPositionLabel, slidePlaces } from './positions.client.ts';
 	import { clearUnsaved, unsavedState, warnUnsaved } from './unsaved.svelte.ts';
 	import ThemeRow from './ThemeRow.svelte';
@@ -105,10 +107,19 @@
 	/** 화면을 연 때 사용하지 않던 테마 */
 	let retired = $state.raw<ReadonlySet<string>>();
 	$effect.pre(() => { if (catalog && !retired) retired = retiredNow; });
-	const themes = $derived(shelved(catalog?.themes.toReversed() ?? [], retired ?? new Set()));
+	/** 화면을 연 때 두 언어를 모두 지원하던 테마. 혼합 덱에서는 먼저 놓는다 */
+	let bilingual = $state.raw<ReadonlySet<string>>();
+	$effect.pre(() => {
+		if (catalog && !bilingual) bilingual = new Set(catalog.themes.filter(({ languages }) => themeFit('mixed', languages) === 'fits').map(({ id }) => id));
+	});
+	const link = $derived(deck ? catalog?.decks.find((item) => item.id === deck) : undefined);
+	const deckLanguage = $derived(link?.language);
+	const themes = $derived(shelved(catalog?.themes.toReversed() ?? [], retired ?? new Set(), deckLanguage === 'mixed' ? bilingual : undefined));
 	let automatic = $state.raw<{ set: string | null; id: string }>();
 	/** 비교하는 덱이 지금 쓰는 테마의 id. 견본 덱을 보면 없다 */
-	const using = $derived(deck ? catalog?.decks.find((item) => item.id === deck)?.theme : undefined);
+	const using = $derived(link?.theme);
+	const languageText = $derived(link && themes.length > 1 ? '덱의 언어 · ' + deckLanguageName(deckLanguage) +
+		(deckLanguage ? '. ' + usableThemes(deckLanguage, themes) : '. 편집 화면의 덱 설정에서 정할 수 있습니다.') : '');
 	const deckUrl = $derived('/api' + prefix + '/decks/' + encodeURIComponent(deck));
 	/** 덱마다 이 화면에서 처음 본 때 쓰던 테마. 화면을 떠날 때까지 그 줄을 맨 위에 둔다 */
 	const leads = new SvelteMap<string, string>();
@@ -135,7 +146,7 @@
 		const returnFocus = large;
 		search = '';
 		finding = false;
-		await choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null });
+		await choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null, language: null, status: null });
 		if (returnFocus) {
 			await tick();
 			findButton?.focus({ preventScroll: true });
@@ -173,7 +184,9 @@
 			removing = false;
 		}
 	}
-	const used = $derived(catalog?.decks.filter((item) => item.theme === selectedId) ?? []);
+	const usersOf = (id: string) => (catalog?.decks ?? []).filter(({ theme }) => theme === id)
+		.map((link) => decks.find((d) => d.id === link.id)?.title || link.id);
+	const used = $derived(selectedId ? usersOf(selectedId) : []);
 	const total = $derived(info?.stops ?? 0);
 	const places = $derived(slidePlaces(info?.slideStops, total, deck ? undefined : SPECIMEN_LAYOUTS.map(({ name }) => name)));
 	const slideCount = $derived(
@@ -224,13 +237,25 @@
 		return '';
 	});
 	const errors = $derived(problems(generation?.themeErrors, catalog?.issues));
-	const refusalOf = (themeId: string): string => {
+	/** 전체 비교를 켠 동안에는 견준 테마만 적용한다 */
+	const unselected = (themeId: string) =>
+		diff.status && themeId !== selectedId && themeId !== using ? '이 테마를 먼저 선택해 주세요.' : '';
+	const refusalOf = (themeId: string, language: DeckLanguage | undefined): string => {
 		const theme = themes.find(({ id }) => id === themeId);
-		if (diff.status && themeId !== selectedId && themeId !== using) return '이 테마를 먼저 선택해 주세요.';
-		return theme ? applyRefusal(theme) : '';
+		return unselected(themeId) || (theme ? applyRefusal(theme) || languageRefusal(language, theme, themes) : '');
 	};
+	/** 쓸 수 있는 테마는 위의 덱 정보에 한 번 적으므로 줄마다 까닭만 적는다 */
+	const shortRefusal = (theme: ThemeMeta) => unselected(theme.id) || applyRefusal(theme) || unfitReason(deckLanguage, theme);
+	const keeps = $derived(filterOf(params));
+	const noMatch = $derived(!themes.some((theme) => keeps(theme) && (!params.get('set') || theme.set === params.get('set'))));
+	/** 새 조건에 맞지 않는 테마를 고른 채로 두지 않는다 */
+	function filter(patch: { language?: string; status?: string }) {
+		const next = new SvelteURLSearchParams(query);
+		for (const [key, value] of Object.entries(patch)) next.set(key, value);
+		void update({ ...patch, ...(selected && !filterOf(next)(selected) && { theme: null, other: null }) });
+	}
 	const isApplyLocked = (themeId: string): boolean =>
-		applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId) || !!refusalOf(themeId);
+		applied.busy || !!applyBlockedReason || !catalog?.deckWritable || !!errorFor(themeId) || !!refusalOf(themeId, deckLanguage);
 	const requestBlocked = $derived(session.problem || catalog?.held || catalog?.issues.some(({ file }) => file.startsWith('themes/' + selectedId + '/')));
 	/** 요청에 적는 견본의 말과 비율. 처음 보이는 한국어 16:9는 적지 않는다 */
 	const specimenNote = (theme: ThemeMeta) =>
@@ -446,7 +471,7 @@
 			reread();
 			return true;
 		},
-		refusal: (id) => diff.blocked ? applyBlockedReason : refusalOf(id)
+		refusal: (id, language) => diff.blocked ? applyBlockedReason : refusalOf(id, language)
 	});
 	function apply(theme: ThemeMeta) {
 		if (!deck || !using || slideCount === null || isApplyLocked(theme.id)) return;
@@ -507,7 +532,7 @@
 	{#if deck && using}
 		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
 			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
-			refusal={refusalOf(theme.id)} locked={isApplyLocked(theme.id)} />
+			refusal={shortRefusal(theme)} warning={languageWarning(deckLanguage, theme)} locked={isApplyLocked(theme.id)} />
 	{/if}
 {/snippet}
 
@@ -515,7 +540,7 @@
 	{#if deck && using}
 		<ThemeUse {theme} {using} prominent applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
 			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
-			refusal={refusalOf(theme.id)} locked={isApplyLocked(theme.id)} />
+			refusal={shortRefusal(theme)} warning={languageWarning(deckLanguage, theme)} locked={isApplyLocked(theme.id)} />
 	{/if}
 {/snippet}
 
@@ -552,7 +577,7 @@
 					{/if}
 					{#if judging}
 						<div class="flex min-w-0 items-center gap-3 max-sm:w-full max-sm:justify-between">
-							<p class="min-w-0 text-xs wrap-anywhere text-muted-foreground" data-usage><span class="font-semibold">쓰는 덱</span> · {used.map((link) => decks.find((d) => d.id === link.id)?.title || link.id).join(', ') || '없음'}</p>
+							<p class="min-w-0 text-xs wrap-anywhere text-muted-foreground" data-usage><span class="font-semibold">쓰는 덱</span> · {used.join(', ') || '없음'}</p>
 							{#if folderTag && session.writable(selected.id)}
 								<Button variant="destructive" class="[@media(hover:none)]:min-h-11 [@media(hover:none)]:min-w-11"
 									disabled={removing || !editor?.editable || !!editor.draft || !!editor.readError}
@@ -605,12 +630,15 @@
 			{#snippet compareTarget()}
 				<ThemeTargetBar mode="compare" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 					{selected} place={currentPlace} {stop} {total} {editHref} {decks}
-					{applyBlockedReason} {applyBlockId}
+					{applyBlockedReason} {applyBlockId} language={languageText}
 					canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
 					chooseDeck={(id) => void update({ deck: id, stop: '0' })} />
 			{/snippet}
+			{#snippet filters()}
+				<ThemeFilter language={params.get('language') ?? ''} status={params.get('status') ?? ''} empty={noMatch} update={filter} />
+			{/snippet}
 			{#if themes.length > 1}
-				<ThemeSearch bind:value={search} {matches} active={words.length > 0} beside={compareTarget}
+				<ThemeSearch bind:value={search} {matches} active={words.length > 0} below={filters} beside={compareTarget}
 					onSelect={(id) => void findTheme(id)} />
 			{:else}
 				{@render compareTarget()}
@@ -667,7 +695,7 @@
 						<div class="xl:hidden empty:hidden">{@render options()}</div>
 						<ThemeTargetBar mode="enlarged" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
-							{applyBlockedReason} {applyBlockId}
+							{applyBlockedReason} {applyBlockId} language={languageText}
 							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
 							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={useEnlarged} />
 						{@render sources(selected)}
@@ -715,7 +743,7 @@
 						{/if}
 						<div class={['grid gap-4', abreast ? 'grid-cols-2' : 'grid-cols-1']}>
 							{#each rows as theme (theme.id)}
-								<ThemeRow {theme} chosen={theme === selected} comparing={theme === other} unsaved={theme === selected ? '' : unsavedState(session.editor(theme.id))} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
+								<ThemeRow {theme} decks={usersOf(theme.id)} chosen={theme === selected} comparing={theme === other} unsaved={theme === selected ? '' : unsavedState(session.editor(theme.id))} problem={errorFor(theme.id)} {visible} {stop} {ratio} {caption}
 									src={(index) => url(theme, 'thumbnails/' + index)} {check} {watchPicture}
 									choose={() => choose(theme.id)} show={(index, id) => show(theme, index, id)} use={deck && using ? use : undefined} {sources} {copyButton} facts={pair ? facts : undefined} />
 								{#if narrow && theme === selected}<div class={['min-w-0', abreast && 'order-last col-span-full']}>{@render judge()}</div>{/if}

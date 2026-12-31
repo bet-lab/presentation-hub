@@ -66,6 +66,8 @@ export function lookName({ deck, generation }: Pictured, { segment, index }: Pla
 	return print([
 		generation.id, deck.theme, deck.canvas, deck.type ?? null, page ? deck.segments.slice(0, index).filter((row) => !row.skip).length : null,
 		...(skipped && numbered(deck, segment) && segment.source ? ['source'] : []),
+		// 영어 덱의 문서만 lang이 다르다. 나머지는 적지 않아 받아 둔 그림을 그대로 쓴다.
+		...(deck.language === 'en' ? ['en'] : []),
 		before.slice(start).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
 	]);
 }
@@ -83,25 +85,32 @@ export function shownTake(segment: SegmentJson, take: TakeJson, sceneOf: TakeCod
 	return next;
 }
 
-/** 청하는 그림 하나. take가 없으면 그 구간이 쓰는 모습이고, at은 이력에 든 지난 판의 커밋이다 */
-export type PictureWant = { segment: string; take?: string; beat: number; look: string; at?: string };
+/** 청하는 그림 하나. take가 없으면 그 구간이 쓰는 모습이고, at은 이력에 든 지난 판의 커밋이다. theme은 저장된 덱의 모습을 확인한 뒤 바꿔 그릴 테마다 */
+export type PictureWant = { segment: string; take?: string; beat: number; look: string; at?: string; theme?: string };
 
 /** 그림의 주소. 덱이나 작업 공간의 이름이 주소에 쓸 수 없는 것이면 null이다 */
-export function pictureUrl(deck: DeckAddress, { segment, take, beat, look, at }: PictureWant): string | null {
+export function pictureUrl(deck: DeckAddress, { segment, take, beat, look, at, theme }: PictureWant): string | null {
 	const api = deckUrl(deck);
-	const query = new URLSearchParams({ segment, beat: String(beat), look, ...(take === undefined ? {} : { take }), ...(at === undefined ? {} : { at }) });
+	const query = new URLSearchParams({ segment, beat: String(beat), look, ...(take === undefined ? {} : { take }), ...(at === undefined ? {} : { at }), ...(theme === undefined ? {} : { theme }) });
 	return api && api.slice('/api'.length) + '/picture?' + query;
 }
 
 /** pictureUrl이 지은 주소의 물음을 읽는다. 꼴이 다르거나 같은 것을 두 번 적었으면 null이다 */
 export function readPictureWant(query: URLSearchParams): PictureWant | null {
-	const [segment, beat, look, take, at] = ['segment', 'beat', 'look', 'take', 'at'].map((key) => query.getAll(key));
-	if ([segment, beat, look].some(({ length }) => length !== 1) || take.length > 1 || at.length > 1) return null;
+	const [segment, beat, look, take, at, theme] = ['segment', 'beat', 'look', 'take', 'at', 'theme'].map((key) => query.getAll(key));
+	if ([segment, beat, look].some(({ length }) => length !== 1) || take.length > 1 || at.length > 1 || theme.length > 1) return null;
 	if (!/^(0|[1-9][0-9]{0,3})$/.test(beat[0]) || !/^[0-9a-f]{16}$/.test(look[0])) return null;
 	return {
 		segment: segment[0], beat: Number(beat[0]), look: look[0],
-		...(take.length ? { take: take[0] } : {}), ...(at.length ? { at: at[0] } : {})
+		...(take.length ? { take: take[0] } : {}), ...(at.length ? { at: at[0] } : {}), ...(theme.length ? { theme: theme[0] } : {})
 	};
+}
+
+/** 덱 전체 글자는 제 테마의 글꼴을 가리킬 수 있어 다른 테마로 그릴 때는 뺀다. 새 덱을 만들 때와 같다 */
+function inTheme(deck: DeckJson, theme: string): DeckJson {
+	const next = { ...deck, theme };
+	delete next.type;
+	return next;
 }
 
 /**
@@ -123,7 +132,7 @@ export function pictureDeck(
 	const picture = take && !take.use ? { ...segment, ...(home.skip && { skip: home.skip }) } : shown.segments[place];
 	const before = numbered(shown, segment) ? shown.segments.slice(0, place) : linkedBefore(shown, shown.segments[place], place);
 	return {
-		deck: withoutTakes({ ...shown, segments: [...before, picture] }),
+		deck: withoutTakes({ ...(want.theme === undefined || want.theme === deck.theme ? shown : inTheme(shown, want.theme)), segments: [...before, picture] }),
 		stop: before.reduce((sum, { beats }) => sum + 1 + beats.length, want.beat)
 	};
 }

@@ -53,6 +53,8 @@ export function createScreenControls(o: {
 	const doc = o.root.ownerDocument;
 	const group = doc.createElement('div');
 	group.className = 'ph-controls';
+	// 영어 덱을 실은 문서에서도 허브의 글은 한국어다.
+	group.lang = 'ko';
 	/** 단추를 누른 결과를 잠깐 적는 줄. 단추와 함께 사라진다 */
 	const note = doc.createElement('span');
 	note.className = 'ph-control-note';

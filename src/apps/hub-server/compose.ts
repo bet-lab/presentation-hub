@@ -24,7 +24,7 @@ import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, 
 import { hubUpdate } from '../../slices/hub-shell/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
-import { specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
+import { deckThemeRefusal, specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
 	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck,
@@ -373,6 +373,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			},
 			...deckSaveApi(saving.scenes, deckScenes.workspace),
 			noteScenes: deckScenes,
+			themeRefusal: deckThemeRefusal,
 			presents,
 			bornIn,
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } }),

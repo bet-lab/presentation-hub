@@ -6,6 +6,7 @@
 	import { FinalList } from '../../../../../slices/deck-catalog/index.ts';
 	import { createDeckFile, deckIdIssue } from '../../../../../slices/deck-editing/index.ts';
 	import { createViewState } from '../../../../../slices/hub-shell/index.ts';
+	import { themeLanguages } from '../../../../../slices/themes/index.ts';
 
 	const scope = $derived({ signal: getAbortSignal() });
 	const openFinals = () => goto(resolve('/(hub)/(live)/decks/finals'));
@@ -19,6 +20,7 @@
 <FinalList
 	eventsUrl={resolve('/events')}
 	creation={{
+		languages: themeLanguages,
 		deckIdIssue,
 		createDeckFile: (input) => createDeckFile({ ...input, signal: scope.signal }),
 		openEditor: (id) => goto(resolve('/(hub)/(live)/decks/[id]/edit', { id })),

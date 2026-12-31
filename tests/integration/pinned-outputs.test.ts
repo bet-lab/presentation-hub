@@ -62,6 +62,7 @@ const check = (id: string, over: Partial<DeckCheckPorts> = {}) => printed(() =>
 		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck, checkMedia, expandDeck, segmentTitle,
 		drawStops: async ({ documents }) =>
 			documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] }))),
+		themeWarning: () => '',
 		...over
 	}));
 

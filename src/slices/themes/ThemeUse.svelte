@@ -6,7 +6,7 @@
 
 	let {
 		theme, using, locked, applying, prominent = false, deckTitle = '', deckId = '', showDeckId = false, slideCount = null,
-		blockedReason = '', blockedReasonId, refusal = '', use
+		blockedReason = '', blockedReasonId, refusal = '', warning = '', use
 	}: {
 		theme: ThemeMeta;
 		/** 그 덱이 지금 쓰는 테마의 id */
@@ -26,6 +26,8 @@
 		blockedReasonId?: string;
 		/** 이 테마만 적용할 수 없는 까닭. 단추 옆에 적는다 */
 		refusal?: string;
+		/** 막지는 않지만 덱의 언어를 다 지원하지 않는다는 안내. 지금 쓰는 테마에도 적는다 */
+		warning?: string;
 		use: () => void;
 	} = $props();
 	const label = $derived(applying ? '적용 중' : '이 덱에 쓰기');
@@ -40,8 +42,10 @@
 			? (applying ? `적용 중 · ${theme.name}` : scope ? `${theme.name} 적용 · ${scope}` : `${theme.name} 적용`)
 			: (scope ? `${label} · ${theme.name} (${scope})` : `${label} · ${theme.name}`)
 	);
-	const refusalId = $props.id();
-	const described = $derived([refusal && refusalId, locked && blockedReason && blockedReasonId].filter(Boolean).join(' ') || undefined);
+	const noteId = $props.id();
+	/** 지금 쓰는 테마에는 적용을 막는 까닭을 적지 않는다 */
+	const refused = $derived(using === theme.id ? '' : refusal);
+	const described = $derived([(refused || warning) && noteId, locked && blockedReason && blockedReasonId].filter(Boolean).join(' ') || undefined);
 	const tip = $derived(refusal ? refusal : locked && blockedReason ? blockedReason : prominent && !applying ? `${theme.name} 적용` : undefined);
 </script>
 
@@ -62,5 +66,8 @@
 			{label}
 		{/if}
 	</Button>
-	{#if refusal}<p id={refusalId} data-apply-refused class="min-w-0 text-pretty text-2xs text-muted-foreground sm:ml-1.5 @max-md:order-last @max-md:ml-0 @max-md:basis-full">{refusal}</p>{/if}
+{/if}
+{#if refused || warning}
+	<p id={noteId} data-apply-refused={refused ? '' : undefined} data-language-warning={refused ? undefined : ''}
+		class={['min-w-0 text-pretty text-2xs sm:ml-1.5 @max-md:order-last @max-md:ml-0 @max-md:basis-full', refused ? 'text-muted-foreground' : 'text-warning']}>{refused || warning}</p>
 {/if}

@@ -24,9 +24,11 @@
 	import InspectorInput from './InspectorInput.svelte';
 	import type { PictureTurns } from './picture-turns.client.ts';
 	import SceneMigration from './SceneMigration.svelte';
+	import { bodyTexts } from './segment-search.client.ts';
 	import type { MigrationReport } from './migrate-scenes.client.ts';
 	import SegmentFit from './SegmentFit.svelte';
 	import { lookOwner } from './take-view.client.ts';
+	import { themeLanguages } from './theme-languages.svelte.ts';
 
 	let { view, actions, resuming, pins, regions, tool, turns, undo, picked = $bindable() }: EditorPart & {
 		pins: PinPanel; regions: number; tool: ElementTool; turns: PictureTurns; undo(): void; picked: BoxPick | null;
@@ -59,7 +61,10 @@
 		...part, library, picked, pick, at: lead.picks === tool.picks && lead.segment === segment?.id ? lead.at : tool.picked?.place.at,
 		picks: tool.picks + lead.count, tool, turns
 	});
-	const themes = $derived(library ? themeOptions(library, view.generation) : []);
+	const languages = themeLanguages();
+	const UNSET = 'unset';
+	const language = $derived(view.deck.language);
+	const themes = $derived(library ? themeOptions(library, view.generation, language, languages) : []);
 	const currentTheme = $derived(library?.themes.find((entry) => entry.id === view.deck.theme));
 	const asset = $derived(library?.assets.find((entry) => entry.id === view.asset));
 	const space = $derived(view.workspace);
@@ -125,6 +130,17 @@
 		});
 	});
 
+	/** 슬라이드에 적은 본문. 발표자 노트와 덱의 제목은 언어를 짐작하는 데 쓰지 않는다 */
+	const written = () => view.deck.segments.flatMap(({ scene: id, props }) =>
+		bodyTexts(props, view.generation.sceneMetas.scenes.find((meta) => meta.id === id)?.fields));
+
+	/** 맞지 않는 테마는 새로 적용하지 않고 까닭과 쓸 수 있는 테마를 알린다. 이미 쓰는 테마는 그대로 둔다 */
+	function chooseTheme(next: string): string {
+		const theme = library?.themes.find(({ id }) => id === next);
+		if (!library || !theme || !themes.some(({ value }) => value === next) || actions.current().library !== view.library) return '테마 목록을 다시 확인하세요.';
+		return languages?.refusal(language, theme, library.themes) || submit(part, { kind: 'setDeck', theme: next });
+	}
+
 	function pick(index: number) {
 		if (segment) picked = { segment: segment.id, index, by: 'list' };
 	}
@@ -170,10 +186,18 @@
 			<InspectorInput {part} shared at="title" label="덱 제목" value={view.deck.title}
 				change={(title, preview) => submit(part, { kind: 'setDeck', title: String(title) }, preview)} />
 			<DeckRatio deck={view.deck} writable={view.writable} {ratio} {search} />
-			<InspectorChoice label="테마" name="theme" options={themes} disabled={!view.writable || !library}
-				value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 사용 안 함' : view.deck.theme}
-				choose={(theme) => themes.some((entry) => entry.value === theme) && actions.current().library === view.library
-					? submit(part, { kind: 'setDeck', theme }) : '테마 목록을 다시 확인하세요.'} />
+			{#if languages}
+				<InspectorChoice label="언어" name="language" disabled={!view.writable} value={language ?? UNSET}
+					options={[{ value: UNSET, label: '미확인' }, ...languages.choices.map(({ id, name }) => ({ value: id, label: name }))]}
+					description={language ? '' : languages.suggestion(written())}
+					choose={(next) => submit(part, { kind: 'setDeck', language: languages.choices.find(({ id }) => id === next)?.id ?? null })} />
+			{/if}
+			<!-- 언어를 바꾸면 앞의 언어로 거절한 까닭을 걷는다. -->
+			{#key language}
+				<InspectorChoice label="테마" name="theme" options={themes} disabled={!view.writable || !library}
+					value={view.deck.theme} fallback={currentTheme?.status === 'retired' ? currentTheme.name + ' · 사용 안 함' : view.deck.theme}
+					description={currentTheme && languages?.warning(language, currentTheme)} choose={chooseTheme} />
+			{/key}
 			{#if !view.peek && view.deck.segments.length}
 				<DeckScreenLink {view} {actions} to="themes" variant="outline">이 덱으로 테마 비교</DeckScreenLink>
 			{/if}

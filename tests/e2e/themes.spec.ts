@@ -194,7 +194,7 @@ test('접힌 판정 안내는 가리켜 적기 옆에 보이고 좁은 화면에
 	await page.setViewportSize({ width: 1100, height: 800 });
 	await page.goto('/themes');
 	const fold = review(page).locator('[data-fold]');
-	const summary = fold.getByText('이유 · 상태 · 메모 · 요청', { exact: true });
+	const summary = fold.getByText('이유 · 상태 · 언어 · 메모 · 요청', { exact: true });
 	const point = button(page, '가리켜 적기');
 	await expect(point).toBeVisible({ timeout: WAIT });
 	await expect(fold).toHaveAttribute('aria-expanded', 'false');

@@ -4,7 +4,7 @@ import type { ThemeFile, ThemeFolderPorts, ThemeLibrary, ThemePorts, ThemeResult
 import { scanThemes } from './folder.server.ts';
 import { themeOrigins, TOKENS_PATH, type ThemeOrigins } from './origins.server.ts';
 import { ItemId, ThemeId, issue, type ThemeIssue, type ThemeReasons } from './theme.values.ts';
-import { editMeta, legacyTheme, readableSources, readHubTokens, readMeta, themePath, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
+import { editMeta, builtInTheme, legacyTheme, readableSources, readHubTokens, readMeta, themePath, type ThemeMeta, type ThemePatch } from './theme.wire.ts';
 
 export type ThemeRow = { meta: ThemeMeta; path: string; bytes: Uint8Array | null };
 type Opened = { themes: ThemeRow[]; issues: ThemeIssue[]; reasons: ThemeReasons };
@@ -141,7 +141,7 @@ function catalogOf(files: readonly ThemeFile[], ports: ThemePorts, checkDraftSou
 		if (result.ok) checkSources(file, result.value.sources);
 		else issues.push(...result.issues);
 	}
-	const rows: ThemeRow[] = [{ meta: legacyTheme('default'), path: 'themes/default/theme.json', bytes: null }];
+	const rows: ThemeRow[] = [{ meta: builtInTheme(), path: 'themes/default/theme.json', bytes: null }];
 	for (const { id, file } of inputs) {
 		if (!file) {
 			rows.push({ meta: legacyTheme(id), path: `themes/${id}/theme.json`, bytes: null });

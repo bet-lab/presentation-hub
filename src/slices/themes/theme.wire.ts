@@ -27,21 +27,22 @@ const marks = v.pipe(v.unknown(), v.check((value) => !Array.isArray(value)), v.s
 	reasons: v.exactOptional(v.pipe(v.array(nonBlank), v.check((words) => new Set(words).size === words.length, '같은 까닭을 두 번 고를 수 없다'))),
 	note: v.exactOptional(text)
 }));
+const languages = v.pipe(
+	v.array(v.picklist(['ko', 'en'], '테마 언어는 ko 또는 en이다')),
+	v.minLength(1, '언어를 하나 이상 적는다'),
+	v.check((values) => new Set(values).size === values.length, '같은 언어를 두 번 적지 않는다')
+);
 const metadata = v.strictObject({
 	v: v.literal(1, '테마 파일의 판은 1이다'),
 	id, name: nonBlank, status: state,
 	set: v.exactOptional(v.pipe(text, v.check((s) => SetId.parse(s) !== null, '묶음 id를 확인한다'))),
 	derivedFrom: v.exactOptional(id),
-	languages: v.exactOptional(v.pipe(
-		v.array(v.picklist(['ko', 'en'], '테마 언어는 ko 또는 en이다')),
-		v.minLength(1, '언어를 하나 이상 적는다'),
-		v.check((values) => new Set(values).size === values.length, '같은 언어를 두 번 적지 않는다')
-	)),
+	languages: v.exactOptional(languages),
 	...origin,
 	marks: v.exactOptional(marks)
 });
 const patch = v.pipe(v.strictObject({
-	status: v.exactOptional(state), marks: v.exactOptional(v.pipe(marks, v.minEntries(1)))
+	status: v.exactOptional(state), languages: v.exactOptional(languages), marks: v.exactOptional(v.pipe(marks, v.minEntries(1)))
 }), v.minEntries(1));
 
 export type ThemeMeta = v.InferOutput<typeof metadata>;
@@ -84,6 +85,25 @@ export function readableSources(raw: unknown) {
 /** 기본 테마와 메타가 없던 내용 테마는 읽을 때 파일을 만들지 않는다. */
 export function legacyTheme(id: string): ThemeMeta {
 	return { v: 1, id, name: id, status: 'adopted', sources: [], reinterpret: [] };
+}
+
+/** 기본 테마는 허브에 들어 있어 메타 파일이 없다. 싣는 Pretendard 세 굵기에 한글과 라틴 글자, 숫자가 모두 들어 있다. */
+export function builtInTheme(): ThemeMeta {
+	return { ...legacyTheme('default'), languages: ['ko', 'en'] };
+}
+
+const languageFields = v.object({
+	id: v.string(), name: nonBlank, status: v.exactOptional(state), languages: v.fallback(v.optional(languages), undefined)
+});
+
+/** 언어를 견줄 때 쓰는 칸만 읽는다. 다른 칸이 틀려도 읽고, 이름이나 주소가 맞지 않으면 null이다. */
+export function readThemeLanguages(path: string, text: string) {
+	try {
+		const read = v.safeParse(languageFields, JSON.parse(text));
+		return read.success && themePath(read.output.id) === path ? read.output : null;
+	} catch {
+		return null;
+	}
 }
 
 function choices(reasons: ThemeReasons, like: Marks['like']) {

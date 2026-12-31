@@ -84,6 +84,11 @@ it('사용하지 않는 테마는 뒤에 두고 먼저 고르지 않지만, 직�
 	expect(shelved([{ ...night, status: 'retired' }, paper], new Set())[0].id).toBe('night');
 	expect(comparison([{ ...night, status: 'retired' }, paper, plain], new URLSearchParams()).selected).toBe(paper);
 
+	// 혼합 덱에서는 두 언어를 지원하는 테마가 먼저다. 사용하지 않는 테마는 두 언어를 지원해도 뒤다
+	const mixed = shelved([retired, paper, night, plain], new Set(['retired']), new Set(['night', 'retired']));
+	expect(mixed.map(({ id }) => id)).toEqual(['night', 'paper', 'default', 'retired']);
+	expect(comparison(mixed, new URLSearchParams(), undefined, 'paper').rows.map(({ id }) => id)).toEqual(['paper', 'night', 'retired']);
+
 	const first = comparison(listed, new URLSearchParams());
 	expect([first.selected, first.other]).toEqual([paper, night]);
 	expect(first.rows.at(-1)).toBe(retired);

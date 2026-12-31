@@ -21,13 +21,13 @@
 	<Field.Label for={id}>{label}</Field.Label>
 	{#if description}<Field.Description id={id + '-description'}>{description}</Field.Description>{/if}
 	<Select.Root type="single" bind:value={() => value, select} disabled={disabled || !options.length}>
-		<Select.Trigger {id} class="w-full data-[size=default]:h-8" data-field={name} {onkeydown}
+		<Select.Trigger {id} class="w-full data-[size=default]:h-8 [@media(hover:none)]:h-11!" data-field={name} {onkeydown}
 			aria-invalid={!!issue} aria-describedby={described}>
 			<span class="truncate">{options.find((item) => item.value === value)?.label ?? fallback ?? value}</span>
 		</Select.Trigger>
 		<Select.Content class="max-w-[min(24rem,90vw)]">
 			{#each options as item (item.value)}
-				<Select.Item value={item.value} label={item.label}>{item.label}</Select.Item>
+				<Select.Item value={item.value} label={item.label} class="[@media(hover:none)]:min-h-11">{item.label}</Select.Item>
 			{/each}
 		</Select.Content>
 	</Select.Root>

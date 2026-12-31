@@ -63,13 +63,17 @@ export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: Se
 	const server = await startCaptureServer({ generationDir: o.generationDir, generationId: o.generationId, serveMedia: ports.serveMedia });
 	try {
 		const url = server.add(o.document);
+		let lang = '';
 		const result = await withCaptureBrowser(o.engine, (withPage) =>
 			redrawOnNetworkChange(url, o.canvas, withPage, async (page) => {
 				const stop = (): void => { void page.close().catch(() => {}); };
 				signal?.addEventListener('abort', stop, { once: true });
 				try {
 					signal?.throwIfAborted();
-					return await takeStops(page, url, o.path, () => shoot(page, o));
+					const taken = await takeStops(page, url, o.path, () => shoot(page, o));
+					// 언어는 찍은 문서가 실제로 쓴 값을 따른다. HTML 과 PDF 가 달라지지 않는다.
+					if (taken.ok) lang = await page.evaluate(() => document.documentElement.lang);
+					return taken;
 				} finally {
 					signal?.removeEventListener('abort', stop);
 				}
@@ -78,7 +82,8 @@ export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: Se
 		signal?.throwIfAborted();
 		if (!result.ok) return result;
 		const { shots } = result;
-		const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, o.title) : await joinPages(shots, o.title);
+		const about = { title: o.title, lang };
+		const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, about) : await joinPages(shots, about);
 		return { ok: true, pdf, pages: shots.length };
 	} finally {
 		await server.close();

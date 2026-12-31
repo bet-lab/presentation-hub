@@ -152,6 +152,12 @@ function addressOf({ stored, generation, workspace }: Pictured, segment: string,
 	});
 }
 
+/** 저장된 덱의 구간을 다른 테마로 그린 그림. 덱을 그 테마로 저장하지 않고 미리 볼 때 쓴다 */
+export function themedShot(view: Pictured, home: SegmentJson, theme: string): Shot | null {
+	const shot = shotOf(view, home);
+	return shot && { key: `${shot.key}-${theme}`, url: shot.url && `${shot.url}&${new URLSearchParams({ theme })}` };
+}
+
 /** 구간이나 그 버전의 한 단계를 그린 그림. 단계를 주지 않으면 다 펼친 마지막 단계다. 지금 그릴 수 없는 버전이면 null이다 */
 export function shotOf(view: Pictured, home: SegmentJson, take: TakeJson | null = null, beat = Number.POSITIVE_INFINITY): Shot | null {
 	const { deck, generation } = view;

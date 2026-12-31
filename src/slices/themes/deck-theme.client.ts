@@ -1,5 +1,6 @@
 /** 덱 저장의 길(GET 의 태그와 조건부 PUT)로 덱의 테마만 바꾼다. 되돌리기도 앞뒤를 바꿔 같은 길을 쓴다. */
 import { readDeckFile, readRefusal } from './comparison.wire.ts';
+import type { DeckLanguage } from './theme-language.wire.ts';
 
 export type ThemeChange = {
 	/** 덱 하나의 저장 주소 */
@@ -9,8 +10,8 @@ export type ThemeChange = {
 	/** 화면이 지금 쓴다고 보인 테마. 최신 덱이 이 테마가 아니면 바꾸지 않는다 */
 	from: string;
 	to: string;
-	/** 새 테마를 지금 적용할 수 없는 까닭. 덱을 읽는 사이에 다른 탭이 상태를 바꿀 수 있어 보내기 직전마다 묻는다. 되돌릴 때는 주지 않는다 */
-	refusal?: () => string;
+	/** 새 테마를 지금 적용할 수 없는 까닭. 다른 탭이 테마의 상태나 덱의 언어를 바꿀 수 있어, 보내기 직전마다 방금 읽은 덱의 언어로 묻는다. 되돌릴 때는 주지 않는다 */
+	refusal?: (language: DeckLanguage | undefined) => string;
 };
 type Outcome = { ok: true } | { ok: false; message: string; changed?: true };
 export const checkTarget = '덱과 슬라이드 수를 다시 확인한 뒤 적용해 주세요.';
@@ -41,7 +42,7 @@ export async function changeDeckTheme({ url, target, from, to, refusal }: ThemeC
 		if (read?.headers.get('x-deck-writable') !== '1') {
 			return failed(read?.headers.get('x-deck-held') ? '허브 밖에서 파일이 바뀌어 저장을 잠시 멈췄습니다.' : '여기에서는 덱을 저장할 수 없습니다.');
 		}
-		const refused = refusal?.();
+		const refused = refusal?.(deck.language);
 		if (refused) return failed(refused);
 		const answer = await request(url, {
 			method: 'PUT', redirect: 'error', body: JSON.stringify({ ...deck, theme: to }),

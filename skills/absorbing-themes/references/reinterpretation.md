@@ -2,7 +2,7 @@
 
 ## Write `theme.json`
 
-Preserve existing `languages` entries. Do not add this key yet.
+Write `languages` after `set` only once the fonts are checked: `["ko"]`, `["en"]` or `["ko", "en"]`. For each language, confirm that the shipped font files contain the letters, digits and punctuation the decks use, at the title and body weights, and look at the title, body and numbers in the specimen with `lang=ko` and `lang=en`. Omit the key when this is not confirmed. The hub then shows the theme as `미확인` and does not block it. Do not infer it from a `--ko` or `--en` suffix.
 
 In each candidate's new `themes/<id>/theme.json`, write `v: 1`, an `id` equal to the folder name, `name`, `status: "candidate"` and `set` with the set ID. When you change an adopted theme substantially, keep the original and put its ID in the new candidate's `derivedFrom`. Do not copy a person's judgments (`marks`) over.
 

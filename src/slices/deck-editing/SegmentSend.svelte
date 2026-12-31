@@ -19,6 +19,8 @@
 	import type { DeckSaveState } from './save.client.ts';
 	import { matchesSearch } from './segment-list.client.ts';
 	import { keptCount } from './takes.client.ts';
+	import { themedShot } from './take-view.client.ts';
+	import ThemedSlides from './ThemedSlides.svelte';
 	import {
 		CHOSEN_CHANGED, clearReceived, currentDeck, deckChoices, openReceiver, placeOf, placesIn, RECEIVER_CHANGED, sendSegments, undoSent,
 		type DeckChoice, type Receiver, type SendWay, type Sent, type UndoResult
@@ -274,7 +276,7 @@
 				</div>
 			</div>
 			{#if to}
-				<div class="[@media(hover:none)]:[&_[data-slot=select-trigger]]:h-11!" data-send-place>
+				<div data-send-place>
 					<InspectorChoice label="넣을 위치" disabled={busy || !receiver} options={receiver ? places : [{ value: 'last', label: '맨 뒤' }]}
 						value={place} fallback="위치를 고르세요" choose={(next) => { place = next; issue = ''; return ''; }} />
 				</div>
@@ -289,7 +291,13 @@
 					</ToggleGroup.Root>
 				</div>
 			{/if}
-			{#if target && target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
+			{#if target}
+				{#if target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
+				<ThemedSlides theme={target.theme} workspace={view.workspace} slides={now.segments.filter(({ id }) => ids.includes(id)).map((segment) => ({
+					key: segment.id, theme: now.theme, language: now.language, canvas: now.canvas,
+					shot: (theme) => themedShot({ deck: now, generation: view.generation, stored: view.stored, workspace: view.workspace }, segment, theme)
+				}))} />
+			{/if}
 			{#if asked}<p class="text-muted-foreground">열린 요청 {asked}건은 원래 덱에 남습니다.</p>{/if}
 			{#if linked}<p class="text-muted-foreground">이어진 슬라이드 {linked}장 가운데 일부입니다.</p>{/if}
 			{#if spare}<p class="text-muted-foreground" data-send-spare>쓰는 버전만 갑니다. 쓰지 않는 버전 {spare}개는 {way === 'move' ? '삭제되고, 되돌리면 함께 돌아옵니다' : '이 덱에 남습니다'}.</p>{/if}
