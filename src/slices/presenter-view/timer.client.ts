@@ -76,6 +76,7 @@ export function createTimer(doc: Document, o: TimerOptions): Timer {
 	clock.setAttribute('aria-label', '지난 시간 0초');
 	elapsedBox.append(element(doc, 'span', 'ph-presenter-timer-label', '발표'), ' ', clock);
 	const reset = button(doc, 'ph-presenter-reset', RESET_LABEL.running);
+	reset.dataset.tip = RESET_LABEL.running;
 	box.append(now, goalBox, elapsedBox, reset);
 
 	const name = `goal:${o.deck}`;
@@ -118,7 +119,10 @@ export function createTimer(doc: Document, o: TimerOptions): Timer {
 			if (waiting) box.dataset.waiting = '';
 			else delete box.dataset.waiting;
 			const label = waiting ? RESET_LABEL.waiting : RESET_LABEL.running;
-			if (reset.textContent !== label) reset.textContent = label;
+			if (reset.textContent !== label) {
+				reset.textContent = label;
+				reset.dataset.tip = label;
+			}
 			elapsed = ms;
 			const text = clockText(ms);
 			if (text === shown) return;

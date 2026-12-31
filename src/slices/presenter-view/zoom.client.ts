@@ -1,5 +1,5 @@
 import type { LinkState } from './view.client.ts';
-import { button, element } from './parts.client.ts';
+import { button, element, setTool } from './parts.client.ts';
 
 // 발표자 보기의 확대. 「지금」의 미리보기에서 확대할 곳을 고르고, 청중이 보는 영역을 그 위에 틀로 보인다. 미리보기는 늘 원래 크기다.
 // 고르는 동안에는 그렇다고 되풀이해 알린다. 발표 화면이 그동안 자동 진행을 멈추고, 알림이 끊기면 스스로 잇는다.
@@ -72,9 +72,10 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 		hint.textContent = picking ? '확대할 곳을 누르거나 끌어서 고르세요' : '';
 		control.disabled = !usable();
 		control.setAttribute('aria-pressed', String(picking || zoom !== undefined));
-		// 좁은 창에서는 아이콘만 보인다. 배율과 되돌리는 말은 늘 글로 적는다
-		control.title = picking || zoom ? '' : '확대할 곳 고르기 (Z)';
-		control.textContent = picking ? '확대 취소' : zoom ? `${Math.round(canvas.w / zoom.w * 100)}% 원래 크기` : '확대';
+		// 확대한 동안에는 배율을 아이콘 옆에 남긴다
+		if (picking) setTool(control, '확대 취소', 'Z');
+		else if (zoom) setTool(control, '원래 크기', 'Z', `${Math.round(canvas.w / zoom.w * 100)}%`);
+		else setTool(control, '확대', 'Z');
 		if (press?.area == null) place(zoom ?? null);
 	};
 	const forget = (): void => {

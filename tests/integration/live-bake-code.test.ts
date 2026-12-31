@@ -100,7 +100,7 @@ it('오프라인 진입점과 HTML 조립 코드가 바뀌면 다시 굽되 발�
 	for (const text of [second.html, second.index]) expect(text).toContain('baked-player-B');
 
 	const shell = join(hubRoot, 'src/slices/bake/inline-code.server.ts');
-	await writeFile(shell, (await readFile(shell, 'utf8')).replace('<html lang="ko">', '<html lang="ko" data-revision="shell-C">'));
+	await writeFile(shell, (await readFile(shell, 'utf8')).replace('<html lang="', '<html data-revision="shell-C" lang="'));
 	build();
 	const fixed = await restart('1');
 	expect(fixed.status.input).not.toBe(second.status.input);

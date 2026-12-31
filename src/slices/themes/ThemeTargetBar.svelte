@@ -204,8 +204,8 @@
 		{/if}
 	</div>
 {:else if selected || total > 0}
-	<!-- 휴대폰에서는 바로 위의 고르개 셋이 같은 덱, 테마, 자리를 보이므로 그림에 자리를 준다. 옆자리가 좁은 화면에서는 아래 줄로 내려 접히지 않게 한다 -->
-	<p data-target-summary="specimen" class="min-w-0 flex-1 text-2xs text-muted-foreground max-[87rem]:order-last max-[87rem]:basis-full max-sm:sr-only">
+	<!-- 휴대폰에서는 바로 위의 고르개 셋이 같은 덱, 테마, 자리를 보이므로 그림에 자리를 준다. 옆자리가 좁은 화면에서는 아래 줄로 내려 접히지 않게 하고, 넓은 화면에서는 검색 칸의 글과 같은 높이에 둔다 -->
+	<p data-target-summary="specimen" class="min-w-0 flex-1 text-2xs text-muted-foreground min-[87rem]:pt-[calc((var(--spacing-control)-1lh)/2)] max-[87rem]:order-last max-[87rem]:basis-full max-sm:sr-only">
 		{total > 0 ? specimenSummary + ' · ' : specimenSummary}{#if total > 0}<span class="tabular-nums" data-target-position>{position}</span>{/if}
 	</p>
 {/if}
