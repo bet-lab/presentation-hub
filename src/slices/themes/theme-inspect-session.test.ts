@@ -44,6 +44,9 @@ it('새로 고른 요소의 답이 늦으면 앞 요소의 값을 거두고, 끝
 	vi.advanceTimersByTime(5000);
 	expect(inspection.failed).toBe(true);
 	expect(inspection.of('a')).toBeUndefined();
+	answer(pickedOf(1), late);
+	expect(inspection.of('a')).toBeUndefined();
+	expect(inspection.failed).toBe(true);
 
 	inspection.retry();
 	expect(inspection.failed).toBe(false);

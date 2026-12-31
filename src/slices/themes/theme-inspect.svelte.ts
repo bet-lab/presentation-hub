@@ -33,6 +33,8 @@ export function themeInspection() {
 			timers = [
 				setTimeout(() => { if (reading) reading = { ...reading, value: { ...reading.value, picked: null } }; }, STALE),
 				setTimeout(() => {
+					// 실패를 알린 뒤에 온 답은 받지 않는다. 번호는 1 부터라 0 과 맞는 답은 없다
+					waiting = 0;
 					failed = true;
 					reading = undefined;
 				}, WAIT)
