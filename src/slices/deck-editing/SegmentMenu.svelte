@@ -7,6 +7,7 @@
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import FolderOutput from '@lucide/svelte/icons/folder-output';
+	import Download from '@lucide/svelte/icons/download';
 	import ImageDown from '@lucide/svelte/icons/image-down';
 	import LayersMinus from '@lucide/svelte/icons/layers-minus';
 	import Scissors from '@lucide/svelte/icons/scissors';
@@ -28,10 +29,10 @@
 	import SkipItems from './SkipItems.svelte';
 	import { entrances } from './timeline-controls.client.ts';
 
-	let { view, actions, open = $bindable(), from, at, aimed, restore, send, png }: EditorPart & {
+	let { view, actions, open = $bindable(), from, at, aimed, restore, send, png, exportFile }: EditorPart & {
 		/** 메뉴를 연 때의 덱 */
 		from: DeckJson | undefined;
-		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void; png(): void;
+		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void; png(): void; exportFile(): void;
 	} = $props();
 	/** 메뉴에서 창을 열었으면 초점은 그 창의 것이다. */
 	let openedDialog = false;
@@ -110,6 +111,9 @@
 		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={sendOnAimed('copy')}><FolderInput aria-hidden="true" />다른 덱으로 복사…</DropdownMenu.Item>
 		<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={sendOnAimed('move')}>
 			<FolderOutput aria-hidden="true" />다른 덱으로 이동…
+		</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => { openedDialog = true; exportFile(); })}>
+			<Download aria-hidden="true" />내보내기…
 		</DropdownMenu.Item>
 		{#if view.chosen.length === 1}
 			<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => { openedDialog = true; png(); })}>

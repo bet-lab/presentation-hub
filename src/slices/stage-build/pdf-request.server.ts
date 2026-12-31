@@ -50,6 +50,7 @@ export async function preparePdf(o: {
 	derived: DerivedMediaJson;
 	engine: PdfEngineJson;
 	pages: PdfPagesJson | { segment: string; beat: number };
+	selected?: ReadonlySet<string>;
 	contentRoot: string;
 	hubRoot: string;
 	expandDeck: ExpandPrintDeck;
@@ -75,7 +76,10 @@ export async function preparePdf(o: {
 			return { ok: false, reason: 'unknown-stop', issues: [], summary: '발표에 포함된 슬라이드와 장면을 다시 선택해 주세요.' };
 		}
 	}
-	const indices = captureAt !== undefined ? [captureAt] : o.pages === 'slide' ? lastStops(plan.stops) : null;
+	const candidates = captureAt !== undefined ? [captureAt] : o.pages === 'slide' ? lastStops(plan.stops) : null;
+	// 덱과 정지 자리를 그대로 두고 찍을 위치만 거른다. 번호와 이어 가기의 기준 시각이 바뀌지 않는다.
+	const { selected } = o;
+	const indices = selected ? (candidates ?? segments.map((_, at) => at)).filter(at => selected.has(segments[at])) : candidates;
 	const path = indices && { stops: segments.length, indices };
 	return {
 		ok: true, ...(opened.sourceIndices && { sourceIndices: opened.sourceIndices }),

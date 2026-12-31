@@ -14,7 +14,7 @@ export {
 export { keptDeck, reopenedDeck, type KeptDeckJson, type ReopenedDeckJson } from './final-deck.client.ts';
 export { blockedDeck } from './final-problems.client.ts';
 export { openLook } from './picture-look.client.ts';
-export { slideList } from './slide-list.client.ts';
+export { pdfOutline, slideList } from './slide-list.client.ts';
 export type { SlideListJson } from './slide-list.wire.ts';
 export { slidePictures } from './slide-pictures.client.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson } from './ports.ts';

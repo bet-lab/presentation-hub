@@ -13,7 +13,7 @@ export function missingIndex({ rule, path }: ListedIssueJson): number | null {
 }
 
 /** 실제로 쓰는 구간의 누락만 싣는다. 구간 id로 옮긴 장을 식별하고 번호는 현재 덱에서 1부터 센다. */
-const missingSlide = v.object({
+export const missingSlide = v.object({
 	segment: v.pipe(v.string(), v.nonEmpty()), number: v.pipe(v.number(), v.safeInteger(), v.minValue(1)), scene: v.pipe(v.string(), v.nonEmpty())
 });
 

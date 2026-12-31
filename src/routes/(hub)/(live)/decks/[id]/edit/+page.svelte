@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { forgetCreation, KeepFinal } from '../../../../../../slices/deck-catalog/index.ts';
+	import { EditorExport, forgetCreation, KeepFinal } from '../../../../../../slices/deck-catalog/index.ts';
 	import { PinComposer } from '../../../../../../slices/requests/index.ts';
 	import { keepDrafts, openEvents } from '../../../../../../slices/references/index.ts';
-	import { Editor, provideEditorFinals, provideEditorMedia, provideEditorPins } from '../../../../../../slices/deck-editing/index.ts';
+	import { Editor, provideEditorExport, provideEditorFinals, provideEditorMedia, provideEditorPins } from '../../../../../../slices/deck-editing/index.ts';
 	import { acceptedTypes, mediaTypeOf } from '../../../../../../slices/media/index.ts';
 	import { EditorEntry, createViewState } from '../../../../../../slices/hub-shell/index.ts';
 	import type { PageProps } from './$types';
@@ -14,6 +14,7 @@
 		goto(resolve(`/(hub)/(live)/decks/[id]/edit${search}`, { id: params.id }), options));
 	$effect(() => forgetCreation(params.id));
 	provideEditorFinals(KeepFinal);
+	provideEditorExport(EditorExport);
 	provideEditorMedia({ types: acceptedTypes, typeOf: mediaTypeOf });
 	provideEditorPins({ Composer: PinComposer, address, keepDrafts, openEvents });
 </script>
