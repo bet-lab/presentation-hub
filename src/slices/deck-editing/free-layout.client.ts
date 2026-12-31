@@ -1,6 +1,7 @@
 import type { JsonObject, JsonValue, SegmentJson } from './format.wire.ts';
 import { isJsonObject } from './props.values.ts';
 import type { Rect } from './free-layout.wire.ts';
+import type { PreviewTargetJson } from './preview.client.ts';
 
 export type Box = Rect & JsonObject & { rotation: number; appear: number; kind: string };
 export type Point = { x: number; y: number };
@@ -25,6 +26,13 @@ export function shownBoxes(segment: Pick<SegmentJson, 'props' | 'beats'>, progre
 		const at = box.appear === 0 ? 0 : segment.beats[box.appear - 1]?.at;
 		return at !== undefined && at <= progress ? [{ index, box }] : [];
 	});
+}
+
+/** 새 그림이 오기 전에 편집 자료로 셈한, 그 자리에서 보일 상자. 다른 구간이거나 전환 중이면 null이다 */
+export function boxesAt(segment: SegmentJson, target: PreviewTargetJson | null): Drawing[] | null {
+	if (!target || target.segment !== segment.id || 't' in target) return null;
+	const progress = 'progress' in target ? target.progress : target.beat ? segment.beats[target.beat - 1]?.at : segment.range?.[0] ?? 0;
+	return progress === undefined ? null : shownBoxes(segment, progress);
 }
 
 /**

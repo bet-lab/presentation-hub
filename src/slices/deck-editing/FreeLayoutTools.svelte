@@ -23,6 +23,8 @@
 	let selection = $state.raw(none);
 	const result = $derived(drawing(view));
 	const locked = $derived(!view.writable || !result || !controls);
+	/** 정렬은 새 그림을 기다리지 않고 이어서 누를 수 있다. 전환 중에는 고칠 자리가 없다 */
+	const still = $derived(view.writable && !!controls && !!view.target && !('t' in view.target));
 	const boxes = $derived(view.segment?.props.boxes);
 	const last = $derived(Array.isArray(boxes) ? boxes.length - 1 : -1);
 	const count = $derived(selection.picks.length);
@@ -87,7 +89,7 @@
 		onclick={() => controls?.layer(1)}><BringToFront />앞으로 가져오기</Button>
 	<ToggleButton pressed={selection.several} disabled={locked} title="누르는 상자마다 더하거나 뺍니다 (Shift를 누른 채 눌러도 같습니다)"
 		onclick={() => controls?.gather()}><SquareDashedMousePointer />여러 개 고르기</ToggleButton>
-	<AlignMenu {count} disabled={!view.writable || !controls} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
+	<AlignMenu {count} disabled={!still} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
 	<!-- 끄는 동안 줄이 늘면 무대의 크기가 바뀌어 끌기가 끊긴다. 남은 자리만 쓰고 자리를 요구하지 않는다. -->
 	<p class="min-w-0 flex-1 basis-0 truncate text-right text-2xs tabular-nums text-muted-foreground" role={count > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
 </div>

@@ -67,7 +67,7 @@ function start() {
 	/** 편집 판이 바뀌면 새 그림이 올 때까지 앞 그림을 쓰지 않는다. */
 	const sync = (change: Partial<EditorView>) => { update(change); tools.sync(view); };
 	const { preview } = view;
-	return { frame, cover, commands, tools, pointer, drop, reply, commit, notify, publish, write, update, sync, preview };
+	return { frame, cover, commands, tools, pointer, drop, reply, commit, notify, publish, write, update, sync, preview, view: () => view };
 }
 
 describe('자유 배치 입력의 수명', () => {
@@ -635,6 +635,65 @@ describe('여러 상자 고르기', () => {
 		h.sync({ revision: 3, segment: props(...row), preview: null });
 		h.sync({ preview: h.preview });
 		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 1], rects: null });
+	});
+	it.each(['그리던 중', '누르며 글을 확정한 때'])('Shift로 빼는 사이에 다시 그려도(%s) 뺀 상자는 다시 고르지 않는다', (when) => {
+		const h = open();
+		h.tools.choose([0, 1, 2]);
+		const typed = props(row[0], row[1], { ...row[2], x: 575 });
+		if (when === '그리던 중') h.pointer('pointerdown', AT[0], 1, undefined, { shiftKey: true });
+		else {
+			// 덮개가 초점을 받으면 앞의 칸이 수를 확정한다
+			h.cover.addEventListener('focus', () => h.update({ revision: 3, segment: typed, preview: null }), { once: true });
+			h.pointer('pointerdown', AT[0], 1, undefined, { shiftKey: true });
+		}
+		h.sync({ revision: 3, segment: typed, preview: null });
+		h.pointer('pointerup', AT[0], 1, undefined, { shiftKey: true });
+		h.sync({ preview: h.preview });
+		expect(h.picks()).toEqual([1, 2]);
+		h.key('Delete');
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ list: { at: '/boxes', remove: [1, 2] } }));
+	});
+	it('바깥에서 바뀐 목록에서는 내용까지 그대로인 상자만 고른 채로 둔다. 하나를 골랐어도 같다', () => {
+		const [a, b, c] = row, moved = { ...b, y: b.y + 25 };
+		const h = open();
+		h.tools.choose([0, 1]);
+		h.sync({ revision: 3, outside: 1, segment: props(c, moved, a) });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [], lost: 1 }));
+		h.key('Delete');
+		expect(h.commit).not.toHaveBeenCalled();
+		h.tools.choose([2]);
+		h.sync({ revision: 4, outside: 2, segment: props(a, moved, c) });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [], chosen: [], lost: 2 }));
+		h.tools.choose([0, 1, 2]);
+		h.sync({ revision: 5, outside: 3, segment: props(a, b, c) });
+		expect(h.picks()).toEqual([0, 2]);
+		// 이 탭에서 고친 것은 그대로 따라간다
+		h.sync({ revision: 6, segment: props({ ...a, x: 90 }, b, c) });
+		expect(h.picks()).toEqual([0, 2]);
+	});
+	it('지난 판을 보는 동안의 목록으로는 고른 것을 놓지 않고, 그 판으로 되돌리면 견준다', () => {
+		const h = open(), { deck } = h.view();
+		const peek = { deck, now: deck, commit: 'c'.repeat(40), at: 0, difference: null, dropped: 0, blocked: null, unregistered: null };
+		h.tools.choose([0, 1]);
+		h.sync({ revision: 3, writable: false, peek, segment: props(row[2]) });
+		h.sync({ revision: 4, writable: true, peek: null, segment: props(...row) });
+		expect(h.picks()).toEqual([0, 1]);
+		h.sync({ revision: 5, writable: false, peek, segment: props(row[2], row[1]) });
+		h.sync({ revision: 6, outside: 1, writable: true, peek: null, segment: props(row[2], row[1]) });
+		expect(h.picks()).toEqual([1]);
+	});
+	it('멈춤 지점을 옮기면 새 그림이 오기 전에도 거기서 보이지 않을 상자는 정렬하지 않는다', () => {
+		const h = open([row[0], row[1], { ...row[2], appear: 1 }]);
+		if (!h.preview?.result) throw new Error('그림이 없다');
+		h.sync({ target: { segment: 'one', beat: 1 }, preview: { ...h.preview, result: { ...h.preview.result, progress: 1, seq: 6 } } });
+		h.tools.choose([0, 1, 2]);
+		h.sync({ target: { segment: 'one', beat: 0 }, preview: null });
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [0, 1], lost: 2 }));
+		h.tools.align('top', 'picks');
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ props: { boxes: [row[0], { ...row[1], y: 60 }, { ...row[2], appear: 1 }] } }));
+		h.sync({ target: { segment: 'one', t: 0.5 }, preview: null });
+		h.tools.align('left', 'picks');
+		expect(h.commit).toHaveBeenCalledOnce();
 	});
 });
 

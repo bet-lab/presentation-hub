@@ -3,7 +3,7 @@
  * 것이 끝에 오고 속성에는 그 상자가 열린다. 고른 것은 덱에 저장하지 않는다.
  */
 import type { JsonValue } from './format.wire.ts';
-import { sameItem } from './inspector.client.ts';
+import { sameItem, sameValue } from './inspector.client.ts';
 
 /** 하나를 더하거나 뺀 목록 */
 export const toggled = (picks: readonly number[], index: number): number[] =>
@@ -26,6 +26,16 @@ export function createBoxChoice() {
 	let visited: number | null = null;
 	/** 대조하기 전의 고른 번호 */
 	const numbers = () => wanted ?? (picks.length ? picks : resting);
+	/** 고른 것 가운데 맞는 번호만 남긴다 */
+	function keep(fits: (index: number) => boolean) {
+		const now = numbers();
+		const kept = now.filter(fits);
+		const last = now.at(-1);
+		if (last !== undefined && !kept.includes(last)) lost = last;
+		if (wanted) wanted = kept;
+		else if (picks.length) picks = kept;
+		else resting = kept;
+	}
 	return {
 		get picks() { return picks; },
 		get waiting() { return wanted !== undefined; },
@@ -61,20 +71,17 @@ export function createBoxChoice() {
 			picks = [];
 			wanted = undefined;
 		},
-		/** 목록이 바뀌었다. 여럿을 골랐으면 같은 상자라고 할 수 있는 것만 남긴다 */
-		follow(items: JsonValue[], different: boolean) {
+		/**
+		 * 목록이 바뀌었다. 여럿을 골랐으면 같은 상자라고 할 수 있는 것만 남긴다. 바깥에서 바뀌었으면(outside) 하나를 골랐어도 내용까지 그대로인
+		 * 것만 남긴다. 그 번호에 온 다른 상자를 지우지 않게 한다
+		 */
+		follow(items: JsonValue[], different: boolean, outside = false) {
+			const same = outside ? sameValue : sameItem;
 			const now = numbers();
 			if (different) loose = false;
-			else if (now.length === 1) loose ||= !sameItem(base, items, now[0]);
-			else if (now.length) {
-				const kept = now.filter((index) => sameItem(base, items, index));
-				const last = now[now.length - 1];
-				if (!kept.includes(last)) lost = last;
-				if (wanted) wanted = kept;
-				else if (picks.length) picks = kept;
-				else resting = kept;
-			}
-			if (visited !== null && (different || !sameItem(base, items, visited))) visited = null;
+			else if (outside || now.length > 1) keep((index) => same(base, items, index));
+			else if (now.length) loose ||= !sameItem(base, items, now[0]);
+			if (visited !== null && (different || !same(base, items, visited))) visited = null;
 			base = items;
 		},
 		/** 편집기가 스스로 고친 목록이다. 어느 상자인지 안다 */
@@ -96,6 +103,8 @@ export function createBoxChoice() {
 			else lost = last;
 		},
 		/** 다른 그림을 기다리는 동안 보이지 않게 된 것만 놓는다 */
-		stay(isShown: (index: number) => boolean) { picks = picks.filter(isShown); }
+		stay(isShown: (index: number) => boolean) { picks = picks.filter(isShown); },
+		/** 새 그림에 보이지 않을 줄 이미 아는 상자를 놓는다. 하나만 골랐으면 mark처럼 번호를 기억하게 둔다 */
+		leave(isShown: (index: number) => boolean) { if (numbers().length > 1) keep(isShown); }
 	};
 }

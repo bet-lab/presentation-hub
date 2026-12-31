@@ -208,6 +208,38 @@ describe('덱 편집 탭', () => {
 		expect(t.view.deck.title).toBe(original.title);
 	});
 
+	it('이 탭의 편집이 아닌 것으로 덱이 바뀔 때마다 알린다. 편집과 그 되돌리기로는 알리지 않는다', async () => {
+		const t = tab();
+		await t.open();
+		let was = t.view.outside;
+		const changed = () => {
+			const now = t.view.outside, moved = now !== was;
+			was = now;
+			return moved;
+		};
+		t.actions.commit({ kind: 'setNotes', id: 'a', notes: '하나' });
+		t.step('undo');
+		t.actions.select({ segment: 'b', beat: 0 });
+		expect(changed()).toBe(false);
+		await t.open(read({ ...original, title: '바깥 제목' }, 'b'));
+		expect(t.view.deck.title).toBe('바깥 제목');
+		expect(changed()).toBe(true);
+		// 지난 판으로 되돌리고, 그것을 되돌리고, 다시 실행한다
+		t.actions.commit({ kind: 'restoreDeck', deck: original });
+		expect(changed()).toBe(true);
+		t.step('undo');
+		expect(changed()).toBe(true);
+		t.step('redo');
+		expect(changed()).toBe(true);
+		// 충돌한 뒤 「다시 읽기」
+		await t.open(read({ ...original, title: '또 다른 제목' }, 'c'));
+		expect(changed()).toBe(false);
+		t.responses.push(read({ ...original, title: '또 다른 제목' }, 'c'));
+		await t.saving.reload(Number(t.state.save.conflict));
+		expect(t.view.deck.title).toBe('또 다른 제목');
+		expect(changed()).toBe(true);
+	});
+
 	it('권한을 넘기거나 세대가 바뀌어도 미확인 입력을 보존하고 다른 탭과 섞지 않는다', async () => {
 		const live = tab();
 		const other = tab(null, 'branch');

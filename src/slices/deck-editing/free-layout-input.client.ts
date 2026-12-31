@@ -3,11 +3,11 @@ import { isDouble, isNear, type PressSpot } from './double-press.client.ts';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { JsonValue } from './format.wire.ts';
 import { alignBoxes, distributeBoxes, type AlignBase, type Edge } from './free-layout-align.client.ts';
-import { boxesIn, dragBox, hitBox, isBox, moveBoxes, sceneSpace, shownBoxes, type Axis, type Box, type Drawing, type Hit, type Point } from './free-layout.client.ts';
+import { boxesAt, boxesIn, dragBox, hitBox, isBox, moveBoxes, sceneSpace, shownBoxes, type Axis, type Box, type Drawing, type Hit, type Point } from './free-layout.client.ts';
 import { layoutMessage, noMarks, readLayoutReceipt, sameLayout, type LayoutCommandJson, type LayoutMarks, type Rect } from './free-layout.wire.ts';
 import { neighborsOf, snapBoxes, type Neighbors } from './free-layout-snap.client.ts';
 import { boxRemoval } from './free-layout-boxes.client.ts';
-import { sameItem } from './inspector.client.ts';
+import { sameItem, sameValue } from './inspector.client.ts';
 import { logicalPoint, type PreviewLayoutJson, type PreviewResultJson } from './preview.client.ts';
 import { usedId } from './takes.client.ts';
 
@@ -91,14 +91,17 @@ export function bindLayoutTools(
 	let lasso: Lasso | null = null;
 	let last: PressSpot | null = null;
 	/**
-	 * 누르는 사이에 다시 그려 놓친 손. 쓰던 글을 확정하면 그렇게 된다. 새 그림의 그 번호가 같은 상자이면 others와 함께 고르고, 두 번 눌렀으면 그 글을
-	 * 고치러 간다.
+	 * 누르는 사이에 다시 그려 놓친 손. 쓰던 글을 확정하면 그렇게 된다. picks는 그 손을 뗐으면 고른 채였을 상자들이다. 새 그림에서도 같은 상자인 것만
+	 * 고르고, 두 번 눌렀으면 index의 글을 고치러 간다.
 	 */
-	let missed: { index: number; others: readonly number[]; items: JsonValue[]; text: boolean; again: boolean } | null = null;
+	let missed: { index: number; picks: readonly number[]; items: JsonValue[]; text: boolean; again: boolean } | null = null;
 	/** 손가락의 둘째 누르기다. 글 칸을 열며 화면이 옮겨지므로 뒤따르는 click을 막지 않으면 그 자리에 온 단추가 눌린다. */
 	let doubled = false;
 	let pending: Pending | null = null;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	/** 상자를 마지막으로 맞춰 본 뒤에 덱이 바깥에서 바뀌었다 */
+	let foreign = false;
+	let outside = view.outside;
 	const visible = () => view.segment && picture ? shownBoxes(view.segment, picture.progress) : [];
 	const itemsOf = ({ segment }: EditorView) => Array.isArray(segment?.props.boxes) ? segment.props.boxes : [];
 	const items = () => itemsOf(view);
@@ -156,10 +159,12 @@ export function bindLayoutTools(
 		const different = view.segment?.id !== next.segment?.id || view.workspace !== next.workspace ||
 			view.deck.id !== next.deck.id || view.generation.id !== next.generation.id ||
 			(!!view.segment && !!next.segment && usedId(view.segment) !== usedId(next.segment));
+		foreign ||= next.outside !== outside;
+		outside = next.outside;
 		if (!different && next.revision === view.revision && next.writable === view.writable && page === frame.contentDocument &&
 			result && picture && result.seq === picture.seq && result.document === picture.document && result.layout.batch === picture.layout.batch) return;
 		const held = drag && !drag.moved ? drag : null;
-		const others = held ? choice.picks.filter((pick) => pick !== held.hit.index) : [];
+		const meant = held ? held.tap ?? choice.picks : [];
 		cancel();
 		if (picture) send(noMarks);
 		if (different || !next.writable) {
@@ -168,10 +173,17 @@ export function bindLayoutTools(
 			missed = null;
 		} else if (held) {
 			const { hit: { index }, held: rows, again } = held;
-			missed = { index, others, items: items(), text: rows.some((row) => row.index === index && row.box.kind === 'text'), again };
-			choice.set([...others, index]);
+			missed = { index, picks: meant, items: items(), text: rows.some((row) => row.index === index && row.box.kind === 'text'), again };
+			choice.set(meant);
 		}
-		choice.follow(itemsOf(next), different);
+		// 지난 판을 보는 동안의 목록과는 견주지 않는다. 돌아왔거나 되돌린 뒤에 본다
+		if (!next.peek || different) {
+			choice.follow(itemsOf(next), different, foreign);
+			if (missed && foreign) missed = { ...missed, picks: missed.picks.filter((index) => sameValue(missed?.items ?? [], itemsOf(next), index)) };
+			foreign = false;
+		}
+		const soon = next.writable && next.segment && boxesAt(next.segment, next.target);
+		if (soon) choice.leave((index) => soon.some((row) => row.index === index));
 		view = next;
 		picture = next.writable ? result : null;
 		page = frame.contentDocument;
@@ -182,7 +194,7 @@ export function bindLayoutTools(
 				missed = null;
 				const now = items();
 				choice.follow(now, true);
-				choice.mark([...caught.others, caught.index].filter((index) => sameItem(caught.items, now, index)), shownNow());
+				choice.mark(caught.picks.filter((index) => sameItem(caught.items, now, index)), shownNow());
 			} else choice.mark(choice.numbers(), shownNow());
 		} else if (picture) choice.stay(shownNow());
 		if (cover) cover.style.touchAction = picture ? 'none' : touch;
@@ -240,13 +252,15 @@ export function bindLayoutTools(
 	}
 
 	/**
-	 * 고른 상자들을 새 자리로 옮긴다. 옮긴 그림이 오기 전에 이어서 눌러도 앞의 결과에서 셈한다. 셈이 까닭을 주면 옮기지 않고 알린다.
+	 * 고른 상자들을 새 자리로 옮긴다. 옮긴 그림이 오기 전에 이어서 눌러도 앞의 결과에서 셈한다. 지금 자리에서 보일 상자가 아니면 옮기지 않는다.
+	 * 셈이 까닭을 주면 옮기지 않고 알린다.
 	 */
 	function arrange(to: (boxes: Box[], canvas: { w: number; h: number }) => Point[] | string) {
 		cancel();
 		if (!settled() || choice.waiting || !view.segment) return;
 		const { picks } = choice;
-		const boxes = choice.chosen().length ? picks.map((pick) => items()[pick]).filter(isBox) : [];
+		const shown = boxesAt(view.segment, view.target) ?? [];
+		const boxes = choice.chosen().length ? picks.flatMap((pick) => shown.find(({ index }) => index === pick)?.box ?? []) : [];
 		if (!boxes.length || boxes.length !== picks.length) return;
 		const next = to(boxes, sceneSpace(view.deck.canvas, view.segment));
 		if (typeof next === 'string') actions.notify(next);
@@ -298,7 +312,7 @@ export function bindLayoutTools(
 		const tap = !member ? null : adds ? toggled(previous, hit.index) : previous.length > 1 ? [hit.index] : null;
 		if (!fresh()) {
 			// 초점을 잃은 칸이 그 자리에서 글이나 수를 확정했다. 한글을 조합하던 중이면 늘 그렇다.
-			missed = { index: hit.index, others: adds ? previous.filter((pick) => pick !== hit.index) : [], items: items(), text: box.kind === 'text', again: false };
+			missed = { index: hit.index, picks: tap ?? next, items: items(), text: box.kind === 'text', again: false };
 			return;
 		}
 		choose(next);

@@ -7,7 +7,7 @@
 	import type { BoxPick, EditorView } from './editor.client.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { JsonValue } from './format.wire.ts';
-	import { sameItem } from './inspector.client.ts';
+	import { sameItem, sameValue } from './inspector.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
@@ -91,16 +91,22 @@
 	 * 고른 번호가 가리키던 버전과 목록. 버전이 바뀌거나, 상자 도구가 내려가 있거나 다른 슬라이드를 보는 사이에 목록이 바뀌었으면 번호를 버린다.
 	 * 남겨 두면 도구가 다시 뜰 때 그 번호에 온 다른 상자를 고른다. 도구가 보고 있는 동안의 변화는 도구가 맞춰 본다.
 	 */
-	let known: { picked: BoxPick; indexes: readonly number[]; owner: string; items: JsonValue[]; tools: boolean } | null = null;
+	let known: { picked: BoxPick; indexes: readonly number[]; owner: string; items: JsonValue[]; tools: boolean; outside?: number } | null = null;
 	$effect.pre(() => {
 		const now = picked;
+		// 지난 판의 목록과는 견주지 않는다. 돌아오면 그 전의 목록과 견준다
+		if (view.peek && known && known.picked === now) {
+			if (segment?.id !== now.segment) known = { ...known, tools: false };
+			return;
+		}
 		const home = view.deck.segments.find(({ id }) => id === now?.segment) ?? null;
 		const items = Array.isArray(home?.props.boxes) ? home.props.boxes : [];
 		const owner = lookOwner(home), tools = !candidate && !blocked && !running && segment?.id === now?.segment;
+		const same = known?.outside === view.outside ? sameItem : sameValue;
 		const other = now && known?.picked === now && (known.owner !== owner ||
-			(!(known.tools && tools) && ![now.index, ...known.indexes].every((index) => sameItem(known?.items ?? [], items, index))));
+			(!(known.tools && tools) && ![now.index, ...known.indexes].every((index) => same(known?.items ?? [], items, index))));
 		const kept = untrack(() => held);
-		known = now && !other ? { picked: now, indexes: kept?.segment === now.segment ? kept.indexes : [], owner, items, tools } : null;
+		known = now && !other ? { picked: now, indexes: kept?.segment === now.segment ? kept.indexes : [], owner, items, tools, outside: view.outside } : null;
 		if (other) picked = held = null;
 	});
 
