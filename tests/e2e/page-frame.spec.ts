@@ -360,8 +360,8 @@ test.describe('구간의 순서와 긴 출처 줄', () => {
 		await mkdir(join(content.root, 'decks', 'shuffled'), { recursive: true });
 		await writeFile(join(content.root, 'decks', 'shuffled', 'deck.json'), `${JSON.stringify(SHUFFLED, null, 2)}\n`);
 		const footer = {
-			...SHUFFLED, id: 'footer', firstPage: 11, footer: { text: LONG, date: '12월 31일' },
-			segments: [SHUFFLED.segments[2], { ...SHUFFLED.segments[0], skip: true }, SHUFFLED.segments[3]]
+			...SHUFFLED, id: 'footer', firstPage: 11, footer: { text: '겨울 강의', date: '12월 31일' },
+			segments: [SHUFFLED.segments[2], { ...SHUFFLED.segments[0], skip: true }, SHUFFLED.segments[3], { ...SHUFFLED.segments[1], source: '책' }]
 		};
 		await mkdir(join(content.root, 'decks', 'footer'), { recursive: true });
 		await writeFile(join(content.root, 'decks', 'footer', 'deck.json'), JSON.stringify(footer));
@@ -384,7 +384,7 @@ test.describe('구간의 순서와 긴 출처 줄', () => {
 			await view.keyboard.press('Enter');
 			await expect(live.locator('.ph-page-number')).toHaveText('12');
 			await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
-			await expect(live.locator('.ph-page-footer')).toHaveText(LONG + ' · 12월 31일');
+			await expect(live.locator('.ph-page-footer')).toHaveText('겨울 강의 · 12월 31일');
 			await expect(live.locator('.ph-page-source')).toHaveText(LONG);
 			const [line, source, number] = await Promise.all(['footer', 'source', 'number'].map((name) =>
 				live.locator('.ph-page-' + name).evaluate((el) => {
@@ -394,6 +394,20 @@ test.describe('구간의 순서와 긴 출처 줄', () => {
 				})));
 			expect(line.bottom).toBeLessThanOrEqual(source.top + 1);
 			expect(Math.max(line.right, source.right)).toBeLessThan(number.left);
+			await page.keyboard.type('13');
+			await page.keyboard.press('Enter');
+			await expect(live.locator('.ph-page-number')).toHaveText('13');
+			const [short, credit, last] = await Promise.all(['footer', 'source', 'number'].map((name) =>
+				live.locator('.ph-page-' + name).evaluate((el) => {
+					const range = document.createRange();
+					range.selectNodeContents(el);
+					return range.getBoundingClientRect().toJSON();
+				})));
+			expect(credit.y).toBeCloseTo(short.y, 0);
+			expect(credit.left).toBeCloseTo(source.left, 0);
+			expect(credit.bottom).toBeCloseTo(source.bottom, 0);
+			expect(short.left - credit.right).toBeGreaterThanOrEqual(24 * (await live.evaluate(el => el.getBoundingClientRect().width)) / 1280);
+			expect(last.left).toBeCloseTo(number.left, 0);
 			await page.keyboard.type('11');
 			await press(page, 'Enter', 0);
 			await expect(live.locator('.ph-page-frame')).toHaveCount(0);

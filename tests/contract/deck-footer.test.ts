@@ -46,3 +46,11 @@ it('옛 덱에 바닥글을 적고 고치고 지워도 개별 출처와 날짜 �
 	expect(frames(revised)[1]).toEqual({ page: 12, source: c.source, footer: footer.date });
 	expect(save(revised, { footer: null, firstPage: null })).toEqual(base);
 });
+
+it('제외한 장을 따로 미리 볼 때에는 번호만 숨긴다', () => {
+	for (const source of [null, '출처']) {
+		const plan = expandDeck({ ...base, ...settings, segments: [{ ...b, ...(source && { source }) }] }, scenes);
+		if ('errors' in plan) throw new Error(JSON.stringify(plan.errors));
+		expect(plan.stops[0].pageFrame).toEqual({ page: null, source, footer: '강의 · 12월 31일' });
+	}
+});

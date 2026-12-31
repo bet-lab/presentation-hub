@@ -67,6 +67,7 @@ export function lookName({ deck, generation }: Pictured, { segment, index }: Pla
 		generation.id, deck.theme, deck.canvas, deck.type ?? null, page ? deck.segments.slice(0, index).filter((row) => !row.skip).length : null,
 		...(page && (deck.firstPage || deck.footer) ? [deck.firstPage ?? 1, deck.footer ?? null] : []),
 		...(skipped && numbered(deck, segment) && segment.source ? ['source'] : []),
+		...(skipped && numbered(deck, segment) && deck.footer ? [deck.footer] : []),
 		before.slice(start).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
 	]);
 }

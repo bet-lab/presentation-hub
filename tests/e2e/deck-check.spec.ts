@@ -257,6 +257,19 @@ test('긴 바닥글이 본문에 닿은 장만 넘침으로 알린다', async ()
 	]);
 });
 
+test('바닥글 옆의 빈 자리는 비워 두고, 부모 상자 밖으로 넘쳐서 겹친 글은 알린다', async () => {
+	await putDeck(content!.root, 'footer-ink', JSON.stringify({
+		v: 1, id: 'footer-ink', title: '바닥글 위치', canvas: { w: 1280, h: 720 }, theme: 'default',
+		pageFrame: true, footer: { text: '강의' },
+		segments: [
+			segment('next', 'free-layout', { boxes: [text('오른쪽 글', { x: 700, y: 676, width: 200, height: 24 })] }),
+			segment('spill', 'free-layout', { boxes: [text('넘친 줄 '.repeat(70), { x: 80, y: 500, width: 500, height: 100 })] }, { source: '출처' })
+		]
+	}));
+	const { report } = await check('footer-ink');
+	expect(report.issues.filter(({ message }) => message.includes('바닥글이 본문과 겹칩니다')).map(i => i.segment?.id)).toEqual(['spill']);
+});
+
 test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적는다', async () => {
 	// 둘째 구간의 글은 첫 멈춤점에서 나타난다. 셋째 구간은 16:10으로 만들어 줄여 놓았고, 만든 비율의 아래쪽(720~800)은 안에 든다
 	await put(content!.root, 'spills', [

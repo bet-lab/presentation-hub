@@ -200,10 +200,10 @@
 						<InspectorInput {part} shared at="footer.date" label="날짜" value={view.deck.footer?.date ?? ''}
 							change={(date, preview) => footerField('date', String(date), preview)} />
 						<InspectorInput {part} shared at="firstPage" label="첫 쪽 번호" value={view.deck.firstPage ?? 1}
-							number={{ kind: 'number', label: '첫 쪽 번호', description: null, min: 1, max: null, step: 1, unit: null }}
+							number={{ kind: 'number', label: '첫 쪽 번호', description: null, min: 1, max: 9999, step: 1, unit: null }}
 							change={(page, preview) => Number.isSafeInteger(page)
 								? submit(part, { kind: 'setDeck', firstPage: page === 1 ? null : Number(page) }, preview)
-								: '첫 쪽 번호는 1 이상의 정수로 입력하세요.'} />
+								: '첫 쪽 번호는 1부터 9999까지의 정수로 입력하세요.'} />
 					</div>
 				</div>
 			{/if}

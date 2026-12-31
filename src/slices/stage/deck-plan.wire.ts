@@ -234,7 +234,7 @@ export type ExpandedDeckJson = {
 function readPageFrame(raw: unknown): PageFrame | NoPageFrame | InvalidValue {
 	if (raw === null) return new NoPageFrame();
 	if (typeof raw !== 'object' || !('page' in raw) || !('source' in raw)) return new InvalidValue();
-	const page = raw.page === null && raw.source !== null ? null : PageNumber.parse(raw.page);
+	const page = raw.page === null && (raw.source !== null || 'footer' in raw) ? null : PageNumber.parse(raw.page);
 	const source = raw.source === null ? new NoSourceLine() : SourceText.parse(raw.source);
 	const footer = 'footer' in raw ? SourceText.parse(raw.footer) : null;
 	return page instanceof InvalidValue || source instanceof InvalidValue || footer instanceof InvalidValue

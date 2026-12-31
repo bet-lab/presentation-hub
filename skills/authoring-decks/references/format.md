@@ -163,7 +163,7 @@ The hub leaves a value out rather than guess. That happens when the same text ap
 
 ## Check the footer
 
-The player overlays the frame. Keep scene content above `--layout-margin-bottom`. The theme sets `align`, `bottom`, `font-size` and `color` under `--layout-page-number-` and `--layout-source-`. The default puts the number at lower right and citation at lower left. Common text and the fixed date wrap above the citation. Run `hub deck check` and inspect any slide with a footer overflow warning. Shorten the text or move content up. Inspect edge-to-edge content and disable the frame locally if needed. Each split gets its own number. Without a deck frame, citations remain in the file and stay hidden.
+The player overlays the frame. Keep scene content above `--layout-margin-bottom`. The theme sets `align`, `bottom`, `font-size` and `color` under `--layout-page-number-` and `--layout-source-`. The default puts the number at lower right and citation at lower left. The common text and fixed date share the citation line if the gap is at least 24 px. They sit before the number in the default theme, move above a long citation, or take its place when it is absent. Centered numbers separate the two texts. The editor accepts first page numbers from 1 to 9999. Run `hub deck check` and inspect any slide with a footer overflow warning. Shorten the text or move content up. Inspect edge-to-edge content and disable the frame locally if needed. Each split gets its own number. Without a deck frame, citations remain in the file and stay hidden.
 
 ## Resolve catalog diagnostics
 

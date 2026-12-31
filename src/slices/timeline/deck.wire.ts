@@ -587,7 +587,7 @@ const frameOf = (raw: ReadSegmentJson) => {
 	if (raw.pageFrame === false) return new HidesFrame();
 	const source = optional(raw.source, SourceLine.parse);
 	if (!raw.skip) return new FollowsDeckFrame(source);
-	return source instanceof Unset ? new HidesFrame() : new SourceOnly(source);
+	return new SourceOnly(source);
 };
 
 const segmentOf = (raw: ReadSegmentJson): Segment => {

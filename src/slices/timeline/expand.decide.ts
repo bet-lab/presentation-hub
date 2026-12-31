@@ -86,7 +86,10 @@ const pageFrameOf = (deck: DeckFrame, segment: SegmentFrame, page: PageNumber): 
 	if (deck instanceof FrameOff) return new NoPageFrame();
 	if (deck instanceof FrameOn) {
 		if (segment instanceof HidesFrame) return new NoPageFrame();
-		if (segment instanceof SourceOnly) return new PageFrame(new Unset(), segment.source, new Unset());
+		if (segment instanceof SourceOnly) {
+			if (segment.source instanceof Unset && deck.footer instanceof Unset) return new NoPageFrame();
+			return new PageFrame(new Unset(), segment.source, deck.footer);
+		}
 		if (segment instanceof FollowsDeckFrame) return new PageFrame(page, segment.source, deck.footer);
 		const unreachable: never = segment;
 		return unreachable;

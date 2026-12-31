@@ -399,6 +399,10 @@ test('덱 설정에서 바닥글과 날짜를 고치고 지워도 개별 출처�
 	await controls.save('setDeck', write('날짜', '12월 31일'), async (tab) => {
 		await expect(stage(tab).locator('.ph-page-footer')).toHaveText('겨울 강의 · 12월 31일');
 	});
+	const first = page.getByRole('textbox', { name: '첫 쪽 번호', exact: true });
+	await first.fill('10000');
+	await expect(page.getByText('9999 이하로 입력하세요.')).toBeVisible();
+	await first.press('Escape');
 	await controls.save('setDeck', write('첫 쪽 번호', '11'), async (tab) => {
 		await expect(stage(tab).locator('.ph-page-number')).toHaveText('11');
 	});
