@@ -8,7 +8,7 @@
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import type { EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
-	import { ALL_SKIPPED, EMPTY_RUN, MISSING_RUN, outputDeck, runCount } from './output.client.ts';
+	import { ALL_SKIPPED, EMPTY_RUN, MISSING_RUN, outputDeck, runCount, runWarning } from './output.client.ts';
 	import { CHANGED_SOURCE, MISSING_PLACE, openPresent, presentationCount, presentPlace, readSavedSource, type SavedSource } from './present-link.client.ts';
 
 	let { snapshot, actions, pause }: { snapshot: EditorSnapshot; actions: EditorActions; pause(): void } = $props();
@@ -40,6 +40,7 @@
 	const selected = $derived(working || (!edited && failure === ALL_SKIPPED) ? deck : saved?.deck);
 	const missing = $derived(!!run && !!selected && !selected.runs?.some(row => row.id === run));
 	const empty = $derived(!!run && !!selected && !outputDeck(selected, run).segments.length);
+	const tooLong = $derived(selected && runWarning(selected, run));
 	const none = $derived(empty || (working ? !!count && deck?.segments.every((row) => row.skip) : failure === ALL_SKIPPED));
 	const retry = $derived(!working && !!failure && !none);
 	const option = 'flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border p-3 has-checked:border-selected has-checked:bg-selected/5 has-focus-visible:ring-2 has-focus-visible:ring-ring';
@@ -98,7 +99,7 @@
 	async function start() {
 		const signal = lifetime?.signal;
 		const chosen = working ? 'working' : saved;
-		if (!signal || !chosen || blocked || none || starting || (here && !place)) return;
+		if (!signal || !chosen || blocked || none || tooLong || starting || (here && !place)) return;
 		starting = true;
 		notice = '';
 		const { current, presentCopy } = actions;
@@ -169,6 +170,8 @@
 			{/if}
 			{#if none}
 				<p role="alert" class="text-warning">{missing ? MISSING_RUN : empty ? EMPTY_RUN : ALL_SKIPPED}</p>
+			{:else if tooLong}
+				<p role="alert" class="text-warning break-keep">{tooLong}</p>
 			{:else if working}
 				<p role="status" class="rounded-md bg-warning/10 p-2 text-warning">저장하지 않은 수정 사항도 청중에게 보입니다.</p>
 			{:else if failure}
@@ -200,7 +203,7 @@
 			{#if retry && !blocked}
 				<Button onclick={() => void check()} disabled={starting || checking}><RotateCw aria-hidden="true" />저장본 다시 확인</Button>
 			{:else}
-				<Button class="gap-1.5" disabled={!!blocked || none || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
+				<Button class="gap-1.5" disabled={!!blocked || none || !!tooLong || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
 					<Play class="fill-current" aria-hidden="true" />{starting ? '발표 여는 중…' : working ? '편집본으로 발표' : '저장본으로 발표'}
 				</Button>
 			{/if}

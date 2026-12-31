@@ -343,3 +343,13 @@ it('구성에서 현재 장면을 원본 id와 진행도로 찾고 구성 밖의
 	expect(presentPlace(view, deck, 'r')).toMatchObject({ slide: 2, slides: 2, at: 3, scene: 3 });
 	expect(presentPlace({ ...view, target: { segment: 'a', beat: 0 } }, deck, 'r')).toBeNull();
 });
+
+it('주소 한도를 넘는 구성은 탭을 열거나 사본을 만들기 전에 알린다', async () => {
+	const { view, actions, open } = setup();
+	const segments = Array.from({ length: 40 }, (_, n) => segment('s'.repeat(210) + n));
+	view.deck = { ...talk, segments, runs: [{ id: 'long', name: '상세', segments: segments.map(row => row.id) }] };
+	await openPresent(actions, 'start', open, { source: 'working', signal: new AbortController().signal, run: 'long' });
+	expect(actions.notify).toHaveBeenCalledWith(expect.stringContaining('34장까지'));
+	expect(open).not.toHaveBeenCalled();
+	expect(actions.presentCopy).not.toHaveBeenCalled();
+});

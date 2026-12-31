@@ -6,7 +6,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import type { EditorPart } from './editor.client.ts';
-	import type { PresentationRun } from './output.client.ts';
+	import { runWarning, type PresentationRun } from './output.client.ts';
 	import { segmentRows } from './segment-list.client.ts';
 
 	let { view, actions, restore }: EditorPart & { restore(): void } = $props();
@@ -28,6 +28,11 @@
 	const byId = $derived(new Map(rows.map(row => [row.id, row])));
 	const selected = $derived(new Set(ids));
 	const available = $derived(rows.filter(row => !selected.has(row.id)));
+	const tooLong = $derived.by(() => {
+		if (!open || !ids.length) return '';
+		const id = editing?.id ?? 'new';
+		return runWarning({ ...view.deck, runs: [{ id, name, segments: ids }] }, id);
+	});
 	const stale = $derived(editing && JSON.stringify(runs.find(run => run.id === editing?.id)) !== JSON.stringify(editing));
 	const duplicate = $derived(name.trim() === '전체 슬라이드' || runs.some(run => run.id !== editing?.id && run.name.trim() === name.trim()));
 	const touch = '[@media(hover:none)]:size-11';
@@ -79,7 +84,7 @@
 	}
 
 	function commit(remove = false) {
-		if (!view.writable || stale || actions.current().deck !== view.deck) return;
+		if ((!remove && tooLong) || !view.writable || stale || actions.current().deck !== view.deck) return;
 		const run = { id: editing?.id ?? crypto.randomUUID(), name: name.trim(), segments: [...ids] };
 		const next = editing ? runs.flatMap(item => item.id !== run.id ? [item] : remove ? [] : [run]) : [...runs, run];
 		if (actions.commit({ kind: 'setDeck', runs: next.length ? next : null })) open = false;
@@ -117,7 +122,10 @@
 				{#each ids as id, at (id)}
 					<li class="flex items-center gap-1 px-2 py-1">
 						<span class="w-6 shrink-0 text-center text-muted-foreground tabular-nums">{at + 1}</span>
-						<span class="min-w-0 grow wrap-anywhere">{title(id)}{#if byId.get(id)?.segment.skip} <span class="text-warning">제외</span>{/if}</span>
+						<span class="flex min-w-0 grow flex-wrap items-baseline gap-x-2">
+							<span class="min-w-0 wrap-anywhere">{title(id)}</span>
+							{#if byId.get(id)?.segment.skip}<span class="shrink-0 text-warning">제외</span>{/if}
+						</span>
 						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 위로'} disabled={!at} onclick={() => move(at, -1)}><ChevronUp /></Button>
 						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 아래로'} disabled={at === ids.length - 1} onclick={() => move(at, 1)}><ChevronDown /></Button>
 						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 구성에서 빼기'} onclick={() => remove(at)}><X /></Button>
@@ -137,6 +145,7 @@
 				</div>
 			{/if}
 		</div>
+		{#if tooLong && !discard && !removing}<p role="alert" class="break-keep text-warning">{tooLong}</p>{/if}
 		{#if discard}
 			<p role="alert">저장하지 않은 발표 구성의 변경 사항을 버릴까요?</p>
 			<Dialog.Footer>
@@ -154,7 +163,7 @@
 		{:else}
 			<div class="flex items-center justify-end gap-2 border-t pt-3">
 				{#if editing}<Button variant="ghost" class="mr-auto text-destructive" disabled={!view.writable} onclick={() => removing = true}>구성 삭제</Button>{/if}
-				<Button disabled={!view.writable || !name.trim() || duplicate || !ids.length} onclick={() => commit()}>구성 저장</Button>
+				<Button disabled={!view.writable || !name.trim() || duplicate || !!tooLong || !ids.length} onclick={() => commit()}>구성 저장</Button>
 			</div>
 		{/if}
 	</Dialog.Content>

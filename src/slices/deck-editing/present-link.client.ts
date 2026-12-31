@@ -1,5 +1,5 @@
 // 슬라이드 쇼는 누른 순간의 편집본을, 발표 준비는 고른 판을 새 탭에서 연다.
-import { ALL_SKIPPED, EMPTY_RUN, originalStops, outputDeck } from './output.client.ts';
+import { ALL_SKIPPED, EMPTY_RUN, originalStops, outputDeck, runAddressOf } from './output.client.ts';
 import { resolve } from '$app/paths';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
@@ -136,6 +136,8 @@ export async function openPresent(
 	const run = prepared?.run;
 	const output = outputDeck(source, run);
 	if (!output.segments.length) return notify(run ? EMPTY_RUN : ALL_SKIPPED);
+	const warning = run && runAddressOf(source, output).warning;
+	if (warning) return notify(warning);
 	if (prepared?.source === 'working' && savedTag) return notify('편집본이 저장됐습니다. 저장본을 다시 확인하세요.');
 	const shown = from === 'start' ? 0 : saved || run ? presentPlace(view, saved?.deck, run)?.at : stopAt(view);
 	if (shown === undefined) return notify(MISSING_PLACE);
