@@ -1,8 +1,7 @@
-import { TOOL } from './annotation.client.ts';
 import type { LogicalCanvas } from './canvas.values.ts';
 import { createDrawing } from './drawing.client.ts';
 import type { StageEffects } from './effects.client.ts';
-import { stagePlacement, type ViewSource } from './mount.client.ts';
+import { ANNOTATING, stagePlacement, type ViewSource } from './mount.client.ts';
 import type { DrawingTool, TraceJson } from './ports.ts';
 import type { ScreenZoom } from './screen-zoom.client.ts';
 
@@ -33,7 +32,7 @@ export function createScreenDrawing(root: HTMLElement, o: {
 	let owner: string | null | undefined;
 	let cancel: (() => void) | undefined;
 	const lines: Point[][] = [];
-	const ready = () => !o.covered() && !o.zoom.region() && !root.ownerDocument.documentElement.hasAttribute(TOOL);
+	const ready = () => !o.covered() && !o.zoom.region() && !root.ownerDocument.documentElement.hasAttribute(ANNOTATING);
 	const fit = (): void => {
 		const canvas = o.canvas();
 		const pos = canvas && stagePlacement(o.view, canvas);

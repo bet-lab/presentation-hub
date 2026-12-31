@@ -213,7 +213,7 @@ html[data-cursor-hidden] * {
 	cursor: zoom-in;
 	touch-action: none;
 }
-html[data-t3code-annotation-tool] .ph-zoom-pick {
+html[data-ph-annotating] .ph-zoom-pick {
 	display: none;
 }
 .ph-zoom-frame {
@@ -1208,7 +1208,7 @@ html[data-zoom='drag'] * {
 	pointer-events: none;
 	overflow: hidden;
 }
-html:not([data-t3code-annotation-tool]) .ph-drawing[data-tool='laser'] {
+html:not([data-ph-annotating]) .ph-drawing[data-tool='laser'] {
 	pointer-events: auto;
 	touch-action: none;
 	cursor: none;
@@ -1237,7 +1237,7 @@ html:not([data-t3code-annotation-tool]) .ph-drawing[data-tool='laser'] {
 .ph-controls .ph-ink-tools .ph-control::after {
 	content: none;
 }
-html:not([data-t3code-annotation-tool]) .ph-drawing[data-tool='pen'] {
+html:not([data-ph-annotating]) .ph-drawing[data-tool='pen'] {
 	pointer-events: auto;
 	touch-action: none;
 	cursor: crosshair;
