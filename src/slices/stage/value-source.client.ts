@@ -98,6 +98,26 @@ function writers(element: Element, root: HTMLElement, properties: readonly strin
 /** 바깥 글자 크기에 견준 값. 적은 규칙만으로는 무엇이 정했는지 다 말할 수 없다 */
 const isRelative = (text: string): boolean => /\d(?:em|%)|larger|smaller|bolder|lighter/.test(text);
 
+/** 물려받는다고만 적은 규칙. 값을 정한 곳은 더 바깥에 있다 */
+const isPassing = ({ text }: { readonly text: string }): boolean => /^(?:inherit|unset)$/.test(text.trim());
+
+/** 덱 전체 글자가 뿌리의 인라인 스타일에 건 속성을 바꾸면 요소의 값도 따라 움직이는지 */
+function followsDeck(element: Element, root: HTMLElement, property: string, { trials, read }: Tracked): boolean {
+	if (root.style.getPropertyValue(property) === '') return false;
+	return trying(element, () => trying(root, () => {
+		const drawn = read();
+		const written = root.getAttribute('style') ?? '';
+		return trials.some((trial) => {
+			root.style.setProperty(property, typeof trial === 'string' ? trial : trial(property));
+			try {
+				return read() !== drawn;
+			} finally {
+				root.setAttribute('style', written);
+			}
+		});
+	}));
+}
+
 /**
  * 물려받는 속성의 값을 정한 곳. 요소에서 테마 뿌리까지 올라가며 그 속성을 처음 적은 요소를 찾는다. 같은 요소에 여러 곳이 적었으면 덱이 그
  * 요소에 건 값이 이기고, 나머지는 어느 규칙이 이겼는지 가리지 않고 모른다고 한다
@@ -105,10 +125,18 @@ const isRelative = (text: string): boolean => /\d(?:em|%)|larger|smaller|bolder|
 export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, exactly: (token: string) => boolean): ValueSourceJson {
 	const { properties } = tracked;
 	const [property = ''] = properties;
+	if (followsDeck(element, root, property, tracked)) {
+		const [own, worn] = [element, root].map((at) => getComputedStyle(at).getPropertyValue(property));
+		return { kind: 'deck', tokens: [], exact: own === worn };
+	}
 	let found: ReturnType<typeof writers> = [];
 	for (let at: Element | null = element; at !== null; at = at === root ? null : at.parentElement) {
 		found = writers(at, root, properties);
-		if (found.length > 0) break;
+		if (found.length > 0) {
+			if (!found.every(isPassing)) break;
+			found = [];
+			continue;
+		}
 		// 아무도 적지 않았는데 물려받은 값과 다르면 h1 의 굵기처럼 브라우저가 정한 것이다
 		const own = getComputedStyle(at).getPropertyValue(property);
 		if (trying(at, (wear) => {
@@ -122,10 +150,12 @@ export function sourceOf(element: Element, root: HTMLElement, tracked: Tracked, 
 		const deck = writtenOn(root);
 		return { kind: all.some((name) => deck.has(name)) ? 'deck' : 'theme', tokens: nearest, exact: nearest.length === 1 && nearest.every(exactly) };
 	}
-	// 덱 전체 글자는 뿌리의 인라인 스타일에 걸려, 같은 뿌리에 테마가 적은 규칙을 이긴다
-	if (found.some(({ author }) => author === 'deck')) return { kind: 'deck', tokens: [], exact: true };
+	// 사이의 묶음에 전환이 걸려 있으면 바꿔 봐도 바로 움직이지 않는다. 뿌리까지 아무도 적지 않았고 값이 같으면 덱이 정한 것이다
+	if (found.some(({ author }) => author === 'deck') && root.style.getPropertyValue(property) === getComputedStyle(element).getPropertyValue(property)) {
+		return { kind: 'deck', tokens: [], exact: true };
+	}
 	const [first, ...rest] = found;
 	if (first === undefined) return { kind: 'browser' };
-	if (first.author === 'other' || rest.some(({ author }) => author !== first.author) || found.some(({ text }) => isRelative(text))) return { kind: 'unknown' };
+	if (first.author === 'other' || rest.some(({ author }) => author !== first.author) || found.some((one) => isRelative(one.text) || isPassing(one))) return { kind: 'unknown' };
 	return first.author === 'scene' || first.author === 'element' ? { kind: first.author } : { kind: first.author, tokens: [], exact: true };
 }

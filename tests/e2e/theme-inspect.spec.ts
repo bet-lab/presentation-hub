@@ -232,6 +232,27 @@ test('창 크기를 바꾸면 새로고침하지 않아도 안내선과 고른 �
 	await choose(page, POINT);
 	await expect(value(page, 'weight')).toHaveText('600');
 	await expect(source(page, 'weight')).toHaveText('덱 전체 글자');
+	// 컴포넌트의 규칙이 덱의 굵기를 물려받게 적었어도 정한 곳은 덱이다. 수를 직접 적었을 때만 컴포넌트다.
+	const root = await readyStage(page, PAPER, RULE);
+	const written = (rule: string) => root.evaluate((theme, text) => {
+		const sheet = theme.ownerDocument.querySelector<HTMLLinkElement>('link[data-scene-style]')?.sheet;
+		if (!sheet) throw new Error('컴포넌트의 스타일이 없다');
+		if (sheet.cssRules[0]?.cssText.includes('--written')) sheet.deleteRule(0);
+		sheet.insertRule(`.ph-theme li { --written: 1; ${text} }`, 0);
+	}, rule);
+	for (const [rule, weight, from] of [
+		['font-weight: inherit', '600', '덱 전체 글자'], ['font-weight: unset', '600', '덱 전체 글자'], ['transition: all 1s', '600', '덱 전체 글자'],
+		['ul:has(&) { transition: all 1s }', '600', '덱 전체 글자'], ['ul:has(&) { font-weight: 800 } font-weight: inherit', '800', '컴포넌트에서 정한 값'],
+		['font-weight: bolder', '900', '덱 전체 글자 값에 따라 달라짐'], ['font-weight: 300', '300', '컴포넌트에서 정한 값'],
+		['font-weight: var(--font-weight-body)', '600', '덱 전체 글자 · --font-weight-body']
+	]) {
+		await written(rule);
+		await choose(page, TITLE);
+		await choose(page, POINT);
+		await expect.soft(value(page, 'weight'), rule).toHaveText(weight);
+		await expect.soft(source(page, 'weight'), rule).toHaveText(from);
+	}
+	await written('');
 	await choose(page, TITLE);
 	await expect(value(page, 'size')).toHaveText('36px');
 	await expect(margin).toHaveText('64px');
