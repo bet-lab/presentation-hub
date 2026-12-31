@@ -634,7 +634,7 @@
 	{/if}
 	<div class="space-y-4 p-page max-sm:space-y-3 max-sm:pt-2">
 	{#if !large && (themes.length > 1 || deck)}
-		<div class="flex flex-wrap items-center gap-2" data-theme-find>
+		<div class="flex flex-wrap items-start gap-2" data-theme-find>
 			{#snippet compareTarget()}
 				<ThemeTargetBar mode="compare" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 					{selected} place={currentPlace} {stop} {total} {editHref} {decks}
