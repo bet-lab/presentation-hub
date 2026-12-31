@@ -934,7 +934,8 @@ describe('감시 빌드의 시작과 뿌리', () => {
 			`await import(${JSON.stringify(pathToFileURL(BUILDER).href)});`,
 			''
 		].join('\n'));
-		const w = await watch({ contentRoot: content.root, builderJs, retryMs: [50] });
+		// 늦게 온 운영체제의 알림이 다시 빌드한 것이 아님을 보이려고 훑어 견주는 감시를 쓴다.
+		const w = await watch({ contentRoot: content.root, builderJs, watchMode: 'poll', retryMs: [50] });
 		try {
 			expect((await w.gens.current()).generation).toBeNull();
 			const event = await w.next(0, ({ ok }) => ok);
@@ -950,7 +951,8 @@ describe('감시 빌드의 시작과 뿌리', () => {
 	it('내용을 거절한 빌드는 파일을 고칠 때까지 다시 하지 않는다', async () => {
 		const content = await copyFixtureContent();
 		await writeFile(join(content.root, SAMPLE), '<p>{</p>\n');
-		const w = await watch({ contentRoot: content.root, retryMs: [0] });
+		// 운영체제의 감시는 복사할 때의 알림을 늦게 주어 한 번 더 빌드할 수 있다. 훑어 견주는 감시에서는 다시 한 빌드만 는다.
+		const w = await watch({ contentRoot: content.root, watchMode: 'poll', retryMs: [0] });
 		try {
 			expect((await w.gens.current()).lastBuild?.ok).toBe(false);
 			await sleep(400);
