@@ -1,5 +1,6 @@
 /** 테마를 새로 적용할 때만 덱의 언어와 견준다. 이미 맞지 않는 테마를 쓰는 덱의 다른 편집과, 두 기기의 변경을 합치는 동기화는 막지 않는다. */
 import { gitText } from '../../platform/git.server.ts';
+import { deckSaves, textsOf } from './deck-history.server.ts';
 import { changesOf, deckTexts } from './experiment-compare.server.ts';
 import type { ThemeRefusal } from './ports.ts';
 
@@ -37,13 +38,24 @@ async function themeTexts(root: string, commit: string) {
 	});
 }
 
-/** 덱 하나를 저장할 때. 앞 원문의 테마 그대로면 묻지 않는다. */
+/** 이 덱이 그 테마로 저장된 적이 있는지 이력에서 본다. 이름을 바꾸기 전의 판도 든다. */
+async function wore(root: string, head: string, { id, theme }: { id: string; theme: string }): Promise<boolean> {
+	const saves = await deckSaves({ root, head }, id);
+	const texts = await textsOf(root, [...new Set(saves.flatMap(({ after }) => after ?? []))]);
+	return [...texts.values()].some(({ text }) => chosen(text)?.theme === theme);
+}
+
+/**
+ * 덱 하나를 저장할 때. 앞 원문의 테마 그대로면 묻지 않는다. returning은 앞 모습으로 돌아간다고 적은 저장이다. 그 말은 화면이 적은 것이라
+ * 그대로 믿지 않고, 이 덱이 정말 쓰던 테마일 때만 받는다.
+ */
 export async function saveRefusal(
-	refusal: ThemeRefusal, root: string, commit: string, { before, after }: { before?: string; after: string }
+	refusal: ThemeRefusal, root: string, commit: string, { id, before, after, returning }: { id: string; before?: string; after: string; returning: boolean }
 ): Promise<string> {
 	const next = chosen(after);
 	if (!next?.language || chosen(before)?.theme === next.theme) return '';
-	return refusal(await themeTexts(root, commit), next);
+	const reason = refusal(await themeTexts(root, commit), next);
+	return reason && returning && await wore(root, commit, { id, theme: next.theme }) ? '' : reason;
 }
 
 /** 실험을 합칠 때. 라이브의 그 덱이나, 새 덱이면 복제한 원본과 테마가 다른 덱만 본다. */

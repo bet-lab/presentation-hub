@@ -36,7 +36,7 @@ function absent() {
 	response.headers.set('x-deck-missing', '1');
 	return response;
 }
-/** 앞 모습으로 돌아가는 저장이다. 그사이 덱의 언어가 바뀌었어도 쓰던 테마로 돌아갈 수 있다. */
+/** 앞 모습으로 돌아간다고 적은 저장이다. 그사이 덱의 언어가 바뀌었어도 쓰던 테마로 돌아갈 수 있다. 쓰던 테마인지는 이력에서 확인한다. */
 const returning = (request: Request) => /(?:^|,)(?:undo|redo|restoreDeck)(?:,|$)/.test(request.headers.get('x-deck-operations') ?? '');
 const deckPath = (id: string) => 'decks/' + id + '/deck.json';
 
@@ -224,8 +224,10 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 				status: 422, headers: responseHeaders()
 			});
 			// 복제와 최종본은 원본이 쓰던 테마를 그대로 이어받는다.
-			if (ports.themeRefusal && !copy && !returning(request)) {
-				const reason = await saveRefusal(ports.themeRefusal, writer.root, head, { before: previous, after: decode(result.bytes) ?? '' });
+			if (ports.themeRefusal && !copy) {
+				const reason = await saveRefusal(ports.themeRefusal, writer.root, head, {
+					id, before: previous, after: decode(result.bytes) ?? '', returning: !create && returning(request)
+				});
 				if (reason) return refused(422, reason);
 			}
 			const tag = fileTag(result.bytes);

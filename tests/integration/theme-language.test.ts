@@ -45,6 +45,27 @@ describe('덱의 언어와 테마의 저장', { timeout: 150_000 }, () => {
 		expect(await refused.text()).toContain(REFUSED);
 		const both = await save(hub, 'unset', (current) => ({ ...current, language: 'en', theme: 'ink' }));
 		expect([both.status, await both.text()]).toEqual([422, expect.stringContaining(REFUSED)]);
+		// 되돌린다고 적기만 한 저장이다. 이 덱은 그 테마를 쓴 적이 없다.
+		for (const operations of ['undo', 'redo', 'restoreDeck', 'setDeck,undo']) {
+			const claimed = await save(hub, 'english', (current) => ({ ...current, theme: 'ink' }), operations);
+			expect([claimed.status, await claimed.text()], operations).toEqual([422, expect.stringContaining(REFUSED)]);
+		}
+		// 슬라이드를 옮기는 저장도 덱의 내용을 통째로 받는다.
+		const read = async (id: string) => {
+			const answer = await fetch(`${hub.url}/api/decks/${id}`);
+			return { etag: answer.headers.get('etag') ?? '', deck: await answer.json() };
+		};
+		const [from, to] = [await read('both'), await read('english')];
+		const moved = await fetch(hub.url + '/api/decks/both/move', {
+			method: 'POST', headers: { origin: hub.url, 'content-type': 'application/json', 'if-match': from.etag },
+			body: JSON.stringify({
+				to: { id: 'english', etag: to.etag }, count: 1, undo: true, from: { ...from.deck, segments: [] },
+				deck: { ...to.deck, theme: 'ink', segments: [...to.deck.segments, { ...segment('Moved'), id: 'second' }] }
+			})
+		});
+		expect([moved.status, await moved.json()]).toEqual([422, expect.objectContaining({
+			issues: [{ deck: 'to', rule: 'theme-language', path: '/theme', message: expect.stringContaining(REFUSED) }]
+		})]);
 		expect(await repo.head()).toBe(head);
 
 		const accept = async (id: string, edit: (deck: Deck) => object, operations?: string) => {
@@ -59,11 +80,14 @@ describe('덱의 언어와 테마의 저장', { timeout: 150_000 }, () => {
 		await accept('unset', (current) => ({ ...current, language: 'en' }));
 		expect(JSON.parse(await repo.text(deckFile('unset')))).toMatchObject({ theme: 'ink', language: 'en' });
 
-		const made = async (body: object) => fetch(hub.url + '/api/decks/fresh', {
-			method: 'POST', body: JSON.stringify(body), headers: { origin: hub.url, 'content-type': 'application/json', 'if-none-match': '*' }
+		const made = async (body: object, operations?: string) => fetch(hub.url + '/api/decks/fresh', {
+			method: 'POST', body: JSON.stringify(body),
+			headers: { origin: hub.url, 'content-type': 'application/json', 'if-none-match': '*', ...(operations && { 'x-deck-operations': operations }) }
 		});
-		const blank = await made({ deck: deck('fresh', { theme: 'ink', language: 'en' }) });
-		expect([blank.status, await blank.text()]).toEqual([422, expect.stringContaining(REFUSED)]);
+		for (const operations of [undefined, 'undo']) {
+			const blank = await made({ deck: deck('fresh', { theme: 'ink', language: 'en' }) }, operations);
+			expect([blank.status, await blank.text()], operations).toEqual([422, expect.stringContaining(REFUSED)]);
+		}
 		const etag = (await fetch(hub.url + '/api/decks/kept')).headers.get('etag');
 		const copied = await made({ from: 'kept', etag });
 		expect(copied.status, await copied.text()).toBe(201);
