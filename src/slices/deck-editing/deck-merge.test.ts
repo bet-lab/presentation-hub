@@ -305,3 +305,14 @@ it('각자 다른 발표 구성을 편집한 경우 두 편집을 함께 남긴�
 	expect(mergeDecks(base, { ...base, runs: [left, b] }, { ...base, runs: [a, right] })?.runs).toEqual([left, right]);
 	expect(mergeDecks(base, { ...base, runs: [left, b] }, { ...base, runs: [b] })).toBeNull();
 });
+
+it('구성을 고친 쪽의 순서에 다른 쪽이 나눈 두 조각을 함께 놓는다', () => {
+	const run = { id: 'r', name: '요약', segments: ['a', 'b'] };
+	const base = row('ab', { runs: [run] });
+	const divided = deck([segment('a', 'a', { part: 'p', range: [0, 0.5] }), segment('new', 'a', { part: 'p', range: [0.5, 1] }), segment('b')],
+		{ runs: [{ ...run, segments: ['a', 'new', 'b'] }] });
+	const reordered = row('ab', { runs: [{ ...run, name: '강의', segments: ['b', 'a'] }] });
+	for (const [mine, theirs] of [[divided, reordered], [reordered, divided]]) {
+		expect(mergeDecks(base, mine, theirs)?.runs).toEqual([{ ...run, name: '강의', segments: ['b', 'a', 'new'] }]);
+	}
+});

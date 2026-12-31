@@ -228,6 +228,7 @@ export function decideEdit(deck: Revision, op: Edit | Restore, scenes: SceneMeta
 		const group = part ?? op.part;
 		if (!group || (!part && partsIn(deck).some((other) => other.text === group.text))) return new InvalidParts();
 		rows.splice(at.index, 1, ...original.split(segment.body.range, op.at, boundary[1], op.next, group));
+		return new Changed(deck.original.withSegments(rows).withSplit(op.id, op.next), inverse);
 	} else if (op instanceof SetProps || op instanceof SwapScene || op instanceof SetAdjust || op instanceof SetFrame) {
 		for (const [entry, position] of Position.each(deck.entries)) {
 			const selected = position.index === at.index;

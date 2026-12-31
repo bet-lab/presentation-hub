@@ -137,6 +137,35 @@ export function compareForMerge(base: DeckJson, mine: DeckJson, theirs: DeckJson
 
 /** 같은 구성의 편집이 겹칠 때만 양쪽 후보에 차이를 남긴다. */
 export function mergeRuns(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
+	// 한쪽에서만 나눈 원본은 다른 쪽이 고친 순서에서도 두 조각이 한 자리다.
+	const old = rowsOf(base);
+	const splits = new Map<string, string[]>();
+	for (const [side, other] of [[mine, theirs], [theirs, mine]]) {
+		const opposite = rowsOf(other);
+		for (const [index, row] of side.segments.entries()) {
+			if (!old.has(row.id) || !row.part || !row.range || opposite.get(row.id)?.part !== old.get(row.id)?.part ||
+				!same(opposite.get(row.id)?.range, old.get(row.id)?.range) || same(row.range, old.get(row.id)?.range)) continue;
+			const tail: string[] = [];
+			let end = row.range[1];
+			for (let i = index + 1; i < side.segments.length; i++) {
+				const part = side.segments[i];
+				if (old.has(part.id) || part.part !== row.part || !part.range || part.range[0] !== end) break;
+				tail.push(part.id);
+				end = part.range[1];
+			}
+			if (tail.length) splits.set(row.id, tail);
+		}
+	}
+	const align = (deck: DeckJson) => {
+		if (!splits.size || !deck.runs) return deck;
+		const own = rowsOf(deck);
+		return { ...deck, runs: deck.runs.map(run => {
+			const used = new Set(run.segments);
+			const segments = run.segments.flatMap(id => [id, ...(splits.get(id) ?? []).filter(next => !own.has(next) && !used.has(next))]);
+			return { ...run, segments };
+		}) };
+	};
+	[base, mine, theirs] = [base, mine, theirs].map(align);
 	const direct = pick(base.runs, mine.runs, theirs.runs);
 	if (direct) return { mine: direct.value, theirs: direct.value };
 	const [before, local, outside] = [base, mine, theirs].map(deck => new Map(deck.runs?.map(row => [row.id, row])));
