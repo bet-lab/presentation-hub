@@ -1,0 +1,107 @@
+<script lang="ts">
+	import { ChevronDown, ChevronUp, ListOrdered, Plus, X } from '@lucide/svelte';
+	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
+	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Input } from '$hub-ui/ui/input/index.ts';
+	import type { EditorPart } from './editor.client.ts';
+	import type { PresentationRun } from './output.client.ts';
+	import { segmentRows } from './segment-list.client.ts';
+
+	let { view, actions, restore }: EditorPart & { restore(): void } = $props();
+	let open = $state(false);
+	let editing = $state.raw<PresentationRun | undefined>();
+	let name = $state('');
+	let ids = $state<string[]>([]);
+	let adding = $state('');
+	let removing = $state(false);
+	let notice = $state('');
+	const runs = $derived(view.deck.runs ?? []);
+	const rows = $derived(segmentRows(view).rows);
+	const byId = $derived(new Map(rows.map(row => [row.id, row])));
+	const selected = $derived(new Set(ids));
+	const available = $derived(rows.filter(row => !selected.has(row.id)));
+	const stale = $derived(editing && JSON.stringify(runs.find(run => run.id === editing?.id)) !== JSON.stringify(editing));
+	const duplicate = $derived(name.trim() === '전체 슬라이드' || runs.some(run => run.id !== editing?.id && run.name.trim() === name.trim()));
+	const touch = '[@media(hover:none)]:size-11';
+	const title = (id: string) => byId.get(id)?.title ?? '삭제된 슬라이드';
+
+	export function show(run?: PresentationRun) {
+		editing = run;
+		name = run?.name ?? '';
+		ids = run ? [...run.segments] : rows.filter(row => view.chosen.includes(row.id)).map(row => row.id);
+		adding = notice = '';
+		removing = false;
+		open = true;
+	}
+
+	function move(at: number, step: number) {
+		const [id] = ids.splice(at, 1);
+		ids.splice(at + step, 0, id);
+		notice = title(id) + ' · ' + (at + step + 1) + '번째로 옮겼습니다.';
+	}
+
+	function commit(remove = false) {
+		if (!view.writable || stale || actions.current().deck !== view.deck) return;
+		const run = { id: editing?.id ?? crypto.randomUUID(), name: name.trim(), segments: [...ids] };
+		const next = editing ? runs.flatMap(item => item.id !== run.id ? [item] : remove ? [] : [run]) : [...runs, run];
+		if (actions.commit({ kind: 'setDeck', runs: next.length ? next : null })) open = false;
+	}
+</script>
+
+<Dialog.Root bind:open>
+	<Dialog.Content class="max-h-[90dvh] overflow-y-auto sm:max-w-[29rem]" data-run-editor
+		onCloseAutoFocus={event => { event.preventDefault(); restore(); }}>
+		<Dialog.Header>
+			<Dialog.Title class="flex items-center gap-2"><ListOrdered class="size-5 text-selected" aria-hidden="true" />{editing ? '발표 구성 편집' : '발표 구성으로 저장'}</Dialog.Title>
+			<Dialog.Description>원본 슬라이드의 내용과 노트를 함께 씁니다.</Dialog.Description>
+		</Dialog.Header>
+		{#if editing && runs.length > 1}
+			<NativeSelect aria-label="편집할 발표 구성" bind:value={() => editing?.id, id => show(runs.find(row => row.id === id))}>
+				{#each runs as run (run.id)}<option value={run.id}>{run.name}</option>{/each}
+			</NativeSelect>
+		{/if}
+		<label class="grid gap-2 font-medium">구성 이름<Input bind:value={name} /></label>
+		{#if duplicate}<p role="alert" class="text-warning">이미 쓰는 이름입니다. 다른 이름을 적어 주세요.</p>{/if}
+		<div class="grid min-w-0 gap-2">
+			<p class="font-semibold">발표 순서 · {ids.length}장</p>
+			<ol class="max-h-[36dvh] divide-y overflow-y-auto rounded-lg border">
+				{#each ids as id, at (id)}
+					<li class="flex items-center gap-1 px-2 py-1">
+						<span class="w-6 shrink-0 text-center text-muted-foreground tabular-nums">{at + 1}</span>
+						<span class="min-w-0 grow wrap-anywhere">{title(id)}{#if byId.get(id)?.segment.skip} <span class="text-warning">제외</span>{/if}</span>
+						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 위로'} disabled={!at} onclick={() => move(at, -1)}><ChevronUp /></Button>
+						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 아래로'} disabled={at === ids.length - 1} onclick={() => move(at, 1)}><ChevronDown /></Button>
+						<Button variant="ghost" size="icon" class={touch} aria-label={title(id) + ' 구성에서 빼기'} onclick={() => ids.splice(at, 1)}><X /></Button>
+					</li>
+				{:else}
+					<li class="p-3 text-muted-foreground">발표할 슬라이드를 추가하세요.</li>
+				{/each}
+			</ol>
+			<p role="status" class="sr-only">{notice}</p>
+			{#if available.length}
+				<div class="flex gap-2">
+					<NativeSelect class="grow" aria-label="추가할 슬라이드" bind:value={adding}>
+						<option value="">슬라이드 선택</option>
+						{#each available as row (row.id)}<option value={row.id}>{row.index + 1}. {row.title}{row.segment.skip ? ' · 제외' : ''}</option>{/each}
+					</NativeSelect>
+					<Button variant="outline" disabled={!adding || !byId.has(adding) || selected.has(adding)} onclick={() => { ids.push(adding); adding = ''; }}><Plus />추가</Button>
+				</div>
+			{/if}
+		</div>
+		{#if stale}
+			<p role="alert" class="text-warning">그사이 발표 구성이 바뀌었습니다. 창을 닫고 다시 열어 주세요.</p>
+		{:else if removing}
+			<p class="wrap-anywhere">「{editing?.name}」 구성을 삭제할까요? 슬라이드는 그대로 남습니다. 편집기에서 되돌릴 수 있습니다.</p>
+			<Dialog.Footer>
+				<Button variant="ghost" onclick={() => removing = false}>취소</Button>
+				<Button variant="destructive" disabled={!view.writable} onclick={() => commit(true)}>삭제</Button>
+			</Dialog.Footer>
+		{:else}
+			<div class="flex items-center justify-end gap-2 border-t pt-3">
+				{#if editing}<Button variant="ghost" class="mr-auto text-destructive" disabled={!view.writable} onclick={() => removing = true}>구성 삭제</Button>{/if}
+				<Button disabled={!view.writable || !name.trim() || duplicate || !ids.length} onclick={() => commit()}>구성 저장</Button>
+			</div>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>

@@ -35,7 +35,7 @@ type Controls = {
 	formats?: MediaFormats;
 	/** 무대를 덮은 전체 보기. 보이지 않는 무대를 재생하지 않고, 단축키는 전체 보기에 보이는 것만 고친다 */
 	overview?(): Overview | null;
-	fromHere?(): void;
+	fromHere?(current?: boolean): void;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -155,6 +155,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (name === 'present' || name === 'presentAll') {
 			// 재생 중이면 새 탭이 보던 위치를 읽기 전에 시간축을 멈춘다.
 			session.pause();
+			if (snapshot.view.deck.runs?.length && controls.fromHere) return controls.fromHere(name === 'present');
 			if (name === 'present' && snapshot.view.segment?.skip && controls.fromHere) return controls.fromHere();
 			void openPresent(session.actions, name === 'present' ? 'here' : 'start');
 			return;

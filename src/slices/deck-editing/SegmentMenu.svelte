@@ -23,6 +23,7 @@
 	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
+	import RunEditor from './RunEditor.svelte';
 	import SkipItems from './SkipItems.svelte';
 	import { entrances } from './timeline-controls.client.ts';
 
@@ -63,6 +64,7 @@
 		if (typeof result === 'string') showFailure(result, () => void take(cut, from));
 		else if (result) showClipped(actions, result);
 	}
+	let editor: ReturnType<typeof RunEditor>;
 </script>
 
 {#snippet lines(name: string, more: string[])}
@@ -101,7 +103,7 @@
 				</DropdownMenu.RadioGroup>
 			</DropdownMenu.SubContent>
 		</DropdownMenu.Sub>
-		<SkipItems {view} {actions} {aimed} />
+		<SkipItems {view} {actions} {aimed} show={run => editor.show(run)} />
 		<DropdownMenu.Separator />
 		<!-- 보내기와 참조는 저장된 지금 덱의 구간을 가리킨다 -->
 		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={sendOnAimed('copy')}><FolderInput aria-hidden="true" />다른 덱으로 복사…</DropdownMenu.Item>
@@ -142,3 +144,4 @@
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
+<RunEditor bind:this={editor} {view} {actions} {restore} />
