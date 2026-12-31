@@ -21,6 +21,8 @@ const TAP = 2;
 
 export type ZoomView = {
 	readonly button: HTMLButtonElement;
+	/** 고르는 동안의 안내. 고를 그림을 가리지 않게 그림 밖에 둔다 */
+	readonly tip: HTMLElement;
 	/** 받은 상태를 그린다. 명령을 보낼 수 없는 때면 null 이다 */
 	draw(state: Pick<LinkState, 'at' | 'zoom' | 'cover'> | null): void;
 	/** 원래 크기면 고르기를 시작하고, 고르거나 확대하는 중이면 원래 크기로 되돌린다 */
@@ -44,7 +46,7 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 	hint.setAttribute('role', 'status');
 	const box = element(doc, 'div', 'ph-zoom-box');
 	box.hidden = true;
-	layer.append(box, hint);
+	layer.append(box);
 	preview.append(layer);
 
 	let state: Pick<LinkState, 'at' | 'zoom' | 'cover'> | null = null;
@@ -69,7 +71,7 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 		hint.textContent = picking ? '확대할 곳을 누르거나 끌어서 고르세요' : '';
 		control.disabled = !usable();
 		control.setAttribute('aria-pressed', String(picking || zoom !== undefined));
-		control.textContent = picking ? '확대 취소' : zoom ? `원래 크기 ${Math.round(canvas.w / zoom.w * 100)}%` : '확대';
+		control.textContent = picking ? '확대 취소' : zoom ? `${Math.round(canvas.w / zoom.w * 100)}% 원래 크기` : '확대';
 		if (press?.area == null) place(zoom ?? null);
 	};
 	const forget = (): void => {
@@ -161,12 +163,15 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 	render();
 	return {
 		button: control,
+		tip: hint,
 		draw: (next) => {
 			// 자리가 바뀌거나 가리거나 끊기면 앞 그림에서 고르던 것을 버린다
 			if (next === null || next.cover !== undefined || (state !== null && next.at !== state.at)) {
 				forget();
 				pick(false);
 			} else if (next.zoom !== undefined) pick(false);
+			// 청중 화면이 원래 크기로 돌아갔다. 옮기던 끌기가 다시 확대하지 않게 한다
+			else if (press !== null && press.first !== null) forget();
 			state = next;
 			render();
 		},
@@ -181,6 +186,7 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 			doc.removeEventListener('pointercancel', cancel);
 			view?.removeEventListener('blur', blur);
 			layer.remove();
+			hint.remove();
 			control.remove();
 		}
 	};

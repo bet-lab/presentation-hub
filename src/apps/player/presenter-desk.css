@@ -373,6 +373,12 @@ html[data-desk='dark'] {
 	line-height: 1.4;
 	padding: 0;
 }
+/* 머리줄이 없는 자리에서는 판 변경 안내처럼 슬라이드 바로 위에 적는다. 그 안내는 왼쪽, 확대 안내는 오른쪽이다 */
+[data-wide][data-layout='cue'] [data-split='vertical'] .ph-presenter-now:not(:has(.ph-presenter-media)) .ph-zoom-tip {
+	position: absolute;
+	inset: auto 0 calc(100% + 2px) auto;
+	line-height: 1.4;
+}
 [data-wide][data-layout='cue']:not([data-script], [data-reel]) [data-split='vertical'] .ph-presenter-now {
 	grid-row: 1 / 3;
 }

@@ -42,7 +42,7 @@ describe('발표자 보기의 확대', () => {
 		// 확대했는지는 발표 화면의 답으로만 그린다
 		expect(control(v).textContent).toBe('확대');
 		v.state({ at: 1, zoom: MIDDLE });
-		expect(control(v).textContent).toBe('원래 크기 200%');
+		expect(control(v).textContent).toBe('200% 원래 크기');
 		expect([box(v).hidden, box(v).style.left, box(v).style.top, box(v).style.width, box(v).style.height]).toEqual([false, '25%', '25%', '50%', '50%']);
 	});
 
@@ -68,6 +68,29 @@ describe('발표자 보기의 확대', () => {
 		pointer(document, 'pointermove', 900, 180);
 		vi.advanceTimersByTime(500);
 		expect(v.zooms).toHaveLength(2);
+	});
+
+	it('끄는 동안 청중 화면이 원래 크기로 돌아가면 끌던 것과 보내려던 영역을 버린다', () => {
+		const v = open({ at: 1, zoom: MIDDLE });
+		pointer(layer(v), 'pointerdown', 320, 180);
+		pointer(document, 'pointermove', 340, 180);
+		v.state({ at: 1 });
+		expect([box(v).hidden, layer(v).dataset.mode]).toEqual([true, '']);
+		vi.advanceTimersByTime(500);
+		pointer(document, 'pointermove', 360, 180);
+		pointer(document, 'pointerup', 360, 180);
+		vi.advanceTimersByTime(500);
+		expect(v.sent).toEqual([]);
+	});
+
+	it('고르는 안내는 그림 밖의 머리줄에 적고, 고르기를 마치면 거둔다', () => {
+		const v = open();
+		const tip = v.q<HTMLElement>('.ph-zoom-tip');
+		expect([tip.textContent, tip.closest('.ph-presenter-head') !== null, tip.closest('.ph-presenter-frame')]).toEqual(['', true, null]);
+		v.key('KeyZ');
+		expect(tip.textContent).toBe('확대할 곳을 누르거나 끌어서 고르세요');
+		drag(v, [320, 180], [320, 180]);
+		expect(tip.textContent).toBe('');
 	});
 
 	it('확대한 동안 다른 곳을 누르면 같은 배율로 그 자리를 보인다', () => {

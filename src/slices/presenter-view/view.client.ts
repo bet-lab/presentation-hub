@@ -161,7 +161,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const coveredNotice = element(doc, 'p', 'ph-presenter-covered');
 	coveredNotice.setAttribute('aria-live', 'polite');
 	const zoom = createZoomView(nowFrame, deck.canvas, tellZoom);
-	nowHead.append(zoom.button);
+	nowHead.append(zoom.tip, zoom.button);
 	nowFrame.append(coveredNotice);
 	const reopen = button(doc, 'ph-presenter-reopen', '발표 화면 다시 열기');
 	reopen.hidden = true;

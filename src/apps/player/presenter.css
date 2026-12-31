@@ -290,27 +290,17 @@ html[data-presenter] body {
 	display: none;
 }
 .ph-presenter .ph-zoom-tip {
-	position: absolute;
-	top: 0.5rem;
-	left: 50%;
-	transform: translateX(-50%);
-	box-sizing: border-box;
-	width: max-content;
-	max-width: calc(100% - 1rem);
-	padding: 0.25rem 0.625rem;
-	border: 1px solid var(--border);
-	border-radius: var(--radius);
-	background: var(--popover);
-	color: var(--popover-foreground);
+	margin-inline-start: auto;
+	color: var(--foreground);
 	font-size: 0.8125rem;
-	text-align: center;
+	white-space: nowrap;
 }
 .ph-presenter .ph-zoom-tip:empty {
 	display: none;
 }
-/* 고르기 시작하면 안내가 고를 곳을 가리지 않게 거둔다 */
-.ph-zoom-layer:active .ph-zoom-tip {
-	visibility: hidden;
+/* 고르는 동안에는 머리줄의 자리 이름을 안내에 내준다. 자리는 머리 띠에도 있다 */
+.ph-presenter-now .ph-presenter-where:has(~ .ph-zoom-tip:not(:empty)) {
+	display: none;
 }
 /* 머리줄에 선 확대 단추. 줄의 높이를 늘리지 않고, 누르는 자리만 둘레로 넓힌다 */
 .ph-presenter[data-link='linked'] .ph-presenter-now .ph-presenter-where {
@@ -330,16 +320,32 @@ html[data-presenter] body {
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
-/* 두 그림을 나란히 둔 휴대폰에서는 배율까지 적으면 자리를 적을 폭이 없다. 자리는 머리 띠에도 있다 */
-@container recovery (width < 13rem) {
-	.ph-presenter-now .ph-presenter-head:has(.ph-presenter-zoom[aria-pressed='true']) .ph-presenter-where {
+/*
+ * 두 그림을 나란히 둔 휴대폰에서는 단추를 빼면 자리나 안내를 적을 폭이 없다. 자리는 머리 띠에 맡기고, 고르는 동안의 안내는 단추를
+ * 옮기지 않게 옆 칸의 머리줄을 비워 두 줄로 적는다.
+ */
+@media (width <= 42rem) {
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-head:has(.ph-presenter-zoom[aria-pressed='true']) .ph-presenter-where {
 		display: none;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-zoom-tip {
+		position: absolute;
+		inset: -0.125rem auto auto calc(100% + 1rem);
+		width: 100%;
+		font-size: 0.75rem;
+		line-height: 1.25;
+		white-space: normal;
+		word-break: keep-all;
+		text-wrap: balance;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-now:has(.ph-zoom-tip:not(:empty)) ~ .ph-presenter-next .ph-presenter-head {
+		visibility: hidden;
 	}
 }
 .ph-presenter-head .ph-presenter-zoom::after {
 	content: '';
 	position: absolute;
-	inset: -0.5625rem -0.25rem;
+	inset: -0.6875rem -0.25rem -0.4375rem;
 }
 .ph-presenter .ph-presenter-zoom[aria-pressed='true'] {
 	border-color: var(--selected);
