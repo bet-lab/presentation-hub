@@ -5,7 +5,8 @@ import { trying } from './element-read.client.ts';
 // 요소의 값이 어디서 왔는지 찾는다. 이름이나 수가 같다고 잇지 않는다. 테마의 값을 잠깐 바꿔 요소의 값이 따라 움직이는지를 보고, 움직이지
 // 않으면 그 값을 적은 규칙을 찾는다. 둘 다 아니면 모른다고 답한다. 바꾼 값은 같은 차례 안에서 되돌려 화면에는 보이지 않는다.
 
-const TOKENS = THEME_CONTRACT.filter((name) => !/^--(?:color|transition|radius)|color$/.test(name));
+// 구울 때 쓰지 않는 이 목록까지 함께 빠지게 부수 효과가 없다고 알린다
+const TOKENS = /* @__PURE__ */ THEME_CONTRACT.filter((name) => !/^--(?:color|transition|radius)|color$/.test(name));
 
 /** 테마의 값 대신 걸어 볼 값. 이름마다 다르면 함수로 준다 */
 type Trial = string | ((name: string) => string);

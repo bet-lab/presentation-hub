@@ -134,8 +134,10 @@ function guidesOf(sight: Sight, frame: StageFrame, scale: Scale, { width, height
 // ---------- 고른 요소 ----------
 
 const pixels = (text: string): number | null => (/^-?[\d.]+px$/.test(text) ? Number.parseFloat(text) : null);
-const LAYOUT = ['top', 'left', 'right', 'bottom'].map((side) => `--layout-margin-${side}`)
-	.concat('--layout-title-top', '--layout-title-gap', '--layout-title-max-width', '--layout-column-gap');
+const LAYOUT: readonly string[] = [
+	'--layout-margin-top', '--layout-margin-left', '--layout-margin-right', '--layout-margin-bottom',
+	'--layout-title-top', '--layout-title-gap', '--layout-title-max-width', '--layout-column-gap'
+];
 
 function lettersOf(text: Element, frame: StageFrame, scale: Scale): InspectLettersJson {
 	const css = getComputedStyle(text);
