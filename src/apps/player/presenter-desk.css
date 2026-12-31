@@ -967,3 +967,47 @@ html[data-desk='dark'] .desk-transport .ph-presenter-step:first-child:enabled {
 .ph-mark-tools button:nth-child(3) {
 	--ph-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20 M12 6V12L16 14'/%3E%3C/svg%3E");
 }
+
+.ph-presenter .ph-ink-tools .ph-control {
+	min-width: 2.375rem;
+	min-height: 2.375rem;
+	padding: 0;
+	background: transparent;
+	border: 0;
+	opacity: 1;
+	color: var(--foreground);
+	pointer-events: auto;
+}
+.ph-presenter .ph-ink-tools .ph-control:hover {
+	background: var(--accent);
+}
+.ph-presenter .ph-ink-tools .ph-control[aria-pressed='true'] {
+	background: var(--selected);
+	color: var(--background);
+}
+.ph-presenter .ph-ink-tools .ph-control:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+.ph-presenter-head .ph-ink-tools {
+	align-self: center;
+	margin-block: -0.75rem;
+}
+.ph-presenter-head .ph-ink-tools .ph-control::after {
+	bottom: auto;
+	top: 100%;
+}
+.ph-presenter:not([data-link='linked']) .ph-ink-tools,
+.ph-presenter-head:has(.ph-zoom-tip:not(:empty)) .ph-ink-tools {
+	display: none;
+}
+@media (pointer: coarse) {
+	.ph-presenter .ph-ink-tools .ph-control {
+		min-width: 2.75rem;
+		min-height: 2.75rem;
+	}
+	.ph-controls:has(.ph-ink-tools button[aria-pressed='true']) .ph-control {
+		opacity: 1;
+		pointer-events: auto;
+	}
+}

@@ -16,6 +16,7 @@ import { listenPresentTouch } from './present-touch.client.ts';
 import type { OpenDesk, RequestDesk, Room } from './request-desk.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
+import { createScreenDrawing } from './screen-drawing.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
 import { createScreenZoom, type ScreenZoom } from './screen-zoom.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
@@ -221,7 +222,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			elapsedMs: elapsedMs ?? 0,
 			...(color === null ? {} : { cover: color }),
 			...(region !== null && { zoom: region }),
-			...(zoom !== null && { zoomTurn: zoom.turn() })
+			...(zoom !== null && { zoomTurn: zoom.turn() }),
+			...(drawing && { tool: drawing.tool() })
 		};
 	};
 	/** 해시에 자리를 적는 함수. 발표 문서가 시작한 뒤에만 있다 */
@@ -252,6 +254,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	let cover: ScreenCover | null = null;
 	/** 슬라이드의 일부를 확대하는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let zoom: ScreenZoom | null = null;
+	let drawing: ReturnType<typeof createScreenDrawing> | null = null;
+	let relay: Parameters<NonNullable<LinkSource['relay']>>[0] | undefined;
 	/** 그림을 세워 두는 까닭들. 화면을 걷어도 요청을 적는 중이면 세워 둔다 */
 	const holds = new Set<'cover' | 'request'>();
 	const hold = (why: 'cover' | 'request', on: boolean): void => {
@@ -295,7 +299,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				if (position !== null) leaving?.moved(position.at);
 				awake?.renew();
 				controls?.moved();
-				if (!again) zoom?.end();
+				if (!again) {
+					zoom?.end();
+					drawing?.reset();
+				}
 				desk?.moved();
 				o.capture.began(move, again);
 			},
@@ -324,6 +331,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		},
 		linkSource: {
 			...(stops && { sourceStops: stops.values }), state,
+			relay: (send) => { relay = send; },
+			onTrace: (win, turn, data) => drawing?.receive(win, turn, data),
+			left: (win) => drawing?.left(win),
 			onCommand: (order) => {
 				if (!presenting || !started) return;
 				awake?.renew();
@@ -332,7 +342,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.action === 'resetClock') clock?.reset();
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
-				else if (order.action === 'aim') {
+				else if (order.action === 'laser' || order.action === 'off') {
+					if (order.turn !== undefined) drawing?.select(order.action, order.turn);
+				} else if (order.action === 'aim') {
 					if (order.at !== undefined) zoom?.aim(order.win, order.at, order.turn);
 				} else if (order.action === 'unzoom') zoom?.cancel(order.win, order.turn);
 				else if (order.action === 'zoom') {
@@ -383,6 +395,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					hold: (on) => hold('cover', on),
 					changed: () => {
 						zoom?.covered();
+						drawing?.reset();
 						controls?.zoomed(false);
 						remember?.();
 						desk?.moved();
@@ -399,10 +412,22 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const lens = createScreenZoom({
 					root: o.root, effects: o.effects, view: o.zoom.view, show: o.zoom.show,
 					canvas: o.decks.canvas, at: () => o.decks.position()?.seen ?? null, pause: o.decks.pause,
-					blocked: () => sheet.color() !== null, took: () => desk?.release(),
-					changed: (here) => controls?.zoomed(here), tell: () => remember?.()
+					blocked: () => sheet.color() !== null, took: () => {
+						if (drawing && drawing.tool() !== 'off') {
+							drawing.reset();
+							remember?.();
+						}
+						desk?.release();
+					},
+					changed: (here) => { drawing?.reset(); controls?.zoomed(here); }, tell: () => remember?.()
 				});
 				zoom = lens;
+				const ink = createScreenDrawing(o.root, {
+					canvas: o.decks.canvas, effects: o.effects, view: o.zoom.view, zoom: lens, covered: () => sheet.color() !== null,
+					took: () => desk?.release(), relay: (turn, data) => relay?.(turn, data)
+				});
+				drawing = ink;
+				held.push(() => { ink.close(); drawing = null; });
 				ownKeys.set(ZOOM_KEY, lens.toggle);
 				held.push(() => {
 					lens.close();
@@ -411,7 +436,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, onlyShown: !!stops, deck: o.decks, hold: (on) => hold('request', on), took: lens.yield,
+						root: o.root, effects: o.effects, requests, onlyShown: !!stops, deck: o.decks, hold: (on) => hold('request', on), took: () => { ink.reset(); lens.yield(); },
 						room: (taken) => { side = taken.right; o.room(taken); },
 						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {
@@ -433,7 +458,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					copyReference: references === null ? null : () => copySlideReference({
 						references, position: o.decks.position, origin: doc.location.origin, copyText: o.copyText
 					}),
-					desk,
+					desk, drawing: ink.buttons,
 					zoom: { toggle: lens.toggle, look: () => ({ ...lens.look(), covered: sheet.color() !== null }) }
 				});
 				controls = buttons;
@@ -450,7 +475,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						enterFullscreen: () => {
 							if (o.fullscreen.supported() && !o.fullscreen.active()) o.fullscreen.enter();
 						},
-						handles: (code) => (code === RESTORE_KEY && lens.active()) || PLAYER_KEYS.includes(code) || ownKeys.has(code) || slideNumber.handles(code),
+						handles: (code) => ink.key(code) !== null || (code === RESTORE_KEY && lens.active()) || PLAYER_KEYS.includes(code) || ownKeys.has(code) || slideNumber.handles(code),
 						press: (code) => {
 							const typed = slideNumber.handles(code);
 							const slide = slideNumber.press(code);
@@ -459,6 +484,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 								if (to !== null) jump(to);
 								return;
 							}
+							const draw = ink.key(code);
+							if (draw) return draw();
 							if (code === RESTORE_KEY) return lens.restore();
 							const own = ownKeys.get(code);
 							const play = (): void => o.decks.key(new KeyPress(KeyCode.of(code)));

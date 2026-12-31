@@ -29,6 +29,20 @@ import { createZoomView, type ZoomView } from './zoom.client.ts';
 // 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
 
 /** 발표 화면이 보낸 상태(presenter-link 의 PresenterSnapshot 과 같은 꼴) */
+export type DrawingTool = 'off' | 'laser';
+export type Trace = { kind: 'laser'; point: { x: number; y: number } | null };
+type DrawingFactory = (root: HTMLElement, o: {
+	canvas(): { w: number; h: number };
+	select(tool: DrawingTool): void;
+	send(data: Trace): void;
+}) => {
+	buttons: HTMLElement;
+	key(code: string): (() => void) | null;
+	draw(tool: DrawingTool, turn: number | undefined, blocked: boolean): void;
+	show(data: Trace): void;
+	close(): void;
+};
+
 export type LinkState = {
 	at: number;
 	total: number;
@@ -51,13 +65,15 @@ export type LinkState = {
 	zoom?: { x: number; y: number; w: number; h: number };
 	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
 	zoomTurn?: number;
+	tool?: DrawingTool;
 };
-export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom';
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool;
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = {
 	/** aim 은 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다 */
 	send(action: LinkAction, at?: number, zoom?: LinkState['zoom']): void;
 	/** 끊긴 발표 화면을 마지막 자리에서 다시 연다 */
+	trace?(data: Trace): void;
 	reopen(): void;
 	close(): void;
 };
@@ -75,7 +91,8 @@ export type ViewOptions = {
 	/** 구운 덱이 주는 캡처 틀 연결. 없으면 허브의 카드 문서를 쓴다. */
 	connectFrame?: ConnectFrame;
 	/** 발표 화면과 잇는다. 상태를 받을 때마다 onState 를 부른다 */
-	connect(onState: (state: LinkState) => void): LinkPort;
+	connect(onState: (state: LinkState) => void, onTrace: (data: Trace) => void): LinkPort;
+	createDrawing?: DrawingFactory | undefined;
 	/** 발표자가 정한 것을 이 브라우저에 기억한다. 없으면 기억하지 않는다 */
 	memory?: Memory;
 	/** 현재 시각. 없으면 기기의 시계다 */
@@ -264,6 +281,11 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			else send('zoom', zoom.at, zoom.area);
 		}
 	});
+	const drawing = o.createDrawing?.(parts.nowFrame, {
+		canvas: () => deck.canvas,
+		select: (tool) => send(tool),
+		send: (data) => port.trace?.(data)
+	});
 	const places = placesBySegment(deck);
 	let cardExpired = false;
 	const expired = (): void => {
@@ -425,6 +447,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		drawCover(usable ? state?.cover : null);
 		// 다시 이어졌을 때 가림을 먼저 되살리고 확대한 영역을 그 아래에 그린다
 		parts.zoom.draw(usable ? state : null);
+		drawing?.draw(state?.tool ?? 'off', state?.zoomTurn, !usable || !state?.tool || covered || !!state.zoom);
 		timer.reset.disabled = !usable;
 		for (const go of parts.stops) go.disabled = !usable;
 		overview.draw(state?.at ?? null, usable);
@@ -480,7 +503,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			&& !notes.element.matches('[data-editing], [data-composing]') && !parts.main.querySelector('dialog[open]'),
 		notice: (message) => { notice = message; drawStatus(linkOf(last)); }
 	});
-	const desktop = mountDesktop(parts, deck, memory, o.loadPicture);
+	const desktop = mountDesktop(parts, deck, memory, o.loadPicture, drawing?.buttons);
 	const unmark = book?.subscribe(desktop.marked);
 	const unwatchCommands = agent && notes.watchWrite?.(desktop.commands);
 	const port = o.connect((state) => {
@@ -488,7 +511,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		receivedAt = o.now();
 		lostAt = state.connected ? null : lostAt ?? o.now();
 		draw(true);
-	});
+	}, (data) => drawing?.show(data));
 
 	// 키도 단추와 같은 때에만 보낸다. 판이나 자리 수가 다르면 이 창의 자리 번호를 발표 화면에 쓸 수 없다.
 	const send = (action: LinkAction, at?: number, zoom?: LinkState['zoom']): void => {
@@ -533,7 +556,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		last: () => send('goto', deck.stops.length - 1),
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
-		zoom: parts.zoom,
+		zoom: parts.zoom, drawing,
 		notes,
 		marks,
 		number,
@@ -583,6 +606,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		overview.stop();
 		port.close();
 		parts.zoom.stop();
+		drawing?.close();
 		nowFrame.close();
 		nextFrame.close();
 		parts.prev.removeEventListener('click', onPrev);

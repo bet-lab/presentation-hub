@@ -47,6 +47,7 @@ export function createScreenControls(o: {
 	/** 요청을 적는 칸. 요청을 받을 곳이 없는 문서(구운 파일)면 null 이고 단추를 두지 않는다. 거두는 일은 만든 쪽이 한다 */
 	desk: Pick<RequestDesk, 'element' | 'toggle' | 'conceal'> | null;
 	/** 확대를 켜고 끄는 일과 단추가 그릴 모습 */
+	drawing?: HTMLElement;
 	zoom: { toggle(): void; look(): ZoomLook & { readonly covered: boolean } };
 }): ScreenControls {
 	const doc = o.root.ownerDocument;
@@ -137,7 +138,9 @@ export function createScreenControls(o: {
 	const request = desk === null ? null : createRequestButton(doc, desk.toggle);
 	const presenter = createPresenterButton(doc, openPresenter);
 	const screen = o.fullscreen.supported() ? createFullscreenControl(doc, o.fullscreen) : null;
-	group.append(note, ...zoom.elements);
+	group.append(note);
+	if (o.drawing) group.append(o.drawing);
+	group.append(...zoom.elements);
 	if (reference !== null) group.append(reference.element);
 	if (request !== null) group.append(request.element);
 	group.append(presenter.element);

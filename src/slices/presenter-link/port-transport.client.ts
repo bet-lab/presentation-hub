@@ -2,7 +2,7 @@
 // 그 포트로 ack → ack → state 를 주고받은 뒤에만 상태와 명령이 오간다. 연결된 발표자 보기는 박동마다 살아 있다고 알리고,
 // 떠날 때 떠난다고 알린다. 타이머와 포트는 여기에만 있다.
 import { parseMessage, parseOffer, serializeMessage, serializeOffer } from './link.wire.ts';
-import { Ack, Bye, CommandMessage, Hello, InvalidMessage, StageGone, StateMessage } from './message.model.ts';
+import { Ack, Bye, CommandMessage, Hello, InvalidMessage, StageGone, StateMessage, TraceMessage } from './message.model.ts';
 import type { RestartId, SessionToken, WindowId } from './session.values.ts';
 import {
 	LINK_TIMING,
@@ -75,6 +75,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 			if (!alive) return;
 			const m = parseMessage(ev.data);
 			if (m instanceof Bye) {
+				if (opened) on.left?.(m.win.value);
 				drop();
 				return;
 			}
@@ -99,6 +100,7 @@ export function acceptPresenter(win: TransportWindow, token: SessionToken, on: S
 				return;
 			}
 			if (m instanceof Hello) silent = 0;
+			if (m instanceof TraceMessage && m.win) on.trace?.(m);
 			if (m instanceof CommandMessage) {
 				silent = 0;
 				on.message(m);
@@ -177,6 +179,7 @@ export function connectToOpener(win: Pick<TransportWindow, 'opener'>, token: Ses
 				on.lost();
 				return;
 			}
+			if (m instanceof TraceMessage && !m.win && link) on.trace?.(m);
 			if (!(m instanceof StateMessage)) return;
 			restart = m.state.restart;
 			if (link === null) {

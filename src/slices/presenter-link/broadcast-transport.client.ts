@@ -2,7 +2,7 @@
 // 알린다(처음 알림이 연결을 청하는 것이기도 하다). 발표 화면은 살아 있다고 알린 발표자 보기가 있는 동안 박동마다 상태를 보낸다.
 // 첫 메시지를 주고받는 차례(ack)가 없다: 채널은 같은 출처의 창끼리만 닿고, 상태는 늘 전체를 보낸다. 타이머와 채널은 여기에만 있다.
 import { channelName, parseMessage, serializeMessage } from './link.wire.ts';
-import { Bye, CommandMessage, Hello, StageGone, StateMessage } from './message.model.ts';
+import { Bye, CommandMessage, Hello, StageGone, StateMessage, TraceMessage } from './message.model.ts';
 import type { RestartId, SessionToken, WindowId } from './session.values.ts';
 import {
 	LINK_TIMING,
@@ -48,7 +48,9 @@ export function acceptBroadcast(open: OpenChannel, token: SessionToken, on: Stag
 	};
 
 	const forget = (win: string): void => {
-		if (!presenters.delete(win) || presenters.size > 0) return;
+		if (!presenters.delete(win)) return;
+		on.left?.(win);
+		if (presenters.size > 0) return;
 		if (timer !== null) clearInterval(timer);
 		timer = null;
 		on.unlink(end);
@@ -84,6 +86,7 @@ export function acceptBroadcast(open: OpenChannel, token: SessionToken, on: Stag
 			forget(m.win.value);
 			return;
 		}
+		if (m instanceof TraceMessage && m.win && presenters.has(m.win.value)) on.trace?.(m);
 		if (m instanceof CommandMessage) {
 			// 다시 불러온 발표 화면의 첫 상태(announce)로 이은 발표자 보기는 다음 알림 전에 명령부터 보낼 수 있다. 명령을 보낸 창도
 			// 살아 있는 창으로 붙여, 처리한 뒤의 상태와 떠남 알림이 그 창에 닿게 한다
@@ -158,6 +161,7 @@ export function connectBroadcast(open: OpenChannel, token: SessionToken, me: Win
 			return;
 		}
 		// 다른 발표자 보기의 알림과 명령은 듣지 않는다
+		if (m instanceof TraceMessage && !m.win && link) on.trace?.(m);
 		if (!(m instanceof StateMessage)) return;
 		// 처음 보는 재시작 번호면 그 발표 화면은 아직 이 창을 모른다(다시 불러온 화면의 첫 상태). 다음 박동을 기다리지 않고 알린다
 		const fresh = restart === null || !restart.equals(m.state.restart);

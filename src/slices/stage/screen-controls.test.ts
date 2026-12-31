@@ -54,7 +54,7 @@ describe('발표 화면의 단추', () => {
 		expect(button.closest('.ph-stage')).toBeNull();
 		expect(shown(h)).toEqual([]);
 		point();
-		expect(shown(h)).toEqual(['ph-control ph-zoom-open', 'ph-control ph-presenter-open', 'ph-control ph-fullscreen']);
+		expect(shown(h)).toEqual(['ph-control ph-laser', 'ph-control ph-zoom-open', 'ph-control ph-presenter-open', 'ph-control ph-fullscreen']);
 		h.fire(2500);
 		expect(shown(h)).toEqual([]);
 	});
@@ -65,7 +65,7 @@ describe('발표 화면의 단추', () => {
 		hover(button);
 		move(1);
 		h.fire(2500);
-		expect(shown(h)).toHaveLength(3);
+		expect(shown(h)).toHaveLength(4);
 		button.click();
 		h.fire(2500);
 		expect(shown(h)).toEqual([]);
@@ -74,7 +74,7 @@ describe('발표 화면의 단추', () => {
 		expect(shown(h)).toEqual([]);
 		move(2);
 		h.fire(2500);
-		expect(shown(h)).toHaveLength(3);
+		expect(shown(h)).toHaveLength(4);
 	});
 
 	it('마우스를 단추 위에 둔 채로 덱을 넘기면 단추가 숨는다', async () => {
@@ -92,14 +92,14 @@ describe('발표 화면의 단추', () => {
 		const { h } = await present();
 		hover(presenter(h));
 		move(1);
-		expect(shown(h)).toHaveLength(3);
+		expect(shown(h)).toHaveLength(4);
 		press('KeyH');
 		expect(shown(h)).toEqual([]);
 		move(2);
 		document.dispatchEvent(new Event('pointerdown', { bubbles: true }));
 		expect(shown(h)).toEqual([]);
 		press('KeyH');
-		expect(shown(h)).toHaveLength(3);
+		expect(shown(h)).toHaveLength(4);
 		expect(nexts(h)).toBe(0);
 	});
 
@@ -177,7 +177,7 @@ describe('발표 화면의 단추', () => {
 	it('전체화면을 못 하는 브라우저에서도 발표자 보기 단추는 있다', async () => {
 		const { h } = await present({ fullscreenSupported: false });
 		point();
-		expect(shown(h)).toEqual(['ph-control ph-zoom-open', 'ph-control ph-presenter-open']);
+		expect(shown(h)).toEqual(['ph-control ph-laser', 'ph-control ph-zoom-open', 'ph-control ph-presenter-open']);
 	});
 
 	it('닫으면 묶음을 거두고, 찍는 문서와 embed 문서에는 두지 않는다', async () => {

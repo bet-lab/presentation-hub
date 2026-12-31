@@ -1,4 +1,4 @@
-import type { CommandSeq, RestartId, StopIndex, WindowId, ZoomArea, ZoomTurn } from './session.values.ts';
+import type { CommandSeq, DrawingTool, RestartId, StopIndex, WindowId, ZoomArea, ZoomTurn } from './session.values.ts';
 
 // 발표자 보기가 보내는 조작. 종류 문자열 대신 경우마다 클래스를 둔다.
 export class Next {
@@ -62,6 +62,11 @@ export class Command {
 		readonly win: WindowId,
 		readonly seq: CommandSeq,
 		readonly restart: RestartId,
-		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut
+		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut | SelectTool
 	) {}
+}
+
+/** 켜고 끄기는 명령이다. 손의 움직임은 명령의 차례를 쓰지 않는다. */
+export class SelectTool {
+	constructor(readonly tool: DrawingTool, readonly turn: ZoomTurn) {}
 }

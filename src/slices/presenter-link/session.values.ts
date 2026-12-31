@@ -211,3 +211,12 @@ export class Elapsed {
 export class ClockWaiting {
 	declare private readonly nominal: void;
 }
+
+/** 발표자가 슬라이드에서 짚은 점. 오른쪽과 아래쪽 경계는 덱 크기를 아는 발표 화면에서 확인한다. */
+export class TracePoint {
+	constructor(readonly x: number, readonly y: number) {}
+}
+
+export class DrawingTool {
+	constructor(readonly value: 'off' | 'laser') {}
+}

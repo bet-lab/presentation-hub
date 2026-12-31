@@ -1,7 +1,7 @@
 // 두 창 사이의 경계. 원시 JSON 과 주소 해시를 도메인 클래스로 바꾸고 되돌린다.
 // 메시지 형식은 종류 문자열을 가진 JSON 이다(Handbook 「발표 화면과 발표자 보기 통신 프로토콜」).
 import * as v from 'valibot';
-import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
 import {
 	Ack,
 	Bye,
@@ -27,11 +27,14 @@ import {
 	StageRole,
 	StateMessage,
 	Taken,
+	TraceMessage,
 	Unseen
 } from './message.model.ts';
 import {
 	ClockWaiting,
 	CommandSeq,
+	DrawingTool,
+	TracePoint,
 	DeckInput,
 	DeckScreen,
 	Elapsed,
@@ -55,6 +58,16 @@ const UnseenShape = v.object({ at: v.number(), failed: v.boolean(), next: v.null
 
 const ZoomShape = v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() });
 
+const ToolShape = v.picklist(['off', 'laser']);
+const coordinate = v.pipe(v.number(), v.finite(), v.minValue(0));
+const PointShape = v.object({ x: coordinate, y: coordinate });
+const TraceShape = v.object({ kind: v.literal('laser'), point: v.nullable(PointShape) });
+export type Trace = v.InferOutput<typeof TraceShape>;
+
+export const traceJson = (m: TraceMessage): Trace => ({ kind: 'laser', point: m.point });
+export const traceMessage = (win: WindowId | null, restart: RestartId, turn: ZoomTurn, data: Trace): TraceMessage =>
+	new TraceMessage(win, restart, turn, data.point && new TracePoint(data.point.x, data.point.y));
+
 const StateShape = v.object({
 	restart: v.string(),
 	rev: v.number(),
@@ -71,6 +84,7 @@ const StateShape = v.object({
 	unseen: v.optional(UnseenShape),
 	zoom: v.optional(ZoomShape),
 	zoomTurn: v.optional(v.number()),
+	tool: v.optional(ToolShape),
 	mediaUnread: v.optional(v.literal(true)),
 	spot: v.optional(v.object({ id: v.string(), progress: v.number(), from: v.optional(v.number()) }))
 });
@@ -79,6 +93,7 @@ const sender = { win: v.string(), seq: v.number(), restart: v.string() };
 const turn = v.optional(v.number());
 
 const CommandShape = v.variant('kind', [
+	v.object({ ...sender, kind: v.literal('tool'), tool: ToolShape, turn: v.number() }),
 	v.object({ ...sender, kind: v.literal('next') }),
 	v.object({ ...sender, kind: v.literal('prev') }),
 	v.object({ ...sender, kind: v.literal('goto'), at: v.number() }),
@@ -91,6 +106,7 @@ const CommandShape = v.variant('kind', [
 ]);
 
 const MessageShape = v.variant('t', [
+	v.object({ t: v.literal('trace'), win: v.nullable(v.string()), restart: v.string(), turn: v.number(), data: TraceShape }),
 	v.object({ t: v.literal('ack') }),
 	v.object({ t: v.literal('hello'), win: v.string() }),
 	v.object({ t: v.literal('bye'), win: v.string() }),
@@ -151,7 +167,7 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const turn = readTurn(raw.zoomTurn);
 	if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber) return new InvalidMessage();
 	return new PresenterState(
-		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt
+		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, raw.tool ? new DrawingTool(raw.tool) : null
 	);
 };
 
@@ -163,6 +179,10 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 		return new InvalidMessage();
 	}
 	switch (raw.kind) {
+		case 'tool': {
+			const turn = ZoomTurn.parse(raw.turn);
+			return turn instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new SelectTool(new DrawingTool(raw.tool), turn));
+		}
 		case 'next':
 			return new Command(win, seq, restart, new Next());
 		case 'prev':
@@ -197,13 +217,20 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 	}
 };
 
-export type LinkMessage = Ack | Hello | Bye | StageGone | StateMessage | CommandMessage;
+export type LinkMessage = Ack | Hello | Bye | StageGone | StateMessage | CommandMessage | TraceMessage;
 
 export function parseMessage(data: unknown): LinkMessage | InvalidMessage {
 	const result = v.safeParse(MessageShape, data);
 	if (!result.success) return new InvalidMessage();
 	const message = result.output;
 	switch (message.t) {
+		case 'trace': {
+			const win = message.win === null ? null : WindowId.parse(message.win);
+			const restart = RestartId.parse(message.restart);
+			const turn = ZoomTurn.parse(message.turn);
+			if (win instanceof InvalidId || restart instanceof InvalidId || turn instanceof InvalidNumber) return new InvalidMessage();
+			return traceMessage(win, restart, turn, message.data);
+		}
 		case 'ack':
 			return new Ack();
 		case 'hello':
@@ -247,6 +274,7 @@ export const turnJson = (turn: ZoomTurn | null): { turn?: number } => (turn === 
 const commandWire = (c: Command): CommandWire => {
 	const base = { win: c.win.value, seq: c.seq.value, restart: c.restart.value };
 	const action = c.action;
+	if (action instanceof SelectTool) return { ...base, kind: 'tool', tool: action.tool.value, turn: action.turn.value };
 	if (action instanceof Next) return { ...base, kind: 'next' };
 	if (action instanceof Prev) return { ...base, kind: 'prev' };
 	if (action instanceof GoTo) return { ...base, kind: 'goto', at: action.at.value };
@@ -262,6 +290,7 @@ const commandWire = (c: Command): CommandWire => {
 
 /** 라이브는 입력 판을, 작업 공간은 화면 서명을 싣는다. 구운 파일은 둘 다 없다. */
 export function serializeMessage(m: LinkMessage): unknown {
+	if (m instanceof TraceMessage) return { t: 'trace', win: m.win?.value ?? null, restart: m.restart.value, turn: m.turn.value, data: traceJson(m) };
 	if (m instanceof Ack) return { t: 'ack' };
 	if (m instanceof Hello) return { t: 'hello', win: m.win.value };
 	if (m instanceof Bye) return { t: 'bye', win: m.win.value };
@@ -284,6 +313,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				...(s.media && { mediaUnread: true }),
 				...(s.spot && { spot: spotJson(s.spot) }),
 				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) }),
+				...(s.tool && { tool: s.tool.value }),
 				...(s.zoom && { zoom: zoomJson(s.zoom) }),
 				...(s.turn && { zoomTurn: s.turn.value })
 			}

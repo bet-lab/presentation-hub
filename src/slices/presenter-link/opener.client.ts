@@ -2,9 +2,9 @@
 // 창 열기, 주소 해시 쓰기, 키 판정이 여기 있고, 도메인 클래스는 이 파일 안에서만 만들고 푼다.
 import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
-import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
-import { coverJson, parseHash, presenterHash, readCover, readTurn, readUnseen, spotJson, stageHash, turnJson, unseenJson, zoomJson } from './link.wire.ts';
-import { CommandMessage, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage } from './message.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
+import { coverJson, parseHash, presenterHash, readCover, readTurn, readUnseen, spotJson, stageHash, traceJson, traceMessage, type Trace, turnJson, unseenJson, zoomJson } from './link.wire.ts';
+import { CommandMessage, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage, type TraceMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
 import { claimToken } from './claim.client.ts';
 import { sessionClock, type ClockStorage } from './clock.client.ts';
@@ -15,6 +15,7 @@ import { LINK_TIMING, type PresenterEnd, type PresenterListener, type PresenterT
 import {
 	ClockWaiting,
 	CommandSeq,
+	DrawingTool,
 	DeckInput,
 	DeckScreen,
 	Elapsed,
@@ -46,7 +47,7 @@ export type LinkWindow = TransportWindow & PopupOpener & {
 
 /** 확대해 보는 영역. 덱 캔버스의 좌표(px)다 */
 export type Zoom = { x: number; y: number; w: number; h: number };
-export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom';
+export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | 'laser' | 'off';
 /** win 은 확대에 딸린 명령(aim, zoom, unzoom)을 보낸 발표자 보기이고, turn 은 그 창이 보고 있던 확대의 차례다 */
 export type StageOrder = { action: Action; at?: number; zoom?: Zoom; win?: string; turn?: number };
 export type StageSnapshot = {
@@ -70,6 +71,7 @@ export type StageSnapshot = {
 	zoom?: Zoom;
 	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
 	zoomTurn?: number;
+	tool?: DrawingTool['value'];
 };
 export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string; run?: string };
 
@@ -77,6 +79,9 @@ export type StageSource = {
 	sourceStops?: readonly number[];
 	state(): StageSnapshot;
 	onCommand(c: StageOrder): void;
+	onTrace?(win: string, turn: number, data: Trace): void;
+	left?(win: string): void;
+	relay?(send: (turn: number, data: Trace) => void): void;
 };
 
 export type StageHandle = {
@@ -99,6 +104,7 @@ export type StageHandle = {
 export type PresenterHandle = {
 	// aim 은 발표자가 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다
 	send(action: Action, at?: number, zoom?: Zoom): void;
+	trace?(data: Trace): void;
 	// 끊긴 발표 화면을 새 토큰과 마지막 자리로 다시 연다. 이어져 있거나 이은 적이 없으면 아무것도 하지 않는다
 	reopen(): void;
 	close(): void;
@@ -110,6 +116,7 @@ export function readRole(hash: string): 'stage' | 'presenter' {
 }
 
 const orderOf = ({ action, win: { value: win } }: Command): StageOrder => {
+	if (action instanceof SelectTool) return { action: action.tool.value, win, turn: action.turn.value };
 	if (action instanceof Next) return { action: 'next' };
 	if (action instanceof Prev) return { action: 'prev' };
 	if (action instanceof GoTo) return { action: 'goto', at: action.at.value };
@@ -207,7 +214,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		const sourceAt = originalAt(at);
 		if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber || sourceAt instanceof InvalidNumber) return null;
 		return new StateMessage(new PresenterState(
-			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt
+			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, s.tool ? new DrawingTool(s.tool) : null
 		));
 	};
 
@@ -249,7 +256,17 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	};
 
 	// 두 운반이 같은 관문을 지난다. 어느 운반으로 온 명령이든 한 번만 처리하고, 처리할 때마다 붙은 끝 모두에 전체 상태를 보낸다
+	o.relay?.((seen, data) => {
+		const turn = readTurn(seen);
+		if (!published || !turn || turn instanceof InvalidNumber) return;
+		const message = traceMessage(null, restart, turn, data);
+		for (const end of ends) end.send(message);
+	});
 	const listener = {
+		trace: (m: TraceMessage) => {
+			if (m.win && restart.equals(m.restart)) o.onTrace?.(m.win.value, m.turn.value, traceJson(m));
+		},
+		left: (name: string) => o.left?.(name),
 		link: (l: StageEnd) => {
 			ends.add(l);
 			// 늦게 연 발표자 보기도 그때까지의 경과 시간이 든 첫 상태를 받는다. 첫 publish 전에는 보내지 않는다.
@@ -413,7 +430,7 @@ const stageAddress = (href: string): string => withoutHash(href).replace(/\/pres
  * 마지막으로 받은 문서의 판과 재생 상태를 함께 알리며 끊긴 동안에는 명령을 버린다. 발표 화면이 돌아오지 않으면 같은 덱의 다른 발표 화면을
  * 찾아 그 토큰으로 옮겨 잇는다(seek.client.ts)
  */
-export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSnapshot): void }): PresenterHandle {
+export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSnapshot): void; onTrace?(data: Trace): void }): PresenterHandle {
 	enteredSavedPage(win);
 	const role = parseHash(win.location.hash);
 	if (!(role instanceof PresenterRole)) return { send: () => {}, reopen: () => {}, close: () => {} };
@@ -454,6 +471,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			// 주소와 채널의 세션 토큰을 넘기지 않는다. 한 발표 화면에 연결된 모든 창이 같은 회차다.
 			...(last.spot && { spot: spotJson(last.spot), run: last.restart.value }),
 			...(last.unseen === null ? {} : { unseen: unseenJson(last.unseen) }),
+			...(last.tool && { tool: last.tool.value }),
 			...(last.zoom && { zoom: zoomJson(last.zoom) }),
 			...(last.turn && { zoomTurn: last.turn.value }),
 			connected
@@ -477,6 +495,9 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			take(first);
 		},
 		message: (m) => take(m.state),
+		trace: (m) => {
+			if (last?.restart.equals(m.restart) && last.turn?.value === m.turn.value) o.onTrace?.(traceJson(m));
+		},
 		lost: () => {
 			end = null;
 			lostAt = Date.now();
@@ -525,6 +546,9 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 	win.addEventListener('pagehide', onLeave);
 
 	return {
+		trace(data) {
+			if (end && last?.turn) end.send(traceMessage(me, last.restart, last.turn, data));
+		},
 		send(action, at, zoom) {
 			// 끊겨 있으면 버린다. 나중에 한꺼번에 적용되지 않게 한다.
 			if (end === null || last === null) return;
@@ -575,6 +599,9 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 /** turn 은 마지막으로 받은 확대의 차례다 */
 const actionOf = (action: Action, at: number | undefined, zoom: Zoom | undefined, turn: PresenterState['turn']): Command['action'] | null => {
 	switch (action) {
+		case 'laser':
+		case 'off':
+			return turn && new SelectTool(new DrawingTool(action), turn);
 		case 'next':
 			return new Next();
 		case 'prev':
