@@ -121,7 +121,7 @@ export function missingSlides(opened: OpenDeckJson) {
 		const index = missingIndex(issue);
 		if (index === null) return [];
 		const slide = opened.deck.segments[index];
-		return slide ? [{ segment: slide.id, number: index + 1, scene: slide.scene }] : [];
+		return slide ? [{ segment: slide.id, number: (opened.sourceIndices?.[index] ?? index) + 1, scene: slide.scene }] : [];
 	});
 }
 

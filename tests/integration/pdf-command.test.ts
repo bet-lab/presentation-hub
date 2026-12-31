@@ -159,6 +159,19 @@ describe('PDF 명령의 본체', { timeout: 300_000 }, () => {
 		expect(ran.err).toContain('정지 자리 5(PDF 2쪽)에서 멈췄다: ready-timeout');
 	});
 
+	it('제외 뒤의 경고와 멈춘 자리는 파일 번호, PDF 쪽은 내보낸 순서다', async () => {
+		const root = await example();
+		const file = join(root, 'decks/demo/deck.json');
+		const deck = JSON.parse(await readFile(file, 'utf8'));
+		deck.segments[0].skip = true;
+		deck.segments[1].scene = 'absent';
+		await writeFile(file, JSON.stringify(deck));
+		const { capture } = fakeCapture({ ok: false, stop: 0, message: 'ready-timeout' });
+		const ran = await run(['demo', '--content', root, '--out', join(await scratch(), 'x.pdf'), '--pages', 'slide'], { capture });
+		expect(ran.err).toContain('pdf: 덱 demo · 2번');
+		expect(ran.err).toContain('정지 자리 5(PDF 1쪽)에서 멈췄다');
+	});
+
 	it('세대에 없는 덱 테마는 다른 테마로 대체하지 않고 촬영 전에 실패한다', async () => {
 		const root = await example();
 		const deck = join(root, 'decks/demo/deck.json');

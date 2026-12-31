@@ -52,7 +52,7 @@ export function createDeckPdf(o: DeckPdfPorts) {
 			if (result.ok) return deckFile(id, 'pdf', { bytes: Buffer.from(result.pdf), size: result.pdf.length });
 			console.error(`${id} 덱의 PDF 를 찍지 못했다(${result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop + 1}`}): ${result.message}`);
 			const stop = result.stop === null ? null : failedCaptureStop(ready.segments, result.stop, result.segmentId);
-			const place = stop === null ? null : stopPlaces(ready.segments, new Set([stop + 1]))[0];
+			const place = stop === null ? null : stopPlaces(ready.segments, new Set([stop + 1]), ready.sourceIndices)[0];
 			return plainText(409, !place
 				? '덱을 열지 못해 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.'
 				: `${place.label}의 그림이나 글꼴을 읽지 못해 PDF를 만들지 못했습니다. 편집기에서 확인해 주세요.`);

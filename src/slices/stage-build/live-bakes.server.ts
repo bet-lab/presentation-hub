@@ -141,7 +141,8 @@ export function createLiveBakes(o: Options) {
 		if (!source) return;
 		// 한꺼번에 입력을 바꿀 때에도 무관한 덱은 앞 판정과 보관본의 서명을 지킨다.
 		// 검증한 세대 인수도 성공한 빌드다. 자식 실패로 재시도를 기다리던 덱은 입력이 같아도 다시 굽는다.
-		if (paused && old && !old.retryOnBuild && old.source.input === source.input && old.source.state === source.state) {
+		if (paused && old && !old.retryOnBuild && old.source.input === source.input && old.source.state === source.state &&
+			old.source.sourceIndices?.join() === source.sourceIndices?.join()) {
 			entries.set(id, { ...old, source, stamp });
 		} else {
 			entries.set(id, { source, stamp, status: { ...checking(source.input), state: source.state } });
@@ -454,7 +455,7 @@ export function createLiveBakes(o: Options) {
 			const { record, size, html } = found;
 			if (record.htmlHash === null) return waiting;
 			if (!html) return { state: 'too-large', size };
-			const { state, places, different, unchecked = [] } = bakeStatus(record);
+			const { state, places, different, unchecked = [] } = bakeStatus(record, source.sourceIndices);
 			return {
 				state: state === 'failed' ? 'differs' : state === 'placeholder' ? 'placeholder' : 'ready',
 				...(places && { places }), html, sha256: record.htmlHash, stops: record.segmentIds.length, slides: new Set(record.segmentIds).size, different, unchecked,
