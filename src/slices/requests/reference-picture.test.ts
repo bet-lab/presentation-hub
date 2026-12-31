@@ -60,7 +60,7 @@ it('관련 요청으로 시작하면 글을 보존하고 원본 주소를 끝에
 	expect(withRelated('추가 글', '없는 주소')).toBe('추가 글');
 });
 
-it('입력 중, 조합 중, 반복 키, 보조 키, 메뉴나 대화 상자에서는 R이 그림을 열지 않는다', () => {
+it('한글 입력 상태에서도 R로 그림을 열고, 입력 중, 조합 중, 반복 키, 보조 키, 메뉴나 대화 상자에서는 열지 않는다', () => {
 	const scope = document.createElement('section');
 	document.body.append(scope);
 	onTestFinished(() => scope.remove());
@@ -71,7 +71,9 @@ it('입력 중, 조합 중, 반복 키, 보조 키, 메뉴나 대화 상자에�
 		return pointShortcut(event);
 	}
 	expect(press(scope)).toBe(true);
-	for (const init of [{ key: 'q' }, { isComposing: true }, { repeat: true }, { altKey: true }, { ctrlKey: true }, { shiftKey: true }, { metaKey: true }]) {
+	// 입력 칸 밖에서는 한글 상태의 자모가 조합 없이 온다.
+	expect(press(scope, { key: 'ㄱ', code: 'KeyR' })).toBe(true);
+	for (const init of [{ key: 'q' }, { key: 'ㄷ', code: 'KeyE' }, { key: 'ㄱ', code: 'KeyR', isComposing: true }, { isComposing: true }, { repeat: true }, { altKey: true }, { ctrlKey: true }, { shiftKey: true }, { metaKey: true }]) {
 		expect(press(scope, init)).toBe(false);
 	}
 	for (const html of ['<input>', '<textarea></textarea>', '<select></select>', '<p contenteditable><i></i></p>', '<span role="textbox"></span>', '<div role="searchbox"></div>']) {

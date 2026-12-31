@@ -29,6 +29,26 @@ export function leavingEditor(dirty: boolean, navigation: {
 	return dirty && !navigation.willUnload && navigation.from?.url.pathname !== navigation.to?.url.pathname;
 }
 
+/** 세대를 만들지 못한 까닭. 기기나 연결 탓이면 허브가 스스로 다시 시도하고(retrying), 내용의 오류면 고칠 때까지 기다린다. */
+export type BuildFailure = { retrying: string } | { errors: { scene: string | null; message: string }[] };
+
+const INTERRUPTIONS: Record<string, string> = {
+	timeout: '슬라이드를 준비하는 데 시간이 오래 걸립니다.',
+	network: '슬라이드를 준비하는 데 필요한 파일을 내려받지 못했습니다.'
+};
+
+function failureOf(data: object): BuildFailure | null {
+	if (!('ok' in data) || data.ok !== false) return null;
+	if ('interrupted' in data && typeof data.interrupted === 'string') {
+		return { retrying: INTERRUPTIONS[data.interrupted] ?? '기기가 바빠 슬라이드를 준비하지 못했습니다.' };
+	}
+	const errors: unknown[] = 'errors' in data && Array.isArray(data.errors) ? data.errors : [];
+	return { errors: errors.flatMap((error) => {
+		if (!error || typeof error !== 'object' || !('message' in error) || typeof error.message !== 'string') return [];
+		return [{ scene: 'scene' in error && typeof error.scene === 'string' ? error.scene : null, message: error.message }];
+	}) };
+}
+
 export type Events = EventTarget & { readonly readyState: number; close(): void };
 type Watch = {
 	/** 편집하는 덱 */
@@ -40,6 +60,8 @@ type Watch = {
 	changed(kind: 'decks' | 'library' | 'reconnected'): void;
 	/** 이 덱의 파일만 바뀌었다. 편집기가 확인한 태그와 같으면 자기 저장이 되돌아온 것이다. 파일이 없으면 null이다 */
 	saved(tag: string | null): void;
+	/** 새 세대를 만들지 못했다. 이미 연 편집기는 앞 세대로 이어 간다 */
+	unbuilt(failure: BuildFailure): void;
 	failed(message: string | null): void;
 };
 
@@ -115,6 +137,8 @@ export function watchEditor(o: Watch) {
 	}, { signal });
 	source.addEventListener('build', (event) => {
 		const data = notice(event);
+		const failure = data && failureOf(data);
+		if (failure) o.unbuilt(failure);
 		if (!data || !('ok' in data) || data.ok !== true || !('generation' in data) ||
 			typeof data.generation !== 'string' || !data.generation) return;
 		wanted = data.generation;

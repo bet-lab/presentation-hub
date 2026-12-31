@@ -40,10 +40,11 @@ function connection() {
 	const loads: PromiseWithResolvers<void>[] = [];
 	const changed = vi.fn();
 	const saved = vi.fn();
+	const unbuilt = vi.fn();
 	const failed = vi.fn();
 	let id = 'a';
 	const stop = watchEditor({
-		id: 'demo', source, browser, changed, saved, failed, known: () => id,
+		id: 'demo', source, browser, changed, saved, unbuilt, failed, known: () => id,
 		refresh: () => {
 			const load = Promise.withResolvers<void>();
 			loads.push(load);
@@ -52,7 +53,7 @@ function connection() {
 	});
 	const send = (kind: string, data?: unknown) => source.dispatchEvent(new MessageEvent(kind, { data: JSON.stringify(data) }));
 	return {
-		source, browser, changed, saved, failed, stop, loads, send,
+		source, browser, changed, saved, unbuilt, failed, stop, loads, send,
 		build: (generation: string) => send('build', { ok: true, generation }),
 		async finish(n: number, generation: string) {
 			id = generation;
@@ -80,6 +81,28 @@ describe('현재 사본의 구독', () => {
 		expect(o.loads).toHaveLength(2);
 		await o.finish(1, 'a');
 		expect(o.loads).toHaveLength(2);
+		o.stop();
+	});
+
+	it('만들지 못한 세대는 까닭만 넘기고 다시 읽지 않는다. 다음에 만들면 그 세대를 읽는다', async () => {
+		const o = connection();
+		o.send('build', { ok: false, errors: [], interrupted: 'timeout' });
+		o.send('build', { ok: false, errors: [], interrupted: 'process' });
+		o.send('build', { ok: false, errors: [{ rule: 'bundle', scene: 'plot', message: '없는 모듈' }, { rule: 'x', scene: null, message: '테마' }, null, { scene: 'a' }] });
+		o.send('build', { ok: false });
+		expect(o.unbuilt.mock.calls).toEqual([
+			[{ retrying: '슬라이드를 준비하는 데 시간이 오래 걸립니다.' }],
+			[{ retrying: '기기가 바빠 슬라이드를 준비하지 못했습니다.' }],
+			[{ errors: [{ scene: 'plot', message: '없는 모듈' }, { scene: null, message: '테마' }] }],
+			[{ errors: [] }]
+		]);
+		expect(o.loads).toHaveLength(0);
+		expect(o.changed).not.toHaveBeenCalled();
+		expect(o.failed).not.toHaveBeenCalled();
+		o.build('b');
+		expect(o.loads).toHaveLength(1);
+		await o.finish(0, 'b');
+		expect(o.unbuilt).toHaveBeenCalledTimes(4);
 		o.stop();
 	});
 

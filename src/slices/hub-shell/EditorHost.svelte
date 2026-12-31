@@ -6,7 +6,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
 	import LostScreen from './LostScreen.svelte';
-	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
+	import { leavingEditor, positionSearch, readPosition, watchEditor, type BuildFailure, type Position } from './editor-entry.client.ts';
 
 	let { id, workspace, eventsUrl, openEvents, Editor, screen, missing = false }: EntryProps<G, P> = $props();
 	const editor = currentEditor();
@@ -16,6 +16,9 @@
 	let absent = $state(untrack(() => missing));
 	let dirty = $state(false);
 	let notice = $state<string | null>(null);
+	/** 편집기를 아직 열지 못한 동안에만 보인다. 빌드가 끝나면 감시가 화면 자료를 받아 편집기를 연다 */
+	let failure = $state.raw<BuildFailure | null>(null);
+	const SHOWN_ERRORS = 3;
 	let retry = $state(0);
 	let serial = 0;
 	let command = $state.raw<{ name: EditorAction; serial: number } | null>(null);
@@ -68,6 +71,7 @@
 				saved = { tag };
 				if (absent) void refreshAll();
 			},
+			unbuilt: (reason) => { failure = reason; },
 			failed: (message) => { notice = message; }
 		});
 	});
@@ -110,10 +114,30 @@
 	}
 </script>
 
-{#if notice || !current}
+{#if !notice && !current && failure}
+	{#if 'retrying' in failure}
+		<p class="border-b px-page py-2 text-balance" role="status">
+			{failure.retrying} 허브가 다시 시도하고 있습니다. 준비되면 편집 화면이 저절로 열립니다.
+		</p>
+	{:else}
+		<div class="grid gap-1 border-b px-page py-2 wrap-anywhere" role="alert">
+			<p class="text-balance">슬라이드 코드에 오류가 있어 편집 화면을 열지 못했습니다. 오류를 고치면 저절로 열립니다.</p>
+			{#if failure.errors.length}
+				<ul class="grid gap-1">
+					{#each failure.errors.slice(0, SHOWN_ERRORS) as error, i (i)}
+						<li><pre class="font-mono text-2xs whitespace-pre-wrap">{error.scene ? `${error.scene}: ` : ''}{error.message}</pre></li>
+					{/each}
+				</ul>
+			{/if}
+			{#if failure.errors.length > SHOWN_ERRORS}
+				<p class="text-2xs text-muted-foreground">그 밖의 오류 {failure.errors.length - SHOWN_ERRORS}건</p>
+			{/if}
+		</div>
+	{/if}
+{:else if notice || !current}
 	<div class="flex items-center gap-2 border-b px-page py-2" role="alert">
 		{notice ?? '편집할 슬라이드를 불러오지 못했습니다.'}
-		<Button variant="outline" onclick={reopen}>다시 연결</Button>
+		<Button variant="outline" class="touch-target" onclick={reopen}>다시 연결</Button>
 	</div>
 {/if}
 {#if absent}
