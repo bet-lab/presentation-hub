@@ -7,6 +7,8 @@ import { mergeCommits, readExperiment } from './land-merge.server.ts';
 import { drawnLooks, withFormerLooks, withoutLooks, type FormerLooks } from './land-takes.server.ts';
 import type { StrayFile } from './merged-deck.server.ts';
 import type { KeepLooks, KeptLooks } from './ports.ts';
+import { validDeckId } from './command-experiment.wire.ts';
+import { describeChecks, type DeckFailure, type SyncChecks } from './sync-checks.server.ts';
 import { writerRefusal } from './writer-guard.server.ts';
 export { mergeCommits, type MergeReport } from './land-merge.server.ts';
 
@@ -41,7 +43,7 @@ export type LandPorts<C extends Candidate> = {
 	/** report의 deck은 문제를 찾은 덱이다. 덱을 읽다가 걸렸는데 어느 덱인지 모르면 null이고, 덱의 버전과 무관한 실패에는 없다. */
 	withCandidate: (
 		commit: string, use: (candidate: C) => Promise<void>, reportLibrary: (issue: string) => void,
-		report?: (issue: string, deck?: string | null) => void, remote?: string, interrupted?: (message: string) => void, base?: string
+		report?: (issue: string, deck?: string | null, failure?: DeckFailure) => void, remote?: string, interrupted?: (message: string) => void, base?: string
 	) => Promise<boolean>;
 	/** external은 커밋·파일·인덱스를 맞춘 직후 다른 저장이 들어와 게시를 새 빌드에 넘긴 경우다. */
 	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean | 'external'>;
@@ -53,6 +55,7 @@ export type LandPorts<C extends Candidate> = {
 export type LandReport = {
 	/** 동기화에는 라이브러리의 파일·칸 진단만, 실험을 합칠 때는 덱과 장면의 진단도 담는다. 빌더가 낸 글과 파일 원문은 전달하지 않는다. */
 	issues?: string[];
+	checks?: SyncChecks;
 	/** 적용 전에 검사 자체를 끝내지 못한 경우에만 있다. */
 	interruption?: string;
 	expected: string;
@@ -139,7 +142,7 @@ export async function withPreparedLand<C extends Candidate, T>(
 			} finally {
 				active = false;
 			}
-		}, review, failed);
+		}, review, failed, root);
 		if ('value' in checked) return checked.value;
 		// 앞 모습 때문에 반영이 막히지 않게 걸린 덱에서만 빼고 다시 본다.
 		if (!looks) return finish(checked);
@@ -266,7 +269,7 @@ async function beforeLanding(report: LandReport, candidate: Candidate, review: R
 /** 검사 사본은 이 콜백 안에서만 유효하다. 적용 중 난 예외를 검사 실패로 바꾸지 않는다. */
 async function check<C extends Candidate, T>(
 	report: LandReport, commit: string, ports: Pick<LandPorts<C>, 'withCandidate'>, accept: (candidate: C) => Promise<T>,
-	review?: Review, failed?: Set<string | null>
+	review?: Review, failed?: Set<string | null>, root?: string
 ): Promise<LandReport | { value: T }> {
 	const resuming = report.problem === 'recovery';
 	let outcome: LandReport = resuming ? report : { ...report, problem: 'validation' };
@@ -289,13 +292,21 @@ async function check<C extends Candidate, T>(
 	try {
 		const library: string[] = [];
 		const details: string[] = [];
-		await ports.withCandidate(commit, use, (issue) => library.push(issue), review ? (issue, deck) => {
-			details.push(issue);
-			if (deck !== undefined) failed?.add(deck);
-		} : undefined,
+		const failures = new Map<string, DeckFailure>();
+		await ports.withCandidate(commit, use, (issue) => library.push(issue), (issue, deck, failure) => {
+			if (review) {
+				details.push(issue);
+				if (deck !== undefined && failure?.rule !== 'theme-missing') failed?.add(deck);
+			} else if (deck && validDeckId(deck) && !failures.has(deck)) {
+				failures.set(deck, failure ?? { rule: 'unknown', slide: null });
+			}
+		},
 			review || resuming ? undefined : report.source ?? undefined, (interruption) => {
 				if (checking && !resuming) outcome = { ...report, problem: 'prepare', interruption };
 			}, resuming ? commit : report.expected);
+		if (checking && !resuming && root && failures.size && outcome.problem === 'validation') {
+			outcome.checks = await describeChecks(root, commit, failures);
+		}
 		const issues = withDetails(library, details);
 		if (checking && !resuming && issues.length) outcome.issues = issues;
 	} catch {

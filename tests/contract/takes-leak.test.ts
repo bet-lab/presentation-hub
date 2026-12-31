@@ -45,6 +45,12 @@ const HIDDEN = {
 	'쓰는 버전의 이름': 'leak-used-name', '쓰는 버전의 메모': 'leak-used-why', '쓰는 버전의 짝': 'leak-used-pair', '쓰는 버전의 id': 'leak-used-id'
 };
 
+const excluded = {
+	id: 'private-slide', skip: true, scene: 'pan-board', sceneVersion: 1, seed: 3,
+	props: { title: 'private-title', steps: ['하나', '둘'], clip: 'media:' + 'e1'.repeat(32), caption: '설명' },
+	notes: 'private-note', beats: [{ at: 0.5, notes: 'private-beat' }, { at: 1 }]
+};
+
 const marked = (id: string, over: { title?: string; hidden?: string; old?: string } = {}) => ({
 	v: 1, id, title: SEEN, canvas: { w: 1280, h: 720 }, theme: 'default', pageFrame: true,
 	segments: [
@@ -75,6 +81,7 @@ const marked = (id: string, over: { title?: string; hidden?: string; old?: strin
 				}] : [])
 			]
 		},
+		excluded,
 		{ id: 'last', scene: 'full-image', sceneVersion: 3, seed: 1, props: { image: 'media:' + PICTURE, caption: '쓰는 그림', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 }, beats: [] }
 	]
 });
@@ -82,7 +89,8 @@ const marked = (id: string, over: { title?: string; hidden?: string; old?: strin
 /** 쓰지 않는 버전에 잘못이 있어 열지 못하는 덱. 까닭에도 그 버전의 내용을 옮기지 않는다 */
 const refused = () => {
 	const deck = marked('refused');
-	const [first, last] = deck.segments;
+	const [first, , last] = deck.segments;
+	if (!('takes' in first)) throw new Error('표지에 버전이 없습니다.');
 	const takes = (first.takes ?? []).map((take) => take.id === HIDDEN.id ? { ...take, props: { [HIDDEN.글]: HIDDEN.글 }, at: undefined } : take);
 	return { ...deck, segments: [{ ...first, takes }, last] };
 };
@@ -259,6 +267,12 @@ describe('쓰지 않는 버전', () => {
 	it.each(DECK_EXITS)('%s 로 새지 않는다', async (exit) => {
 		const answer = await openExit(ID)[exit]();
 		expect(answer).toContain(SEEN);
+		if (exit === 'stops' || exit === 'version-stops') expect(JSON.parse(answer).sourceStops).toEqual([0, 4]);
+		if (exit !== 'slides' && exit !== 'review') {
+			for (const value of [excluded.id, excluded.props.title, excluded.notes, 'private-beat', 'e1'.repeat(32)]) {
+				expect(answer.includes(value), value).toBe(false);
+			}
+		}
 		// 실험을 견주는 화면은 어느 버전이 바뀌는지 말하려고 이름표만 받는다
 		expect(leaked(answer).filter((name) => exit !== 'review' || !LABELS.has(name))).toEqual([]);
 	});

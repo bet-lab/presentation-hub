@@ -88,7 +88,7 @@
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
-	const tool = createElementTool(actions);
+	const tool = createElementTool(actions, (index) => canvas?.chooseBoxes([index]));
 	const arrival = takeArrival(() => props, tab);
 
 	function expand() {
@@ -164,17 +164,17 @@
 					{/snippet}
 					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
-						{#if arrival.notice}<p role="status" class="bg-muted p-2 text-warning">{arrival.notice}</p>{/if}
+						{#if arrival.notice}<p role="status" class="bg-muted px-3 py-2 text-warning">{arrival.notice}</p>{/if}
 						{#if tab.notice}
-							<div class="flex items-start gap-2 bg-muted p-2">
-								<p role="status" class="min-w-0 grow text-warning [@media(hover:none)]:py-1">{tab.notice}</p>
+							<div class="flex items-start gap-2 bg-muted px-3 py-2">
+								<p role="status" class="min-w-0 grow py-0.5 text-warning [@media(hover:none)]:py-1">{tab.notice}</p>
 								<Button aria-label="안내 닫기" variant="ghost" size="icon-sm" class="[@media(hover:none)]:-m-2 [@media(hover:none)]:size-11" onclick={tab.dismiss}><X aria-hidden="true" /></Button>
 							</div>
 						{/if}
 						{#each tab.lost as entry (entry)}
-							<div role="alert" class="grid gap-1 bg-muted p-2" data-draft-lost>
+							<div role="alert" class="grid gap-1 bg-muted px-3 py-2" data-draft-lost>
 								<div class="flex items-start gap-2">
-									<p class="min-w-0 grow text-warning">{entry.label} 칸이 사라져 쓰던 글을 저장하지 못했습니다. 필요하면 옮겨 적으세요.</p>
+									<p class="min-w-0 grow py-0.5 text-warning">{entry.label} 칸이 사라져 쓰던 글을 저장하지 못했습니다. 필요하면 옮겨 적으세요.</p>
 									<Button aria-label="남긴 글 삭제" variant="ghost" size="icon-sm" onclick={() => tab.forget(entry)}><X aria-hidden="true" /></Button>
 								</div>
 								<Textarea readonly rows={3} class="bg-background" aria-label={'저장하지 못한 ' + entry.label} value={entry.text} />

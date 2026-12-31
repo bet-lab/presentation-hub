@@ -4,6 +4,7 @@ import { requestKey, requestPrefix } from './mark-receipt.client.ts';
 import { matchesSegment, requestId } from './mark-request.wire.ts';
 import { markedAt, type MarkBook } from './marks.client.ts';
 import type { Mark } from './marks.wire.ts';
+import { originalIndex } from './notes.wire.ts';
 import type { Notes } from './notes.client.ts';
 
 export type NotePreview = Exclude<ReturnType<NonNullable<Notes['preview']>>, string>;
@@ -122,7 +123,7 @@ export function reviewStore(win: Window, deck: PresenterDeck, book: MarkBook, re
 				const problem = await choice.save({
 					begin(file) {
 						const { segment, beat } = item.target;
-						const row = file.segments[segment];
+						const row = file.segments[originalIndex(file, segment, item.target.segmentId)];
 						if (!selected() || !row || !matchesSegment(row, item.target) || !Array.isArray(row.beats)) return false;
 						const field = beat ? row.beats[beat - 1] : row;
 						// 화면에 생략된 공백이나 다른 창에서 바뀐 내용도 미리 본 원문과 다르면 덮지 않는다.

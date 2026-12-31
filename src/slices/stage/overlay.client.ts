@@ -145,6 +145,13 @@ function textsOf(seen: Seen, { place }: Adjustment): readonly Seen[] {
 	return texts.length > 0 ? texts : [seen];
 }
 
+// 편집기에도 실제로 그 글에 걸린 항목만, 스타일시트가 덮은 차례로 건넨다.
+export function letterItems(worn: readonly Worn[], text: Element): number[] {
+	return worn.filter(({ seen, item }) => seen.some((outer) =>
+		outer.element.contains(text) && textsOf(outer, item).some(({ element }) => element === text)
+	)).map(({ index }) => index);
+}
+
 /** 덮는 차례: 칸 전체, 목록의 항목, 자식 차례. 같으면 파일에 적은 차례다 */
 const rankOf = ({ place }: Adjustment): number => (place instanceof FieldPlace ? place.path.parts.length : Number.MAX_SAFE_INTEGER);
 

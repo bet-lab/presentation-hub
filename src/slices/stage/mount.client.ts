@@ -1,5 +1,5 @@
 import type { MountedScene, SceneInput } from '@presentation-hub/scene-kit/core';
-import { InvalidPixelRatio, InvalidViewSize, PixelRatio, Scale, ViewSize, type Fit, type LogicalCanvas } from './canvas.values.ts';
+import { InvalidPixelRatio, InvalidViewSize, PixelRatio, Scale, ViewSize, type Fit, type LogicalCanvas, type ZoomRegion } from './canvas.values.ts';
 import { Fraction, ThemeName } from './deck.values.ts';
 import type { NoTheme } from './deck.model.ts';
 import { fitCanvas, fitScene } from './fit.decide.ts';
@@ -8,6 +8,7 @@ import { createOverlayLayer, type OverlayProbe } from './overlay.client.ts';
 import type { SegmentOverlay } from './overlay.model.ts';
 import { createPageFrameLayer } from './page-frame.client.ts';
 import { EnteringLayer, Hidden, LeavingLayer, type NoPageFrame, type PageFrame, type Shown } from './segment.model.ts';
+import { fitRegion } from './zoom.decide.ts';
 
 declare const __PH_PUSH__: boolean;
 declare const __PH_ZOOM__: boolean;
@@ -33,8 +34,11 @@ export function mountSceneModule(
 	return module.mount(root, input);
 }
 
-/** 무대를 놓는 창의 크기와 기기 픽셀 비율. 실제 Window 가 그대로 들어간다 */
-export type ViewSource = { readonly innerWidth: number; readonly innerHeight: number; readonly devicePixelRatio: number };
+/** 무대를 놓는 창의 크기와 기기 픽셀 비율. 실제 Window 가 그대로 들어간다. zoom 은 발표 화면이 확대한 영역이고, 없으면 캔버스 전체를 맞춘다 */
+export type ViewSource = {
+	readonly innerWidth: number; readonly innerHeight: number; readonly devicePixelRatio: number;
+	readonly zoom?: ZoomRegion | null;
+};
 
 /** 무대와 편집기 덮개가 공유하는 실제 변환이다. 잘린 가장자리의 음수 원점도 그대로 둔다. 창을 옮기거나 확대하면 비율도 바뀐다. */
 export function stagePlacement(view: ViewSource, canvas: LogicalCanvas) {
@@ -42,7 +46,7 @@ export function stagePlacement(view: ViewSource, canvas: LogicalCanvas) {
 	if (size instanceof InvalidViewSize) return null;
 	const raw = PixelRatio.parse(view.devicePixelRatio);
 	const ratio = raw instanceof InvalidPixelRatio ? PixelRatio.one() : raw;
-	const placed = fitCanvas(canvas, size, ratio);
+	const placed = view.zoom ? fitRegion(canvas, size, ratio, view.zoom) : fitCanvas(canvas, size, ratio);
 	return {
 		width: size.width, height: size.height, dpr: ratio.value,
 		s: placed.scale.value, ox: placed.offset.x, oy: placed.offset.y

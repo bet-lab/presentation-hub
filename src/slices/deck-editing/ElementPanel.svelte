@@ -1,7 +1,7 @@
 <!-- 무대에서 고른 요소의 글꼴, 굵기, 크기, 정렬, 자리, 폭. -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { AlignCenter, AlignLeft, AlignRight, AtSign, RotateCcw, TextCursorInput } from '@lucide/svelte';
+	import { AlignCenter, AlignLeft, AlignRight, AtSign, Paintbrush, RotateCcw, TextCursorInput } from '@lucide/svelte';
 	import { hideResult, showResult } from '$hub-ui/parts/result-toast.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Field from '$hub-ui/ui/field/index.ts';
@@ -119,6 +119,12 @@
 			</ToggleGroup.Root>
 		{/if}
 		{#if picked.letters && base}
+			<div class="flex flex-wrap items-center gap-1">
+				<Button variant="outline" size="sm" class={touch} disabled={disabled || tool.inTransition || tool.copying} onclick={() => { issue = tool.copyFormat(theme.fonts); }}>
+					<Paintbrush aria-hidden="true" />서식 복사</Button>
+				<Button variant="ghost" size="sm" class={touch} disabled={disabled || !tool.hasFormat} onclick={() => { issue = tool.resetFormat(); }}>
+					테마 기본값으로 복원</Button>
+			</div>
 			{#if theme.failed}
 				<div role="status" class="flex items-center gap-2 text-warning">
 					<p class="min-w-0 grow">테마의 글꼴을 읽지 못했습니다.</p>

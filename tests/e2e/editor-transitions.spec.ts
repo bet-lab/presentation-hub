@@ -73,6 +73,8 @@ for (const entry of [
 			await handle.press('Space');
 			for (let i = 0; i < entry.down; i++) await handle.press('ArrowDown');
 			await handle.press('Space');
+			// 이어 가던 장이 끊기면 옮기기 전에 묻는다
+			if (entry.kind === 'continue') await page.getByRole('dialog', { name: '이어진 슬라이드의 연결이 끊깁니다' }).getByRole('button', { name: '고른 것만 옮기기' }).click();
 		}, async (tab, deck, changed) => {
 			expect(deck.segments).toEqual(changed ? entry.order.map((i) => original.segments[i]) : original.segments);
 			const row = tab.locator('[data-entry="' + entry.target + '"]');

@@ -331,6 +331,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		const mayAsk = async () => !liveState.busy() && !!history?.current() && !await blocked(true);
 		schedule = createSyncSchedule({
 			enabled: !options.building && !!ports.sync?.remote,
+			notify: ports.sync?.notify,
 			initial: history?.initial ?? (tx && !waitingForVolume ? { report: unsafeHistory, lastSyncedAt: null } : undefined),
 			intervalMs: ports.sync?.intervalMs, quietMs: ports.sync?.quietMs, clock: ports.sync?.clock, now: () => history?.now() ?? Date.now(),
 			changedTips: opened && remote
@@ -350,6 +351,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 			);
 		}
 		status = createSyncStatus(schedule, {
+			pending: async () => history?.pending(),
 			cleanup: cleanup?.read,
 			localOrigin: options.localOrigin,
 			writeBlocked: (starting) => withFailureLog('sync-status', () => blocked(starting))
@@ -705,7 +707,7 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const finals = { ...createFinalService(access, ports.finals, ports.decks), ...createFinalFiles(roots.contentRoot, ports.finals?.withoutNotes) };
 	const scenes = createSceneRemoval(access, ports.scenes, ports.requests);
 	const { noteRequests, noteCommand } = createNoteRequests(access, {
-		settings: options.noteRequests, idIssue: ports.decks?.idIssue, deck: ports.review?.deck, scenes: ports.decks?.noteScenes,
+		settings: options.noteRequests, idIssue: ports.decks?.idIssue, deck: ports.review?.presentation ?? ports.review?.deck, scenes: ports.decks?.noteScenes,
 		separate: () => !!target && separateStorage(target, roots, ports.cleanup)
 	});
 	const { requests, requestReply } = createRequestService(access, {

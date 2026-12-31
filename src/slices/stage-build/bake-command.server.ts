@@ -44,6 +44,7 @@ function readArgs(given: readonly string[]): Args | null {
 type Use = { ref: string; pixels: boolean };
 type Opened = Extract<OpenedDeckJson, { ok: false }> | {
 	ok: true;
+	sourceIndices?: number[];
 	deck: {
 		theme: string;
 		segments: { id: string; scene: string; sceneVersion: number; enter?: { kind: string } }[];

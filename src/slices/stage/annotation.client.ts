@@ -7,7 +7,7 @@ import type { Found, ObjectStage } from './object.client.ts';
 import type { ObjectPicker } from './object-picker.client.ts';
 
 /** 도구가 켜져 있는 동안 html 에 붙는 속성. 값은 지금 든 도구다 */
-const TOOL = 'data-t3code-annotation-tool';
+export const TOOL = 'data-t3code-annotation-tool';
 const TOOL_BAR = '[data-t3code-annotation-ui]';
 /** 도구는 속성값을 열다섯 자에서 자르고, 자르지 않는 이름은 몇 개뿐이다. 그 가운데 어느 요소에 붙여도 하는 일이 없는 이름이다 */
 const NOTE = 'data-testid';

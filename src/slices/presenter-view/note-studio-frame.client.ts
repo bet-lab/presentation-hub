@@ -25,6 +25,18 @@ export async function openStudioSource(path: string, tag: string, signal: AbortS
 	if (!file || data?.mode !== 'capture' || !/^[a-f0-9]{16}$/.test(data.generation) ||
 		data.deck?.id !== match[2] || !(raw.canvas?.w > 0 && raw.canvas?.h > 0)) throw new Error('이 덱의 화면을 열 수 없습니다.');
 	const { generation, scenes, themes, sceneMetas } = data;
+	// 제외가 있으면 카드에 실린 발표 순서와 전환으로 그린다. 원본의 같은 id에서만 최신 노트를 가져온다.
+	if (file.segments.some((row) => row.skip)) {
+		const shown = readNoteFile(data.deck, match[2]);
+		if (!shown) throw new Error('발표할 슬라이드를 확인할 수 없습니다.');
+		const byId = new Map(file.segments.map((row) => [row.id, row]));
+		shown.segments = shown.segments.map((row) => {
+			const original = byId.get(row.id);
+			if (!original || original.skip) throw new Error('덱이 바뀌었습니다. 다시 열어 확인하세요.');
+			return { ...row, notes: original.notes, beats: original.beats };
+		});
+		return { file: shown, generation, scenes, themes, sceneMetas, aspect: raw.canvas.w + ' / ' + raw.canvas.h };
+	}
 	return { file, generation, scenes, themes, sceneMetas, aspect: raw.canvas.w + ' / ' + raw.canvas.h };
 }
 

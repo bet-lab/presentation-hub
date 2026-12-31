@@ -235,6 +235,14 @@ function sideOf(element: Element, target: Element, ruler: Ruler): SelfAlign['sid
 	return hasRoom ? null : self.side;
 }
 
+// 테마가 같은 가족을 여러 역할로 쓰면 어느 역할인지 짐작하지 않는다. 시스템 고정폭 글꼴도 견준다.
+function fontRole(css: CSSStyleDeclaration): LettersJson['role'] {
+	const first = (value: string) => value.split(',')[0]?.trim().replace(/^["']|["']$/g, '');
+	const family = first(css.fontFamily);
+	const matches = (['heading', 'sans', 'mono'] as const).filter((role) => family && first(css.getPropertyValue('--font-' + role)) === family);
+	return matches.length === 1 ? matches[0] : undefined;
+}
+
 /**
  * 글자 값. text 는 보이는 첫 글이고 whole 은 그 온 글을 담은 요소다. 장면이 쪼개 그린 글은 조각이 아니라 온 글이 한쪽에 놓이므로, 글이 놓인
  * 쪽은 whole 에서 먼저 읽는다
@@ -248,7 +256,7 @@ export function lettersOf({ target, theme }: StageFrame, text: Element, whole: E
 	const align = textAlign.replace(/^-(?:webkit|moz)-/, '');
 	const side = sideOf(whole, target, ruler) ?? (whole === text ? null : sideOf(text, target, ruler));
 	return {
-		family: ownFamilyName(text.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
+		role: fontRole(css), family: ownFamilyName(text.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
 		align: side ?? (align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start)
 	};
 }

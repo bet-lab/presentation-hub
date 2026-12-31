@@ -25,6 +25,7 @@ import {
 	PartSegment,
 	PlannedEnter,
 	SegmentPlan,
+	SourceOnly,
 	Stop,
 	Timeline,
 	Unset,
@@ -85,6 +86,7 @@ const pageFrameOf = (deck: DeckFrame, segment: SegmentFrame, at: Position): Page
 	if (deck instanceof FrameOff) return new NoPageFrame();
 	if (deck instanceof FrameOn) {
 		if (segment instanceof HidesFrame) return new NoPageFrame();
+		if (segment instanceof SourceOnly) return new PageFrame(new Unset(), segment.source);
 		if (segment instanceof FollowsDeckFrame) return new PageFrame(PageNumber.of(at), segment.source);
 		const unreachable: never = segment;
 		return unreachable;

@@ -61,7 +61,7 @@ it('시각이 같은 자리도 각각 구간 id를 받고 취소·종료된 검�
 it('완료 기록에서 공개 판정만 추린다. 같은 실패 번호를 합쳐 1부터 오름차순으로 보내고 잘못된 번호는 거절한다', () => {
 	const compatible: Same<BakeStatusJson, DeckBakeJson> = true;
 	expect(compatible).toBe(true);
-	function result(hasPlaceholder: boolean, stops: (number | null)[]) {
+	function result(hasPlaceholder: boolean, stops: (number | null)[], sourceIndices?: number[]) {
 		return bakeStatus({
 			schema: 1, id: 'demo', inputHash: 'source', segmentIds: ['one', 'two', 'three'], htmlHash: 'private', zipHash: 'private',
 			verdict: {
@@ -74,8 +74,9 @@ it('완료 기록에서 공개 판정만 추린다. 같은 실패 번호를 합�
 					}))
 				}
 			}
-		});
+		}, sourceIndices);
 	}
+	expect(result(false, [1], [0, 2, 3]).places?.[0].label).toBe('3번 슬라이드');
 	const failed = result(true, [2, 0, 2, null]);
 	expect(failed).toEqual({ state: 'failed', different: [1, 3], input: 'source', places: [
 		{ reason: 'different', segment: 'one', beat: 0, label: '1번 슬라이드' },
