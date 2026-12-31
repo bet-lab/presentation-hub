@@ -629,3 +629,11 @@ it.each(['주기 확인', '직접 확인'])('화면 저장으로 편집이 막�
 		vi.useRealTimers();
 	}
 });
+
+it('답변 미리보기는 발표 번호가 달라도 같은 구간과 멈춤점만 고친다', () => {
+	const excluded = { ...first, id: 'hidden', skip: true };
+	const source = { ...file, segments: [first, excluded, row] };
+	const result = previewNoteChange(source, { ...reply, segmentId: row.id, progress: 0.7 }, 'both');
+	expect(result?.segments[1]).toEqual(excluded);
+	expect(result?.segments[2]).toMatchObject({ id: row.id, props: { title: '나무' }, beats: [{ at: 0.7, notes: '이 나무 하나' }, { at: 1 }] });
+});

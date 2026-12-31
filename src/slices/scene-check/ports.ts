@@ -47,7 +47,7 @@ export type StopJson = {
 	dur: number;
 	ease: string;
 	autoAfter: number | null;
-	pageFrame: { page: number; source: string | null } | null;
+	pageFrame: { page: number | null; source: string | null } | null;
 };
 
 /** 구간의 계획 */

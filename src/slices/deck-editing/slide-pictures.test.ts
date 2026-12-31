@@ -40,3 +40,11 @@ it('열지 못한 덱과 세대가 없는 허브에는 청할 그림이 없다',
 	expect(slidePictures({ ok: false, errors: [] }, now, codes())).toEqual([]);
 	expect(slidePictures(opened, undefined, codes())).toEqual([]);
 });
+
+it('제외한 표지 뒤에는 편집기와 같은 주소로 첫 발표 장만 미리 찍는다', () => {
+	const saved: DeckJson = { ...deck, pageFrame: true, segments: [{ ...deck.segments[0], skip: true }, deck.segments[1]] };
+	const pictures = slidePictures({ ...opened, deck: saved }, now, codes());
+	expect(pictures.map(({ query }) => query.segment)).toEqual(['next']);
+	const want = readPictureWant(new URLSearchParams(pictures[0].query));
+	expect(want && pictureDeck({ deck: saved, generation: now }, want, () => null)).toMatchObject({ stop: 0, deck: { segments: [{ id: 'next' }] } });
+});

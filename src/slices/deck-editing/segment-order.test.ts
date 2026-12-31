@@ -57,11 +57,11 @@ describe('놓을 틈', () => {
 		const deck = rows('abcde');
 		const text = (ids: string[], gap: number, shown = deck) => placeText(deck, ids, gap, shown);
 		expect(text(['b'], 0)).toBe('맨 앞에 놓습니다.');
-		expect(text(['b', 'd'], 5)).toBe('맨 뒤, 5번 다음에 놓습니다.');
+		expect(text(['b', 'd'], 5)).toBe('5번 다음 맨 뒤에 놓습니다.');
 		expect(text(['b', 'd'], 3)).toBe('3번과 5번 사이에 놓습니다.');
 		expect(text(['e'], 1, rows('ade'))).toBe('1번과 2번 사이에 놓습니다. 2번은 검색에 가려져 있습니다.');
 		expect(text(['e'], 2, rows('ade'))).toBe('2번과 3번 사이에 놓습니다. 2번과 3번은 검색에 가려져 있습니다.');
-		expect(text(['a'], 5, rows('ad'))).toBe('맨 뒤, 5번 다음에 놓습니다. 5번은 검색에 가려져 있습니다.');
+		expect(text(['a'], 5, rows('ad'))).toBe('5번 다음 맨 뒤에 놓습니다. 5번은 검색에 가려져 있습니다.');
 	});
 });
 

@@ -94,6 +94,60 @@ export class Fit {
 	) {}
 }
 
+/** 덱 캔버스 위의 한 점(캔버스 px) */
+export class CanvasPoint {
+	declare private readonly nominal: void;
+	private constructor(
+		readonly x: number,
+		readonly y: number
+	) {}
+
+	static of(x: number, y: number): CanvasPoint {
+		return new CanvasPoint(x, y);
+	}
+}
+
+/** 덱 캔버스 위에 두른 네모(캔버스 px). 비율과 크기는 정하지 않는다 */
+export class CanvasBox {
+	declare private readonly nominal: void;
+	private constructor(
+		readonly x: number,
+		readonly y: number,
+		readonly w: number,
+		readonly h: number
+	) {}
+
+	static of(x: number, y: number, w: number, h: number): CanvasBox {
+		return new CanvasBox(x, y, w, h);
+	}
+
+	get center(): CanvasPoint {
+		return CanvasPoint.of(this.x + this.w / 2, this.y + this.h / 2);
+	}
+}
+
+/** 확대해 보는 영역(덱 캔버스 px). 캔버스와 같은 비율로 캔버스 안에 든다 */
+export class ZoomRegion {
+	declare private readonly nominal: void;
+	private constructor(
+		readonly x: number,
+		readonly y: number,
+		readonly w: number,
+		readonly h: number
+	) {}
+
+	/** 가운데가 center 이고 배율이 zoom 인 영역. 가장자리에서는 캔버스 안으로 민다 */
+	static around(center: CanvasPoint, zoom: Scale, canvas: LogicalCanvas): ZoomRegion {
+		const [w, h] = [canvas.width / zoom.value, canvas.height / zoom.value];
+		const slide = (at: number, size: number, full: number): number => Math.max(0, Math.min(full - size, at - size / 2));
+		return new ZoomRegion(slide(center.x, w, canvas.width), slide(center.y, h, canvas.height), w, h);
+	}
+
+	get center(): CanvasPoint {
+		return CanvasPoint.of(this.x + this.w / 2, this.y + this.h / 2);
+	}
+}
+
 // ---------- 매체 ----------
 
 const MEDIA_REF = /^media:([0-9a-f]{64})$/;

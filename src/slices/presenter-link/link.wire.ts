@@ -1,7 +1,7 @@
 // 두 창 사이의 경계. 원시 JSON 과 주소 해시를 도메인 클래스로 바꾸고 되돌린다.
 // 메시지 형식은 종류 문자열을 가진 JSON 이다(Handbook 「발표 화면과 발표자 보기 통신 프로토콜」).
 import * as v from 'valibot';
-import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock } from './command.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
 import {
 	Ack,
 	Bye,
@@ -44,17 +44,22 @@ import {
 	SeenSpot,
 	SessionToken,
 	StopIndex,
-	WindowId
+	WindowId,
+	ZoomArea,
+	ZoomTurn
 } from './session.values.ts';
 
 // ---------- 메시지 ----------
 
 const UnseenShape = v.object({ at: v.number(), failed: v.boolean(), next: v.nullable(v.number()), blank: v.boolean() });
 
+const ZoomShape = v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() });
+
 const StateShape = v.object({
 	restart: v.string(),
 	rev: v.number(),
 	at: v.number(),
+	sourceAt: v.optional(v.number()),
 	total: v.number(),
 	// 아직 재지 않는다. 그때 elapsedMs 는 0 이라, 이 칸을 모르는 앞 문서도 상태를 읽는다
 	clockWaiting: v.optional(v.literal(true)),
@@ -64,11 +69,14 @@ const StateShape = v.object({
 	screen: v.optional(v.string()),
 	cover: v.optional(v.picklist(['black', 'white'])),
 	unseen: v.optional(UnseenShape),
+	zoom: v.optional(ZoomShape),
+	zoomTurn: v.optional(v.number()),
 	mediaUnread: v.optional(v.literal(true)),
 	spot: v.optional(v.object({ id: v.string(), progress: v.number(), from: v.optional(v.number()) }))
 });
 
 const sender = { win: v.string(), seq: v.number(), restart: v.string() };
+const turn = v.optional(v.number());
 
 const CommandShape = v.variant('kind', [
 	v.object({ ...sender, kind: v.literal('next') }),
@@ -76,7 +84,10 @@ const CommandShape = v.variant('kind', [
 	v.object({ ...sender, kind: v.literal('goto'), at: v.number() }),
 	v.object({ ...sender, kind: v.literal('resetClock') }),
 	v.object({ ...sender, kind: v.literal('coverBlack') }),
-	v.object({ ...sender, kind: v.literal('coverWhite') })
+	v.object({ ...sender, kind: v.literal('coverWhite') }),
+	v.object({ ...sender, kind: v.literal('aim'), at: v.number(), turn }),
+	v.object({ ...sender, kind: v.literal('zoom'), at: v.number(), area: ZoomShape, turn }),
+	v.object({ ...sender, kind: v.literal('unzoom'), turn })
 ]);
 
 const MessageShape = v.variant('t', [
@@ -112,11 +123,16 @@ export const readCover = (raw: StateWire['cover']): CoveredBlack | CoveredWhite 
 export const coverJson = (cover: CoveredBlack | CoveredWhite | null): { cover?: 'black' | 'white' } =>
 	cover === null ? {} : { cover: cover instanceof CoveredBlack ? 'black' : 'white' };
 
+/** 확대의 차례를 읽는다. 차례를 모르는 앞 문서의 것이면 null 이다 */
+export const readTurn = (raw: number | undefined): ZoomTurn | InvalidNumber | null => (raw === undefined ? null : ZoomTurn.parse(raw));
+
 /** 입력 판이 없는 상태도 기존 운반에서 받는다. 명시한 값이 잘못되면 상태 전체를 버린다. */
 const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const restart = RestartId.parse(raw.restart);
 	const rev = Revision.parse(raw.rev);
 	const at = StopIndex.parse(raw.at);
+	const sourceAt = raw.sourceAt === undefined ? null : StopIndex.parse(raw.sourceAt);
+	if (sourceAt instanceof InvalidNumber) return new InvalidMessage();
 	const total = StopIndex.parse(raw.total);
 	const time = SceneTime.parse(raw.time);
 	const elapsed = raw.clockWaiting === true ? new ClockWaiting() : Elapsed.parse(raw.elapsedMs);
@@ -131,7 +147,12 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	if (spot instanceof InvalidNumber) return new InvalidMessage();
 	const unseen = raw.unseen === undefined ? null : readUnseen(raw.unseen);
 	if (unseen instanceof InvalidNumber) return new InvalidMessage();
-	return new PresenterState(restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null);
+	const zoom = raw.zoom === undefined ? null : ZoomArea.parse(raw.zoom);
+	const turn = readTurn(raw.zoomTurn);
+	if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber) return new InvalidMessage();
+	return new PresenterState(
+		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt
+	);
 };
 
 const readCommand = (raw: CommandWire): Command | InvalidMessage => {
@@ -152,6 +173,23 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 			return new Command(win, seq, restart, new CoverBlack());
 		case 'coverWhite':
 			return new Command(win, seq, restart, new CoverWhite());
+		case 'unzoom': {
+			const turn = readTurn(raw.turn);
+			return turn instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new ZoomOut(turn));
+		}
+		case 'aim': {
+			const at = StopIndex.parse(raw.at);
+			const turn = readTurn(raw.turn);
+			if (at instanceof InvalidNumber || turn instanceof InvalidNumber) return new InvalidMessage();
+			return new Command(win, seq, restart, new ZoomAim(at, turn));
+		}
+		case 'zoom': {
+			const at = StopIndex.parse(raw.at);
+			const area = ZoomArea.parse(raw.area);
+			const turn = readTurn(raw.turn);
+			if (at instanceof InvalidNumber || area instanceof InvalidNumber || turn instanceof InvalidNumber) return new InvalidMessage();
+			return new Command(win, seq, restart, new ZoomTo(at, area, turn));
+		}
 		case 'goto': {
 			const at = StopIndex.parse(raw.at);
 			return at instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new GoTo(at));
@@ -197,9 +235,14 @@ export const unseenJson = ({ at, progress, next, audience }: Unseen): v.InferOut
 	blank: audience instanceof PictureBlank
 });
 
+export const zoomJson = ({ x, y, w, h }: ZoomArea): v.InferOutput<typeof ZoomShape> => ({ x, y, w, h });
+
 export const spotJson = ({ id, progress, from }: SeenSpot) => ({
 	id, progress, ...(from && { from: from.value })
 });
+
+/** 확대의 차례를 JSON 의 칸으로. 모르면 칸이 없다 */
+export const turnJson = (turn: ZoomTurn | null): { turn?: number } => (turn === null ? {} : { turn: turn.value });
 
 const commandWire = (c: Command): CommandWire => {
 	const base = { win: c.win.value, seq: c.seq.value, restart: c.restart.value };
@@ -210,6 +253,9 @@ const commandWire = (c: Command): CommandWire => {
 	if (action instanceof ResetClock) return { ...base, kind: 'resetClock' };
 	if (action instanceof CoverBlack) return { ...base, kind: 'coverBlack' };
 	if (action instanceof CoverWhite) return { ...base, kind: 'coverWhite' };
+	if (action instanceof ZoomAim) return { ...base, kind: 'aim', at: action.at.value, ...turnJson(action.turn) };
+	if (action instanceof ZoomTo) return { ...base, kind: 'zoom', at: action.at.value, area: zoomJson(action.area), ...turnJson(action.turn) };
+	if (action instanceof ZoomOut) return { ...base, kind: 'unzoom', ...turnJson(action.turn) };
 	const unreachable: never = action;
 	return unreachable;
 };
@@ -228,6 +274,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				restart: s.restart.value,
 				rev: s.rev.value,
 				at: s.at.value,
+				...(s.sourceAt && { sourceAt: s.sourceAt.value }),
 				total: s.total.value,
 				time: s.time.value,
 				...(s.elapsed instanceof ClockWaiting ? { clockWaiting: true, elapsedMs: 0 } : { elapsedMs: s.elapsed.value }),
@@ -236,7 +283,9 @@ export function serializeMessage(m: LinkMessage): unknown {
 				...coverJson(s.cover),
 				...(s.media && { mediaUnread: true }),
 				...(s.spot && { spot: spotJson(s.spot) }),
-				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) })
+				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) }),
+				...(s.zoom && { zoom: zoomJson(s.zoom) }),
+				...(s.turn && { zoomTurn: s.turn.value })
 			}
 		};
 	}

@@ -24,12 +24,12 @@ afterEach(() => {
 });
 
 /** 발표 화면. hash 가 비면 목록에서 연 새 발표다 */
-function stage(bus: Bus, o: { hash?: string; deck?: string; at?: number; query?: string } = {}) {
+function stage(bus: Bus, o: { hash?: string; deck?: string; at?: number; sourceStops?: number[]; query?: string } = {}) {
 	const deck = o.deck ?? 'demo';
 	const win = hubWindow(bus, o.hash ?? '', address(`/decks/${deck}/present`));
 	const at = o.at ?? 0;
 	const orders: string[] = [];
-	const link = startStageLink(win, { state: () => ({ at, total: 9, time: 0, elapsedMs: 0 }), onCommand: (c) => orders.push(c.action) }, `/decks/${deck}/presenter` + (o.query ?? ''));
+	const link = startStageLink(win, { ...(o.sourceStops && { sourceStops: o.sourceStops }), state: () => ({ at, total: 9, time: 0, elapsedMs: 0 }), onCommand: (c) => orders.push(c.action) }, `/decks/${deck}/presenter` + (o.query ?? ''));
 	link.publish();
 	teardown.push(link.close);
 	/** 탭을 닫는다 */
@@ -58,6 +58,33 @@ function presenter(bus: Bus, token = TOKEN, query = '') {
 }
 
 describe('닫힌 발표 화면을 다시 연다', () => {
+	it.each([
+		{ at: 1, original: 5, marker: '&shown=1' },
+		{ at: 2, original: 6, marker: '' }
+	])('발표 순서 $at 에서 다시 열 때 창을 열었던 표시와 무관하게 원본 $original 로 간다', async ({ at, original, marker }) => {
+		const bus = fakeBus();
+		const s = stage(bus, { hash: `#s=${TOKEN}&at=${original}`, at, sourceStops: [0, 5, 6] });
+		const v = presenter(bus, TOKEN + marker);
+		await run(1000);
+		expect(v.last()?.at).toBe(at);
+		s.close();
+		await run(4000);
+		v.link.reopen();
+		expect(v.opened[0]).toMatch(new RegExp('&at=' + original + '$'));
+	});
+
+	it.each(['', '&shown=1'])('원본 자리가 없는 옛 화면은 기존 주소 표시 %s 를 따른다', async (marker) => {
+		const bus = fakeBus();
+		const v = presenter(bus, TOKEN + marker);
+		const channel = bus.sent.find(({ name }) => name.endsWith(TOKEN))?.name;
+		if (!channel) throw new Error('발표 채널을 열지 않았다');
+		bus.inject(channel, { t: 'state', state: { restart: 'old', rev: 1, at: 1, total: 2, time: 0, elapsedMs: 0 } });
+		bus.inject(channel, { t: 'gone', restart: 'old' });
+		await run(4000);
+		v.link.reopen();
+		expect(v.opened[0]).toMatch(new RegExp('&at=1' + marker + '$'));
+	});
+
 	it('새 토큰과 마지막 자리로 열어 그 창으로 옮기고, 지난 시간을 새 창이 읽을 곳에 적는다', async () => {
 		const bus = fakeBus();
 		const s = stage(bus, { hash: `#s=${TOKEN}&at=4`, at: 4 });

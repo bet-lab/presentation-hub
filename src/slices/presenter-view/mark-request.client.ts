@@ -8,7 +8,7 @@ import {
 } from './mark-request.wire.ts';
 import { markScope } from './marks.client.ts';
 import type { NoteStore } from './notes-store.client.ts';
-import { readNoteFile, readReason } from './notes.wire.ts';
+import { originalIndex, readNoteFile, readReason } from './notes.wire.ts';
 
 export type { RequestMemo, RequestPin };
 export type MarkRequestResult =
@@ -96,7 +96,7 @@ export function markRequests(
 		const files = workspace !== null && screen && writable === '0' && original.headers.get('x-deck-owner') === 'files';
 		if (writing && (original.headers.has('x-deck-held') || (writable !== '1' && !files))) return false;
 		const file = readNoteFile(await original.json(), id);
-		if (!file || !matchesSegment(file.segments[spot.segment], spot)) return false;
+		if (!file || !matchesSegment(file.segments[originalIndex(file, spot.segment, spot.segmentId)], spot)) return false;
 		let liveInput = input;
 		let compared = comparison;
 		if (screen) {

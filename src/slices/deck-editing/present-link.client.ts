@@ -1,4 +1,5 @@
 // 슬라이드 쇼는 누른 순간의 편집본을, 발표 준비는 고른 판을 새 탭에서 연다.
+import { ALL_SKIPPED, originalStops, outputDeck } from './output.client.ts';
 import { resolve } from '$app/paths';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
@@ -44,6 +45,7 @@ export async function readSavedSource({ deck: { id }, workspace, generation }: S
 	const result = await readNow({ id, workspace }, generation.sceneMetas, limit, request);
 	if (limit.aborted || typeof result === 'string') return UNCONFIRMED;
 	if (!result.deck.segments.length) return '저장본에 슬라이드가 없습니다.';
+	if (!outputDeck(result.deck).segments.length) return ALL_SKIPPED;
 	const source = { deck: result.deck, tag: result.tag, workspace };
 	return await verifySavedSource(source, limit, request) ?? source;
 }
@@ -55,7 +57,14 @@ export function stopAt(view: Place) {
 
 /** 구간을 옮기거나 앞에 멈춤점을 넣었어도 원래 구간과 시각을 찾고, 저장본에 없으면 다른 장면으로 대신하지 않는다. */
 export function presentPlace({ deck, generation, target }: Place, saved?: DeckJson) {
-	const { rows } = segmentRows({ deck: saved ?? deck, generation });
+	const source = saved ?? deck;
+	const { rows } = segmentRows({ deck: outputDeck(source), generation });
+	const index = source.segments.findIndex((row) => row.id === target?.segment);
+	if (source.segments[index]?.skip) {
+		const next = source.segments.slice(index + 1).find((row) => !row.skip);
+		const start = rows.find((row) => row.id === next?.id) ?? rows[0];
+		return start ? { at: start.first, slide: start.index + 1, slides: rows.length, scene: 1, scenes: start.segment.beats.length + 1 } : null;
+	}
 	const row = rows.find(({ id }) => id === target?.segment);
 	if (!row || !target) return null;
 	const { first, segment: { beats } } = row;
@@ -98,9 +107,13 @@ export async function openPresent(
 	if (saved && (saved.workspace !== view.workspace || saved.deck.id !== deck.id)) return notify(UNCONFIRMED);
 	if (saved && !saved.deck.segments.length) return notify('저장본에 슬라이드가 없습니다.');
 	if (!saved && !deck.segments.length) return notify('슬라이드가 없어 발표를 열지 않았습니다.');
+	const source = saved?.deck ?? deck;
+	const output = outputDeck(source);
+	if (!output.segments.length) return notify(ALL_SKIPPED);
 	if (prepared?.source === 'working' && savedTag) return notify('편집본이 저장됐습니다. 저장본을 다시 확인하세요.');
-	const at = from === 'start' ? 0 : saved ? presentPlace(view, saved.deck)?.at : stopAt(view);
-	if (at === undefined) return notify(MISSING_PLACE);
+	const shown = from === 'start' ? 0 : saved ? presentPlace(view, saved.deck)?.at : stopAt(view);
+	if (shown === undefined) return notify(MISSING_PLACE);
+	const at = output === source ? shown : originalStops(source)[shown];
 	if (!prepared && savedTag) {
 		open(presentUrl(deck.id, view.workspace, at), '_blank', 'noopener');
 		return true;

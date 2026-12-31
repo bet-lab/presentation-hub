@@ -324,3 +324,15 @@ it('덱을 읽을 차례를 기다리는 동안 끊어도 자리를 바로 비�
 	expect(asked.map(({ path }) => path)).toEqual([null]);
 	expect(console.error).not.toHaveBeenCalled();
 });
+
+it('제외 뒤에 있는 누락 장면과 촬영 실패도 파일 번호로 알린다', async () => {
+	const id = 'with-skip';
+	const first = { id: 'a', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '처음' }, beats: [] };
+	await putDeck(contentRoot, id, deckJson({ id, title: '번호', segments: [
+		{ ...first, skip: true }, { ...first, id: 'b', scene: 'missing-card' }
+	] }));
+	const { download, pdf } = pdfs(async () => ({ ok: false, stop: 0, message: 'ready-timeout' }));
+	const answer = await download(ask({ format: 'pdf', pages: 'slide', missing: [] }), id);
+	expect.soft(await answer.json()).toEqual({ missing: [{ number: 2, segment: 'b', scene: 'missing-card' }] });
+	expect(await (await pdf(id)).text()).toContain('2번 슬라이드');
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { requestSyncStatus } from './sync-status.client.ts';
-import { syncExplanation } from './sync-status-copy.client.ts';
+import { checkReason, syncExplanation } from './sync-status-copy.client.ts';
 import { readSyncSnapshot, type SyncReport } from './sync-status.wire.ts';
 
 const date = '2026-12-22T00:00:00Z';
@@ -86,4 +86,15 @@ it('동기화에서 최종본과 빠진 테마를 함께 알린다', () => {
 	const message = syncExplanation(readSyncSnapshot({ ...valid, sync: { ...ready, report } })?.sync?.report);
 	expect(message).toContain(report.finalTheme.id);
 	expect(message).toContain(report.finalTheme.theme);
+});
+
+it.each([
+	['media-format', '형식이 용도에 맞지 않습니다'],
+	['media-metadata-invalid', '등록 정보와 파생본 관계']
+])('매체 규칙 %s의 설명을 파일 누락과 구별한다', (rule, copy) => {
+	const decks = [{ deck: 'book', title: null, slide: 3, rule, by: null }];
+	const report = { state: 'stopped', stage: 'land', problem: 'validation', retry: 'manual', experiment: null, checks: { decks, more: 0 } };
+	const issue = readSyncSnapshot({ ...valid, sync: { ...ready, report } })?.sync?.report?.checks?.decks[0];
+	expect(issue?.slide).toBe(3);
+	expect(checkReason[issue?.rule ?? 'unknown']).toContain(copy);
 });

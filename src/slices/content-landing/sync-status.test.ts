@@ -173,3 +173,28 @@ it('원격 없이도 유효한 삭제 이력만 최신순으로 내주고 활성
 	expect(await (await handle(new Request(url))).json()).toMatchObject({ sync: null, cleanup: { entries: [] } });
 	await schedule.close();
 });
+
+it('전송 상태를 다시 읽지 못하면 직전 성공과 예외 원문을 모두 걷는다', async () => {
+	const schedule = manual();
+	await schedule.manual();
+	const handle = createSyncStatus(schedule, {
+		writeBlocked: () => false,
+		cleanup: () => [],
+		pending: async () => { throw new Error('/private/token'); }
+	});
+	const response = await handle(new Request(url));
+	expect(response.status).toBe(200);
+	const body = await response.json();
+	expect(body).toMatchObject({ sync: { pending: null, report: null }, writeBlocked: false, cleanup: { entries: [] } });
+	expect(JSON.stringify(body)).not.toMatch(/private|synced/);
+	await schedule.close();
+});
+
+it('보내지 않은 변경이 있을 때 옛 탭이 읽는 보고에서도 성공만 거둔다', async () => {
+	const schedule = manual();
+	const handle = createSyncStatus(schedule, { writeBlocked: () => false, pending: async () => true });
+	expect(await (await handle(post())).json()).toMatchObject({
+		sync: { pending: true, report: null, lastSyncedAt: '1970-01-01T00:00:00.000Z' }
+	});
+	await schedule.close();
+});

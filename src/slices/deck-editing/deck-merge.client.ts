@@ -133,6 +133,16 @@ export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): De
 		settings.push([key, found.value]);
 	}
 
+	// 제외 여부는 모습과 독립이다. 세 판 모두에 남은 구간만 먼저 같은 값으로 맞춘다.
+	const [before, local, outside] = [base, mine, theirs].map(rowsOf);
+	const align = (deck: DeckJson) => ({ ...deck, segments: deck.segments.map((row) => {
+		const a = before.get(row.id), b = local.get(row.id), c = outside.get(row.id);
+		if (!a || !b || !c || (a.skip === b.skip && b.skip === c.skip)) return row;
+		return { ...row, skip: pick(a.skip, b.skip, c.skip)?.value };
+	}) });
+	mine = align(mine);
+	theirs = align(theirs);
+	base = align(base);
 	const { was, here, there, groups, overlaps, canvas, fonts, arrange } = compareDecks(base, mine, theirs);
 	if (canvas || fonts || groups.some(overlaps)) return null;
 	const contents = new Map<string, SegmentJson>();

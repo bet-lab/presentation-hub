@@ -7,7 +7,7 @@ import { refused, responseHeaders } from './write-request.server.ts';
 function visibleReport(report: ScheduledReport | null) {
 	if (!report) return null;
 	const { state, stage, problem, retry, experiment } = report;
-	return { state, stage, problem, retry, experiment, finalTheme: report.finalTheme };
+	return { state, stage, problem, retry, experiment, finalTheme: report.finalTheme, checks: report.checks };
 }
 
 /** 정리 담당이 고른 상대 식별자만 받는다. 경로 탈출, 빈 조각, 기기 주소나 원문 메시지는 버린다. */
@@ -28,6 +28,7 @@ export type SyncStatusPorts = {
 	localOrigin?: string;
 	/** 동기화를 시작하려는 요청이면 참을 받아 라이브를 새로 대조한다. 상태만 읽을 때는 방금 확인한 값을 쓸 수 있다. */
 	writeBlocked: (starting: boolean) => boolean | Promise<boolean>;
+	pending?: () => Promise<boolean | undefined>;
 	cleanup?: () => readonly CleanupEntry[] | Promise<readonly CleanupEntry[]>;
 };
 
@@ -94,11 +95,15 @@ export function createSyncStatus(schedule: SyncSchedule, ports: SyncStatusPorts)
 			accepted = await submitting;
 		}
 		const [writeBlocked, cleanup] = await Promise.all([blocked(post), history(ports.cleanup)]);
+		const pending = await ports.pending?.().catch(() => null);
+		// HEAD를 잃었으면 최근의 쓰기 허가도 다시 본다. 설치 점검과 정리 기록은 계속 쓸 수 있다.
+		const restricted = writeBlocked || (pending === null && await blocked(true));
 		const state = schedule.read();
-		const report = state && visibleReport(state.report);
-		const sync = state && { report, running: state.running, lastSyncedAt: state.lastSyncedAt };
-		const paused = !accepted || writeBlocked || report?.retry === 'land' || report?.retry === 'recover';
+		// 새 칸을 모르는 탭도 보내지 않은 저장에 앞 회차의 성공을 표시하지 않게 한다.
+		const report = state && visibleReport(pending === null || (pending && state.report?.state === 'synced') ? null : state.report);
+		const sync = state && { report, pending, running: state.running, lastSyncedAt: state.lastSyncedAt };
+		const paused = !accepted || restricted || report?.retry === 'land' || report?.retry === 'recover';
 		const status = post && sync && paused ? 409 : 200;
-		return Response.json({ sync, writeBlocked, cleanup }, { status, headers: responseHeaders() });
+		return Response.json({ sync, writeBlocked: restricted, cleanup }, { status, headers: responseHeaders() });
 	};
 }

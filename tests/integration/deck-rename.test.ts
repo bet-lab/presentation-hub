@@ -380,7 +380,7 @@ it('새 열쇠를 저장하고 복제·이름 변경·최종본 복원 뒤에도
 
 it('지원하지 않는 원본은 태그가 맞아도 덮어쓰거나 이름을 바꾸지 않는다', async () => {
 	const f = await open();
-	const text = format({ ...f.deck, segments: [{ ...f.deck.segments[0], skip: true }] });
+	const text = format({ ...f.deck, segments: [{ ...f.deck.segments[0], futureSlide: true }] });
 	const other = { ...f.deck, id: 'other' };
 	await f.restart({ [deckFile]: text, [fileOf('other')]: format(other) });
 	const head = await f.head();
@@ -388,11 +388,22 @@ it('지원하지 않는 원본은 태그가 맞아도 덮어쓰거나 이름을 
 		to: { id: 'other', etag: await f.tag(fileOf('other')) }, count: 1, undo: false,
 		from: f.deck, deck: { ...other, title: '바뀜' }
 	}, { 'if-match': await f.tag() }), { id: 'talk', move: true });
-	expect(await f.answer(moved)).toMatchObject({ status: 422, body: { issues: [{ deck: 'from', path: '/segments/0/skip' }] } });
+	expect(await f.answer(moved)).toMatchObject({ status: 422, body: { issues: [{ deck: 'from', path: '/segments/0/futureSlide' }] } });
 	const saved = await f.answer(await f.decks('PUT', 'talk', format(f.deck), { 'if-match': await f.tag() }));
-	expect(saved).toMatchObject({ status: 422, body: { issues: [{ path: '/segments/0/skip', message: expect.stringContaining('업데이트') }] } });
+	expect(saved).toMatchObject({ status: 422, body: { issues: [{ path: '/segments/0/futureSlide', message: expect.stringContaining('업데이트') }] } });
 	expect((await f.rename('talk', 'later')).status).toBe(422);
 	expect(await f.head()).toBe(head);
 	expect(await f.git('show', 'HEAD:' + deckFile)).toBe(text);
+	await f.clean();
+});
+
+it('발표에서 제외한 장을 저장·복제·이름 변경할 때 원본의 노트와 표시가 남는다', async () => {
+	const f = await open();
+	const first = { ...f.deck.segments[0], skip: true, notes: '보관하는 노트' };
+	const next = { ...f.deck, segments: [first, ...f.deck.segments.slice(1)] };
+	await f.save(next);
+	expect((await f.create('copy', { from: 'talk', etag: await f.tag() })).status).toBe(201);
+	expect((await f.rename('talk', 'later')).status).toBe(204);
+	for (const id of ['copy', 'later']) expect(JSON.parse(await f.git('show', 'HEAD:' + fileOf(id))).segments).toEqual(next.segments);
 	await f.clean();
 });

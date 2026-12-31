@@ -2,7 +2,7 @@
 import type { DeckIssueJson, JsonObject, JsonValue } from './deck.values.ts';
 
 export type CheckDeckId = (id: string) => DeckIssueJson | null;
-export type OpenDeckJson = { ok: true; deck: DeckJson; warnings: DeckIssueJson[] } | { ok: false; errors: DeckIssueJson[] };
+export type OpenDeckJson = { ok: true; deck: DeckJson; warnings: DeckIssueJson[]; sourceIndices?: number[]; sourceStops?: number[] } | { ok: false; errors: DeckIssueJson[] };
 export type DeckReader = {
 	deckIdIssue: CheckDeckId;
 	openDeckText: (source: { id: string; text: string }) => OpenDeckJson;
@@ -83,7 +83,7 @@ export type AdjustJson = {
 	swap?: true;
 };
 
-/** 구간의 모습. 버전마다 다른 것이고, 구간의 id·part·section은 버전이 함께 쓴다 */
+/** 구간의 모습. 버전마다 다른 것이고, 구간의 id·part·section·skip은 버전이 함께 쓴다 */
 export type LookJson = {
 	/** 장면 id. `<장면>@<커밋>` 은 그 커밋의 장면 코드로 그린다는 뜻이다 */
 	scene: string;
@@ -117,7 +117,7 @@ export type TakeJson = UsedTakeJson | KeptTakeJson;
  * takes 는 둘 이상이고 그 가운데 하나만 쓴다. part 가 있는 구간에는 두지 않는다.
  * take 는 takes 가 없는 구간이 쓰는 버전의 id 다. 적지 않으면 구간의 id 가 곧 그 id 다
  */
-export type SegmentJson = LookJson & { id: string; part?: string; section?: string; take?: string; takes?: TakeJson[] };
+export type SegmentJson = LookJson & { id: string; part?: string; section?: string; skip?: true; take?: string; takes?: TakeJson[] };
 
 /** 덱 파일 하나(decks/<id>/deck.json). 지금 판이다 */
 export type DeckJson = {

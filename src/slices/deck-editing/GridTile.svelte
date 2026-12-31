@@ -31,13 +31,15 @@
 		get disabled() { return !view.writable; }
 	});
 	const selected = $derived(view.target?.segment === row.id);
+	/** 하나만 골랐으면 그림의 테두리로 충분하다. 바탕까지 깔면 그 칸의 글만 안으로 들여 쓴 것처럼 보인다 */
+	const tinted = $derived(chosen && view.chosen.length > 1);
 	const takes = $derived(row.segment.takes?.length ?? 0);
 	const facts = $derived(row.missing ? '컴포넌트 없음' :
 		[row.segment.beats.length > 0 && `장면 ${row.segment.beats.length + 1}개`, takes > 0 && `버전 ${takes}개`].filter(Boolean).join(' · '));
 </script>
 
 <li class="min-w-0" data-segment-index={row.index} data-drop={side} class:moving>
-	<button type="button" class="tile" class:chosen class:current={selected} class:cursor-grab={view.writable} data-segment-id={row.id}
+	<button type="button" class="tile" class:tinted class:current={selected} class:cursor-grab={view.writable} data-segment-id={row.id}
 		tabindex={stop ? 0 : -1} aria-current={selected ? 'true' : undefined} aria-pressed={chosen} aria-describedby={instruction} title={row.title + ' · ' + row.scene}
 		onclick={(event) => pick(event, row)} ondblclick={(event) => open(event, row)} onkeydown={(event) => onkey(event, row)}
 		onmousedown={(event) => { if (event.shiftKey) event.preventDefault(); }} {@attach view.writable ? drag.attach : undefined}>
@@ -47,7 +49,12 @@
 			<span class="truncate font-medium">{row.title}</span>
 		</span>
 		{#if excerpt}<span class="truncate text-2xs text-muted-foreground" data-excerpt>{excerpt.place} · <MarkedText parts={excerpt.parts} /></span>{/if}
-		{#if facts}<span class={['truncate text-2xs', row.missing ? 'text-warning' : 'text-muted-foreground']}>{facts}</span>{/if}
+		{#if row.segment.skip || facts}
+			<span class="flex min-w-0 gap-1.5 text-2xs text-muted-foreground">
+				{#if row.segment.skip}<span class="shrink-0 font-medium">제외</span>{/if}
+				{#if facts}<span class={['truncate', row.missing && 'text-warning']}>{facts}</span>{/if}
+			</span>
+		{/if}
 	</button>
 </li>
 
@@ -67,7 +74,9 @@
 	}
 	.tile > :global([data-picture]) { margin-bottom: 0.125rem; }
 	@media (hover: hover) { .tile:hover { background: var(--accent); } }
-	.tile.chosen { background: color-mix(in oklab, var(--selected) 14%, var(--background)); }
-	.tile.current > :global([data-picture]) { outline: 2px solid var(--selected); outline-offset: 1px; }
+	.tile.tinted { background: color-mix(in oklab, var(--selected) 14%, var(--background)); }
+	/* 그림이 칸을 채워 안쪽에 그은 outline은 반쯤 가린다. 칸의 테두리에 색을 입히고 그림 위에 한 줄을 더 긋는다. */
+	.tile.current > :global([data-picture]) { border-color: var(--selected); }
+	.tile.current > :global([data-picture])::after { content: ''; position: absolute; inset: 0; border: 1px solid var(--selected); }
 	.tile:focus-visible { outline: 2px solid var(--ring); outline-offset: -1px; }
 </style>

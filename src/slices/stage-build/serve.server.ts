@@ -357,3 +357,5 @@ export async function serveGenerationFile(cacheDir: string, generation: string, 
 		return notFound();
 	}
 }
+
+export const NO_SLIDES_TO_EXPORT = '모든 슬라이드가 제외되어 내보낼 수 없습니다.';

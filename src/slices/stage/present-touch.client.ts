@@ -4,7 +4,7 @@
  */
 import type { DeckPlayer } from './deck-player.client.ts';
 
-const CONTROLS = 'button, a[href], input, select, textarea, label, summary, video[controls], audio[controls], [contenteditable], [role="button"], [role="link"], [role="slider"], .ph-request-dock, .ph-pointing';
+const CONTROLS = 'button, a[href], input, select, textarea, label, summary, video[controls], audio[controls], [contenteditable], [role="button"], [role="link"], [role="slider"], .ph-request-dock, .ph-pointing, .ph-zoom-pick';
 const TAP_RADIUS = 12;
 const TAP_MS = 500;
 const SWIPE_DISTANCE = 40;
@@ -14,6 +14,8 @@ export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next'
 	middle(): void;
 	/** 무대가 쓰는 폭(px). 옆에 탭이 열려 있으면 화면보다 좁다 */
 	width(): number;
+	/** 방금 뗀 손가락이 확대한 그림을 끌었다 */
+	dragged(): boolean;
 }): () => void {
 	let start: TouchEvent | null = null;
 	/** 여러 손가락이 닿거나 브라우저가 동작을 가져가면 남은 손가락도 무시한다. */
@@ -29,7 +31,7 @@ export function listenPresentTouch(doc: Document, decks: Pick<DeckPlayer, 'next'
 	const up = (event: TouchEvent): void => {
 		const first = start;
 		cancel();
-		if (!first || event.defaultPrevented || event.touches.length !== 0 || event.changedTouches.length !== 1) return;
+		if (!first || decks.dragged() || event.defaultPrevented || event.touches.length !== 0 || event.changedTouches.length !== 1) return;
 		const from = first.touches[0];
 		const to = event.changedTouches[0];
 		if (from.identifier !== to.identifier) return;

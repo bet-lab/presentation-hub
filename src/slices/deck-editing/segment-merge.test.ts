@@ -212,3 +212,13 @@ describe('버전을 슬라이드로 꺼내기', () => {
 		expect(t.view.deck.segments).toEqual(segments);
 	});
 });
+
+it('제외한 장부터 합쳐도 포함한 장을 발표하고 모두 제외했으면 제외를 유지한다', () => {
+	for (const skipped of [false, true]) {
+		const t = setup(['a', 'b'], { segments: [slide('a', { skip: true }), slide('b', skipped ? { skip: true } : {})] });
+		mergeSelection(t.part);
+		t.answer();
+		expect(ids(t.view)).toEqual([skipped ? 'a' : 'b']);
+		expect(!!t.view.deck.segments[0].skip).toBe(skipped);
+	}
+});

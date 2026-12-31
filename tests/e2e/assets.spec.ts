@@ -178,6 +178,22 @@ test('내용이 비어도 참고를 안내하고, 휴대폰에서 가로로 넘�
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 	await page.getByRole('link', { name: '참고 보기' }).click();
 	await expect(page).toHaveURL(hub.url + '/library');
+
+	// 읽기 전용이면 글은 첫 줄에, 단추 둘은 다음 줄에 모이고 두 줄 모두 양 끝에 맞는다
+	await page.route('**/api/library', async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...await response.json(), writable: false } });
+	});
+	await page.goto(hub.url + '/assets');
+	const lock = page.getByRole('status').filter({ hasText: '읽기 전용' }).first();
+	await expect(lock).toBeVisible(READ);
+	const box = async (at: Locator) => { const found = await at.boundingBox(); if (!found) throw new Error('자리가 없다'); return { ...found, right: found.x + found.width, middle: found.y + found.height / 2 }; };
+	const [every, count, locked, upload, take] = await Promise.all([button(page, '전체'), page.getByText('애셋 0개').filter({ visible: true }), lock, button(page, '파일 올리기').first(), button(page, '참고에서 가져오기').first()].map(box));
+	for (const one of [count, locked]) expect(one.middle).toBeCloseTo(every.middle, 0);
+	expect(take.y).toBe(upload.y);
+	expect(upload.y).toBeGreaterThan(every.y);
+	expect(upload.x).toBeCloseTo(every.x, 0);
+	expect(take.right).toBeCloseTo(locked.right, 0);
 });
 
 /** 손가락 화면에서 링크와 단추가 실제로 눌리는 자리. touch-target이 넓힌 만큼을 더한다. */

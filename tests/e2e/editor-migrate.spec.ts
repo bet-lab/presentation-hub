@@ -5,6 +5,7 @@ import { bake, ready } from '../helpers/baked-deck.ts';
 import { experiment } from '../helpers/library-e2e.ts';
 import { deckMenuItem } from '../helpers/deck-menu.ts';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
+import { pixelChange } from '../helpers/png.ts';
 
 test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 10_000 });
 test.setTimeout(180_000);
@@ -26,6 +27,8 @@ function prepare(deck: DeckJson) {
 const one = (page: Page) => button(page, '새 판으로 옮기기');
 const all = (page: Page) => button(page, '이전 판 2장 모두 옮기기');
 const picture = (page: Page) => stage(page).screenshot({ animations: 'disabled' });
+/** 줄여 그린 무대는 다시 열 때마다 글자의 가장자리가 한두 단계 달리 합성된다. 그만큼만 봐주고 모양이나 자리가 달라진 것은 잡는다 */
+const same = (a: Buffer, b: Buffer) => expect(pixelChange(a, b).channel).toBeLessThanOrEqual(4);
 
 test('한 장만 옮기고 되돌리면 원문이 돌아온다. 새 판과 쓰지 않는 버전은 건드리지 않는다', async ({ page, controls }) => {
 	const original = await controls.open((deck) => {
@@ -103,9 +106,9 @@ test('내보내기에서 해당 장을 열고 모두 옮겨도 두 그림이 같
 		if (!changed) return;
 		expect(deck.segments[0]).toMatchObject({ sceneVersion: 4, props: { legendPlace: 'top', showValues: false } });
 		expect(deck.segments[1]).toMatchObject({ sceneVersion: 2, props: { fit: 'fill' } });
-		expect((await picture(tab)).equals(before)).toBe(true);
+		same(await picture(tab), before);
 		await select(tab, 'image');
-		expect((await picture(tab)).equals(second)).toBe(true);
+		same(await picture(tab), second);
 		for (const mode of ['inline', 'folder'] as const) {
 			const file = await bake(join(dirname(controls.repo.root), mode), 'demo', mode, controls.repo.root);
 			await tab.goto(file.url);

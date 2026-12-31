@@ -1,0 +1,63 @@
+import { expect, it } from 'vitest';
+import { mergeDecks } from './deck-merge.client.ts';
+import type { DeckJson, SegmentJson } from './format.wire.ts';
+import { ALL_SKIPPED, forOutput, outputDeck, previewDeckFor } from './output.client.ts';
+import { deckReferences } from './segment-reference.client.ts';
+
+const segment = (id: string): SegmentJson => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title: id }, beats: [] });
+const abc: DeckJson = {
+	v: 1, id: 'talk', title: '발표', theme: 'default', canvas: { w: 1280, h: 720 },
+	segments: [segment('a'), { ...segment('b'), skip: true, notes: '보관할 노트', beats: [{ at: 0.5 }, { at: 1 }] }, segment('c')]
+};
+
+it('발표 번호와 주소는 원본 id와 멈춤으로 맞추고 파일 위치는 원본 번호다', () => {
+	const opened = forOutput({ ok: true, deck: abc, warnings: [
+		{ rule: 'missing', path: '/segments/1/scene', message: '보관할 장' },
+		{ rule: 'missing', path: '/segments/2/scene', message: '마지막 장' }
+	] });
+	expect(opened).toMatchObject({ ok: true, sourceIndices: [0, 2], sourceStops: [0, 4], warnings: [{ path: '/segments/1/scene', message: '마지막 장' }] });
+	const ref = deckReferences(opened, { scenes: [] }, { page: '/edit' });
+	expect(ref?.slides[1]).toMatchObject({ line: expect.stringContaining('segments[2]'), edit: '/edit?segment=c' });
+	expect(JSON.stringify(opened)).not.toContain('보관할');
+	expect(abc.segments[1].notes).toBe('보관할 노트');
+});
+
+it('빠진 조각 뒤에는 다른 장을 사이에 뒀어도 이어 가지 않고 이후 조각끼리만 잇는다', () => {
+	const part = { ...segment('a'), part: 'group' };
+	const next = { ...part, id: 'c', enter: { kind: 'continue' } };
+	const deck = { ...abc, segments: [part, { ...abc.segments[1], part: 'group' }, segment('other'), next, { ...next, id: 'd' }] };
+	const { segments } = outputDeck(deck);
+	expect(segments[2].part).not.toBe(part.part);
+	expect(segments[2].enter).toBeUndefined();
+	expect(segments[3]).toMatchObject({ part: segments[2].part, enter: next.enter });
+	expect(next.enter).toEqual({ kind: 'continue' });
+});
+
+it('빠진 장의 구역·묶음·이동 주소를 내보내지 않고 한 장 미리보기만 허용한다', () => {
+	const deck = {
+		...abc, sections: [{ id: 'private', name: '비공개' }], runs: [{ id: 'run', name: '비공개', segments: ['b'] }],
+		segments: [{ ...segment('a'), links: [{ at: '/title', text: 'a', to: { segment: 'b' } }] }, { ...abc.segments[1], section: 'private' }]
+	};
+	expect(outputDeck(deck)).toEqual({ ...abc, segments: [{ ...segment('a'), links: [{ at: '/title', text: 'a' }] }] });
+	expect(previewDeckFor(deck, 'b').segments.map(({ id }) => id)).toEqual(['b']);
+	expect(forOutput({ ok: true, deck: { ...abc, segments: [abc.segments[1]] }, warnings: [] }))
+		.toMatchObject({ ok: false, errors: [{ message: ALL_SKIPPED }] });
+});
+
+it('한쪽이 제외하고 다른 쪽이 같은 장의 노트를 바꾸면 둘 다 합친다', () => {
+	const before = structuredClone(abc);
+	delete before.segments[1].skip;
+	const changed = structuredClone(before);
+	changed.segments[1].notes = '고친 노트';
+	for (const merged of [mergeDecks(before, abc, changed), mergeDecks(before, changed, abc)]) {
+		expect(merged?.segments[1]).toMatchObject({ skip: true, notes: '고친 노트' });
+	}
+});
+
+it('제외 때문에 첫 장이 된 모핑만 풀고 제외한 장의 한 장 미리보기는 쪽 번호를 끈다', () => {
+	const morph = { ...segment('c'), enter: { kind: 'morph' } };
+	const deck = { ...abc, pageFrame: true, segments: [abc.segments[1], morph] };
+	expect.soft(outputDeck(deck).segments[0].enter).toBeUndefined();
+	expect(previewDeckFor(deck, 'b')).toMatchObject({ pageFrame: true, segments: [{ skip: true }] });
+	expect(outputDeck({ ...deck, segments: [morph, abc.segments[1]] }).segments[0].enter).toEqual(morph.enter);
+});

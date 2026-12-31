@@ -53,3 +53,11 @@ it('덱의 판을 찾지 못했거나 맨 위가 지운 판이면 열지 않는�
 		expect(await open({ [TRIAL]: reply, [url]: stops() })).toBeNull();
 	}
 });
+
+it('제외한 장의 그림을 다른 장으로 대신하지 않고 뒤에 남은 장의 멈춤점을 찾는다', async () => {
+	const live = await open({ [LIVE]: history(), '/hub/decks/talk/stops?at=c1': Response.json({
+		generation: 'gen', dropped: [], sourceStops: [0, 1, 2, 4, 5]
+	}) }, null);
+	expect(live?.address(side('b', 3, 1), 0)).toBeNull();
+	expect(live?.address(side('c', 4, 2), 1)).toContain('/thumbnails/4?');
+});

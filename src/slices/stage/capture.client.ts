@@ -38,8 +38,8 @@ export type DeckWatch = {
 	opened(): void;
 	/** 발표 화면만 첫 그림에서 안내한다. 캡처와 편집기에는 그리지 않는다. */
 	missingScenes?(slides: { number: number; scene: string }[]): void;
-	/** 새 이동을 시작했다(앞 이동의 일은 그만뒀다) */
-	began(move: number): void;
+	/** 새 이동을 시작했다(앞 이동의 일은 그만뒀다). again 은 숨었던 문서가 다시 보여 같은 자리를 다시 그리는 것이다 */
+	began(move: number, again: boolean): void;
 	/** 그 이동이 화면을 두었다(지금 구간까지 프레임 하나를 다 그렸다). 이동마다 많아야 한 번이다 */
 	placed(move: number): void;
 	/** 청중이 보는 자리가 바뀌었다: 가는 자리의 그림이 나오기 시작했다(닿기 전이다) */

@@ -9,6 +9,7 @@ import { isReopened, type EditJson, type SpotJson } from './slide-request.wire.t
 
 /** 목록에 보일 것 */
 export type ListView = RowsView & {
+	readonly onlyShown?: boolean;
 	/** 허브에 보내고 답을 기다리는 요청 */
 	readonly sending: readonly { readonly spot: SpotJson; readonly text: string }[];
 	/** 지금 보는 슬라이드. 덱을 아직 열지 않았으면 null 이다 */
@@ -334,7 +335,8 @@ export function createRequestTab(doc: Document, o: {
 		});
 		for (const [id, edit] of editing) edit.update(view.rows.find((row) => row.id === id) ?? null);
 		const lost = [...editing.values()].map((edit) => edit.row()).filter(({ id }) => !view.rows.some((row) => row.id === id));
-		const rows = [...view.rows, ...lost].toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
+		const visible = !view.onlyShown ? view.rows : view.rows.filter((row) => row.segment === null || view.slideOf(row.segment) !== null);
+		const rows = [...visible, ...lost].toSorted((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id));
 		const groups = new Map<string, Group>();
 		const slideOf = ({ segment }: Pick<RequestRow, 'segment'>): number | null => segment === null ? null : view.slideOf(segment);
 		const into = (slide: number | null): Group => {
@@ -348,7 +350,7 @@ export function createRequestTab(doc: Document, o: {
 		// 고치는 줄은 다른 슬라이드를 보고 있어도 남긴다. 사라지면 치던 글이 덱의 키가 된다
 		for (const row of rows) if (all || isHere(slideOf(row)) || editing.has(row.id)) into(slideOf(row)).rows.push(row);
 		for (const { spot } of sending) if (all || isHere(spot.slide)) into(spot.slide);
-		const alive = view.rows.filter(({ state }) => state !== 'removed' && state !== 'restoring');
+		const alive = visible.filter(({ state }) => state !== 'removed' && state !== 'restoring');
 		mine.textContent = `이 슬라이드 ${alive.filter((row) => isHere(slideOf(row))).length + sending.filter(({ spot }) => isHere(spot.slide)).length}`;
 		every.textContent = `전체 ${alive.length + sending.length}`;
 		mine.setAttribute('aria-pressed', String(!all));

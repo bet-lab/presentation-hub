@@ -1,5 +1,5 @@
 /** 같은 슬라이드에서 실패한 자리는 묶고 편집기는 그중 첫 장면으로 연다. numbers는 덱 전체에서 1부터 센다. */
-export function stopPlaces(segments: readonly string[], numbers: ReadonlySet<number>) {
+export function stopPlaces(segments: readonly string[], numbers: ReadonlySet<number>, sourceIndices?: readonly number[]) {
 	const places: { segment: string; beat: number; label: string }[] = [];
 	let slide = 0;
 	for (let start = 0; start < segments.length;) {
@@ -10,11 +10,12 @@ export function stopPlaces(segments: readonly string[], numbers: ReadonlySet<num
 			if (numbers.has(end + 1)) scenes.push(end - start + 1);
 			end++;
 		}
-		slide++;
 		if (scenes.length) {
+			const number = (sourceIndices?.[slide] ?? slide) + 1;
 			const detail = end - start === 1 ? '' : '의 ' + scenes.join('·') + '번째 장면';
-			places.push({ segment, beat: scenes[0] - 1, label: slide + '번 슬라이드' + detail });
+			places.push({ segment, beat: scenes[0] - 1, label: number + '번 슬라이드' + detail });
 		}
+		slide++;
 		start = end;
 	}
 	return places;

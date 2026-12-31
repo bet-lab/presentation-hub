@@ -1,5 +1,5 @@
 import type { Command } from './command.model.ts';
-import type { ClockWaiting, DeckInput, DeckScreen, Elapsed, RestartId, Revision, SceneTime, SeenSpot, SessionToken, StopIndex, WindowId } from './session.values.ts';
+import type { ClockWaiting, DeckInput, DeckScreen, Elapsed, RestartId, Revision, SceneTime, SeenSpot, SessionToken, StopIndex, WindowId, ZoomArea, ZoomTurn } from './session.values.ts';
 
 /** 발표 화면을 검게 가려 두었다 */
 export class CoveredBlack {
@@ -47,7 +47,8 @@ export class Unseen {
 }
 
 /**
- * 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. at 은 청중이 보는 자리다. cover 는 화면을 가렸을 때만 있다
+ * 발표 화면이 정본으로 가진 상태. 발표자 보기는 받은 값을 그대로 그린다. at 은 청중이 보는 자리다. cover 는 화면을 가렸을 때만, zoom 은 확대했을 때만 있다. turn 은
+ * 확대의 차례이고, 그것을 모르는 발표 화면이면 null 이다
  */
 export class PresenterState {
 	declare private readonly nominal: void;
@@ -63,7 +64,11 @@ export class PresenterState {
 		readonly unseen: Unseen | null = null,
 		readonly spot: SeenSpot | null = null,
 		readonly screen: DeckScreen | null = null,
-		readonly media: MediaUnread | null = null
+		readonly media: MediaUnread | null = null,
+		readonly zoom: ZoomArea | null = null,
+		readonly turn: ZoomTurn | null = null,
+		/** 발표를 다시 열 때 쓸 파일의 정지 자리. 이 값을 보내지 않는 옛 화면만 null이다. */
+		readonly sourceAt: StopIndex | null = null
 	) {}
 }
 

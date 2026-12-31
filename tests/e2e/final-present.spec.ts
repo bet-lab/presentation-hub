@@ -43,7 +43,9 @@ test('덱을 지운 뒤에도 최종본 주소로 발표하고, 발표자 보기
 	test.setTimeout(240_000);
 	await site.start(120_000, { bake: true });
 	const { url } = site;
-	const created = await send(url, 'POST', '/api/decks/talk', { deck }, { 'if-none-match': '*' });
+	const hidden = { ...deck.segments[0], skip: true, id: 'excluded-cover', props: { title: 'PRIVATE-COVER' }, notes: 'PRIVATE-NOTES' };
+	const raw = { ...deck, segments: [hidden, ...deck.segments] };
+	const created = await send(url, 'POST', '/api/decks/talk', { deck: raw }, { 'if-none-match': '*' });
 	expect(created.status, JSON.stringify(created.body)).toBe(201);
 	let kept = { status: 202, body: { final: { id: '', stops: 0 } } };
 	await expect.poll(async () => {
@@ -52,6 +54,12 @@ test('덱을 지운 뒤에도 최종본 주소로 발표하고, 발표자 보기
 	}, { timeout: 120_000, intervals: [500] }).toBe(201);
 	const { final } = kept.body;
 	expect(final.stops).toBe(3);
+	const html = await (await fetch(url + '/finals/' + final.id)).text();
+	const offline = await (await fetch(url + '/decks/talk/offline')).text();
+	for (const file of [html, offline]) {
+		expect(file.includes(TITLES[0])).toBe(true);
+		for (const value of [hidden.id, hidden.notes, hidden.props.title]) expect(file.includes(value), value).toBe(false);
+	}
 	expect((await send(url, 'DELETE', '/api/decks/talk', null, { 'if-match': created.etag })).status).toBe(200);
 	expect((await fetch(url + '/decks/talk/present')).status).toBe(404);
 

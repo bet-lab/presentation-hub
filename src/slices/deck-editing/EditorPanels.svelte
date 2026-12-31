@@ -126,7 +126,7 @@
 	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class={['bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2', { phone: small }]}>
 		<h2 class="mr-auto min-w-0 text-sm font-semibold" aria-label={title} {title}>
 			{#if view?.writable && !view.peek}
-				<button type="button" class="flex max-w-full items-center gap-2 rounded-md px-1 py-1 hover:bg-muted hover:text-selected"
+				<button type="button" class="-ml-1 flex max-w-[calc(100%+var(--spacing))] items-center gap-2 rounded-md px-1 py-1 hover:bg-muted hover:text-selected"
 					aria-label={title + ' · 덱 제목 변경'} title="덱 제목 변경" disabled={pinActive} onclick={rename}>
 					<span class="truncate">{title}</span><Pencil class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
 				</button>

@@ -15,8 +15,11 @@ export function experimentName(name: string): boolean {
 	return typeof name === 'string' && name !== 'main' && name.length <= 64 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name);
 }
 
+/** Git이 추적 브랜치의 자리로 쓸 수 있는 원격 이름만 받는다. */
+export const remoteName = (remote: string | null): remote is string => /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(remote ?? '');
+
 export async function bindSync({ live, remote }: SyncTarget): Promise<SyncSite> {
-	if (live.branch !== 'main' || !remote || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(remote)) {
+	if (live.branch !== 'main' || !remoteName(remote)) {
 		throw new Error('동기화 대상을 확인할 수 없습니다.');
 	}
 	return { ...await bindCheckout(live), remote, prefix: 'refs/remotes/' + remote + '/' };

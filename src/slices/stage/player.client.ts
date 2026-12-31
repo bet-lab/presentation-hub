@@ -47,6 +47,7 @@ import {
 	type BootScenes,
 	type PlayerReplyJson
 } from './message.wire.ts';
+import type { ZoomRegion } from './canvas.values.ts';
 import { bakedMediaResolver, derivedMediaResolver, unsavedMediaResolver, type MediaResolver } from './media.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
@@ -240,6 +241,14 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 	/** 창에서 요청 탭이 차지한 자리. 무대는 남은 자리의 가운데에 선다 */
 	let taken: Room = { right: 0, bottom: 0 };
+	/** 발표 화면이 확대해 보는 영역 */
+	let zoom: ZoomRegion | null = null;
+	const view = {
+		get innerWidth() { return Math.max(1, o.win.innerWidth - taken.right); },
+		get innerHeight() { return Math.max(1, o.win.innerHeight - taken.bottom); },
+		get devicePixelRatio() { return o.win.devicePixelRatio; },
+		get zoom() { return zoom; }
+	};
 	// 모드마다 다른 행동(시작, 해시, 키, 오류 화면). 덱 길이 알리는 일을 먼저 받고 캡처 창구에 넘긴다
 	const page = createDeckDocument({
 		root: o.root,
@@ -266,7 +275,16 @@ export function createPlayer(o: PlayerOptions): Player {
 			slide: (segment) => decks.slide(segment),
 			standing: () => decks.standing(),
 			cover: (on) => decks.cover(on),
-			halt: () => decks.halt()
+			halt: () => decks.halt(),
+			pause: (on) => decks.pause(on),
+			canvas: () => decks.canvas()
+		},
+		zoom: {
+			view,
+			show: (region) => {
+				zoom = region;
+				decks.fit();
+			}
 		},
 		room: (next) => {
 			if (next.right === taken.right && next.bottom === taken.bottom) return;
@@ -281,11 +299,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	const decks: DeckPlayer = createDeckPlayer({
 		timing,
 		root: o.root,
-		view: {
-			get innerWidth() { return Math.max(1, o.win.innerWidth - taken.right); },
-			get innerHeight() { return Math.max(1, o.win.innerHeight - taken.bottom); },
-			get devicePixelRatio() { return o.win.devicePixelRatio; }
-		},
+		view,
 		resolver: unsaved?.resolve ?? o.resolver,
 		importChunk: (url) => o.importChunk(url),
 		styleLoaded: (link) => o.styleLoaded(link),

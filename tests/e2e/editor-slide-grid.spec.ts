@@ -64,6 +64,16 @@ async function hold(page: Page, source: string, target: string, side: 'before' |
 	await expect(panel(page).locator('[data-drop]')).toHaveCount(1);
 }
 
+/** 끄는 동안 따라오는 이름표가 놓을 자리의 선에 닿지 않고 창 안에 있다 */
+async function clearOfLine(page: Page, target: string, side: 'before' | 'after') {
+	const tag = await page.locator('[data-grid-tag]').boundingBox(), to = await cell(page, target).boundingBox();
+	if (!tag || !to) throw new Error('이름표가 없다');
+	const line = side === 'before' ? to.x - 4 : to.x + to.width + 4;
+	expect(Math.max(line - tag.x - tag.width, tag.x - line)).toBeGreaterThan(4);
+	expect(tag.x).toBeGreaterThanOrEqual(0);
+	expect(tag.x + tag.width).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+}
+
 test.describe('떨어진 여러 장', () => {
 	test.use({ more: { decks: [letters, twins] } });
 	const moved = ['a', 'c', 'e', 'b', 'd'];
@@ -73,13 +83,19 @@ test.describe('떨어진 여러 장', () => {
 		await spread(page);
 		await inGrid(page, names(letters));
 		await expect(tile(page, 'b')).toContainText('장면 2개');
+		// 지금 슬라이드든 아니든 번호가 그림의 왼쪽 끝에서 시작한다
+		for (const id of ['a', 'b']) {
+			const [picture, number] = [await tile(page, id).locator('[data-picture]').boundingBox(), await tile(page, id).locator('.tabular-nums').first().boundingBox()];
+			expect(number?.x, id).toBeCloseTo(picture?.x ?? 0, 0);
+		}
 		await tile(page, 'b').click();
 		await tile(page, 'd').click({ modifiers: ['ControlOrMeta'] });
 		await picked(page, ['b', 'd']);
 		await expect(status(page)).toHaveText('2장 선택');
 
 		await hold(page, 'd', 'e', 'after');
-		await expect(status(page)).toHaveText('슬라이드 2장맨 뒤, 5번 다음에 놓습니다.');
+		await expect(status(page)).toHaveText('슬라이드 2장을 5번 다음 맨 뒤에 놓습니다.');
+		await clearOfLine(page, 'e', 'after');
 		await page.keyboard.press('Escape');
 		await page.mouse.up();
 		await inGrid(page, names(letters));
@@ -143,7 +159,7 @@ test.describe('떨어진 여러 장', () => {
 		await page.keyboard.press('Tab');
 		await expect(button(panel(page), '선택 해제')).toBeFocused();
 		await page.keyboard.press('Tab');
-		await expect(button(panel(page), '슬라이드 앞으로 이동')).toBeFocused();
+		await expect(button(panel(page), '앞으로 옮기기')).toBeFocused();
 		await page.keyboard.press('Enter');
 		await inGrid(page, ['a', 'c', 'b', 'd', 'e']);
 		// 목록의 단축키도 격자에서 그대로 듣는다
@@ -184,14 +200,14 @@ test.describe('떨어진 여러 장', () => {
 		await tile(page, 'a').click();
 		await search(page).fill('이');
 		await inGrid(page, ['a', 'e']);
-		await button(panel(page), '슬라이드 뒤로 이동').click();
+		await button(panel(page), '뒤로 옮기기').click();
 		await expect(cell(page, 'e')).toHaveAttribute('data-drop', 'after');
-		await expect(status(page)).toHaveText('1번 슬라이드맨 뒤, 5번 다음에 놓습니다.');
+		await expect(status(page)).toHaveText('1번 슬라이드를 5번 다음 맨 뒤에 놓습니다.');
 		await expect(button(page, '되돌리기')).toBeDisabled();
 		// 더 갈 자리가 없으면 놓기 단추가 초점을 받는다
 		await expect(button(panel(page), '놓기')).toBeFocused();
-		await button(panel(page), '슬라이드 앞으로 이동').click();
-		await expect(status(page)).toHaveText('1번 슬라이드4번과 5번 사이에 놓습니다. 4번은 검색에 가려져 있습니다.');
+		await button(panel(page), '앞으로 옮기기').click();
+		await expect(status(page)).toHaveText('1번 슬라이드를 4번과 5번 사이에 놓습니다. 4번은 검색에 가려져 있습니다.');
 		await button(panel(page), '취소').click();
 		await expect(places).toHaveCount(0);
 		await inGrid(page, ['a', 'e']);
@@ -213,7 +229,7 @@ test.describe('떨어진 여러 장', () => {
 		// 찾던 말을 바꾸거나 다른 칸을 누르면 놓지 않는다
 		await search(page).fill('이');
 		await tile(page, 'e').click();
-		await button(panel(page), '슬라이드 앞으로 이동').click();
+		await button(panel(page), '앞으로 옮기기').click();
 		await expect(places).toHaveCount(1);
 		await search(page).fill('');
 		await expect(places).toHaveCount(0);
@@ -221,7 +237,7 @@ test.describe('떨어진 여러 장', () => {
 	});
 
 	test('가려진 선택 때문에 갈 자리가 없으면 이동 단추가 꺼지고, 가려진 장은 삭제하지 않는다', async ({ page, site }) => {
-		const [back, on] = [button(panel(page), '슬라이드 앞으로 이동'), button(panel(page), '슬라이드 뒤로 이동')];
+		const [back, on] = [button(panel(page), '앞으로 옮기기'), button(panel(page), '뒤로 옮기기')];
 		await open(page, site, letters);
 		await spread(page);
 		await tile(page, 'e').click();
@@ -250,8 +266,8 @@ test.describe('떨어진 여러 장', () => {
 		await spread(page);
 		await tile(page, 'x1').click();
 		await search(page).fill('글');
-		await button(panel(page), '슬라이드 뒤로 이동').click();
-		await expect(status(page)).toHaveText('1번 슬라이드2번과 3번 사이에 놓습니다.');
+		await button(panel(page), '뒤로 옮기기').click();
+		await expect(status(page)).toHaveText('1번 슬라이드를 2번과 3번 사이에 놓습니다.');
 		await expect(button(panel(page), '놓기')).toBeFocused();
 		await expect(panel(page).locator('p.sr-only[role="status"]')).toContainText('놓기 단추를 누르면 옮깁니다.');
 		await page.keyboard.press('Enter');
@@ -351,7 +367,7 @@ test.describe('이어진 슬라이드', () => {
 		await spread(page);
 		await tile(page, 'a').click();
 		await tile(page, 'b').click({ modifiers: ['ControlOrMeta'] });
-		await button(panel(page), '슬라이드 뒤로 이동').click();
+		await button(panel(page), '뒤로 옮기기').click();
 		await expect(dialog(page)).toContainText('1번, 3번은 한 장면을 이어서');
 		await expect(dialog(page)).toContainText('함께 옮기면 1~4번이 모두 움직입니다');
 		await button(dialog(page), '함께 옮기기').click();
@@ -417,7 +433,7 @@ test.describe('다른 곳에서 바뀐 연결', () => {
 		await spread(page);
 		await tile(page, 'a').click();
 		await tile(page, 'b').click({ modifiers: ['ControlOrMeta'] });
-		await button(panel(page), '슬라이드 뒤로 이동').click();
+		await button(panel(page), '뒤로 옮기기').click();
 		await expect(ask).toContainText('함께 옮기면 1~4번이 모두 움직입니다');
 		const now = await page.request.get(api);
 		const theirs = await now.json() as DeckJson;
@@ -563,11 +579,11 @@ test.describe('손가락 화면', () => {
 		await picked(page, ['b']);
 		await tile(page, 'd').tap();
 		await picked(page, ['b', 'd']);
-		for (const name of ['선택 해제', '전체 보기 닫기', '슬라이드 앞으로 이동', '슬라이드 뒤로 이동']) {
+		for (const name of ['선택 해제', '전체 보기 닫기', '앞으로 옮기기', '뒤로 옮기기']) {
 			const size = await button(panel(page), name).boundingBox();
 			expect(Math.min(size?.width ?? 0, size?.height ?? 0), name).toBeGreaterThanOrEqual(44);
 		}
-		await button(panel(page), '슬라이드 뒤로 이동').tap();
+		await button(panel(page), '뒤로 옮기기').tap();
 		await inGrid(page, ['a', 'c', 'e', 'b', 'd']);
 		await button(panel(page), '선택 해제').tap();
 
@@ -587,5 +603,20 @@ test.describe('손가락 화면', () => {
 		await expect(panel(page)).toHaveCount(0);
 		await expect(page.locator('[data-editor-stage]')).toBeInViewport();
 		await expect(row(page, 'e')).toHaveAttribute('aria-current', 'true');
+	});
+});
+
+test.describe('발표에서 제외한 장', () => {
+	const excluded = { ...letters, segments: letters.segments.map((row) => row.id === 'b' ? { ...row, skip: true as const } : row) };
+	test.use({ more: { decks: [excluded] } });
+	test('전체 보기에서 고르기 전과 뒤에 모두 제외 표시와 장면 수가 보인다', async ({ page, site }) => {
+		await open(page, site, excluded);
+		await spread(page);
+		const card = tile(page, 'b');
+		await expect(card.getByText('제외', { exact: true })).toBeVisible();
+		await expect(card).toContainText('장면 2개');
+		await card.click();
+		await expect(card.getByText('제외', { exact: true })).toBeVisible();
+		await expect(tile(page, 'a')).not.toContainText('제외');
 	});
 });

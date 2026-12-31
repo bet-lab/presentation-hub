@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FLOW, fakePlayback, flush, passFrames } from './deck-player-harness.client.ts';
+import { FLOW, deckBoot, fakePlayback, flush, passFrames } from './deck-player-harness.client.ts';
 import { box, field, hit, line, name, opener, present, press, requests, row, send, status, tab } from './request-desk-harness.client.ts';
 import { ago } from './request-list.client.ts';
 
@@ -247,4 +247,14 @@ it('남긴 때를 짧게 적는다', () => {
 	const said = (...at: [number, number, number, number?, number?]): string => ago(new Date(...at).toISOString(), now);
 	expect([said(2026, 11, 29, 15), said(2026, 11, 29, 14, 50), said(2026, 11, 29, 9), said(2026, 11, 28, 23), said(2026, 11, 3), said(2025, 0, 2), ago('모름', now)])
 		.toEqual(['방금', '10분 전', '6시간 전', '어제', '12월 3일', '2025년 1월 2일', '']);
+});
+
+it('발표에서 제외한 장의 요청과 이동 링크는 전체 목록에도 없다', async () => {
+	const references = { deck: '덱', slides: [], sourceStops: [0, 1, 5] };
+	const { h, hub } = await present({ boot: { ...deckBoot('present', { requests }), references } });
+	hub.rows = [row('a', '첫 장의 요청'), row('b', '제외한 장의 요청', { target: { segment: 'hidden' } })];
+	await press('KeyR');
+	await hit(h, 'all');
+	expect(texts(h)).toEqual(['첫 장의 요청']);
+	expect(line(h, 'b')).toBeNull();
 });
