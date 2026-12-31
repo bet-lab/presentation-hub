@@ -10,7 +10,7 @@ import type { Fullscreen } from './fullscreen.client.ts';
 import { hideIdleCursor } from './idle-cursor.client.ts';
 import { guardLeaving, type LeaveGuard } from './leave-guard.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
-import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
+import type { LinkSnapshotJson, LinkSource, OpenPresenter, RelayTrace, RememberPlace } from './ports.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
 import type { OpenDesk, RequestDesk, Room } from './request-desk.client.ts';
@@ -89,7 +89,7 @@ export type DeckDocument = {
 	 * 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수, 발표 시계가 이미 흐른 시간(ms)을 넘겨
 	 * 시작한다. 한 번만 받는다. 시계를 아직 재지 않았으면 그 시간은 null 이고, 처음 넘길 때부터 잰다
 	 */
-	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number | null): void;
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number | null, relay?: RelayTrace): void;
 	close(): void;
 };
 
@@ -255,7 +255,6 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	/** 슬라이드의 일부를 확대하는 일. 발표 문서가 덱을 연 동안만 있다 */
 	let zoom: ScreenZoom | null = null;
 	let drawing: ReturnType<typeof createScreenDrawing> | null = null;
-	let relay: Parameters<NonNullable<LinkSource['relay']>>[0] | undefined;
 	/** 그림을 세워 두는 까닭들. 화면을 걷어도 요청을 적는 중이면 세워 둔다 */
 	const holds = new Set<'cover' | 'request'>();
 	const hold = (why: 'cover' | 'request', on: boolean): void => {
@@ -300,6 +299,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				awake?.renew();
 				controls?.moved();
 				if (!again) {
+					drawing?.clear();
 					zoom?.end();
 					drawing?.reset();
 				}
@@ -331,7 +331,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		},
 		linkSource: {
 			...(stops && { sourceStops: stops.values }), state,
-			relay: (send) => { relay = send; },
+			lines: () => drawing?.lines() ?? [],
 			onTrace: (win, turn, data) => drawing?.receive(win, turn, data),
 			left: (win) => drawing?.left(win),
 			onCommand: (order) => {
@@ -342,7 +342,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.action === 'resetClock') clock?.reset();
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
-				else if (order.action === 'laser' || order.action === 'off') {
+				else if (order.action === 'laser' || order.action === 'pen' || order.action === 'off') {
 					if (order.turn !== undefined) drawing?.select(order.action, order.turn);
 				} else if (order.action === 'aim') {
 					if (order.at !== undefined) zoom?.aim(order.win, order.at, order.turn);
@@ -354,7 +354,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.at !== undefined) jump(order.at);
 			}
 		},
-		start: (initialAt, rememberPlace, open, elapsedMs = null) => {
+		start: (initialAt, rememberPlace, open, elapsedMs = null, relay) => {
 			if (started) return;
 			started = true;
 			const deck = mode.deck;
@@ -413,6 +413,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					root: o.root, effects: o.effects, view: o.zoom.view, show: o.zoom.show,
 					canvas: o.decks.canvas, at: () => o.decks.position()?.seen ?? null, pause: o.decks.pause,
 					blocked: () => sheet.color() !== null, took: () => {
+						drawing?.clear();
 						if (drawing && drawing.tool() !== 'off') {
 							drawing.reset();
 							remember?.();
@@ -424,7 +425,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				zoom = lens;
 				const ink = createScreenDrawing(o.root, {
 					canvas: o.decks.canvas, effects: o.effects, view: o.zoom.view, zoom: lens, covered: () => sheet.color() !== null,
-					took: () => desk?.release(), relay: (turn, data) => relay?.(turn, data)
+					moving: () => {
+						const position = o.decks.position();
+						return !position || position.at !== position.seen;
+					},
+					took: () => desk?.release(), tell: () => remember?.(), pause: o.decks.pause,
+					relay: (turn, data) => relay?.(turn, data)
 				});
 				drawing = ink;
 				held.push(() => { ink.close(); drawing = null; });
@@ -436,7 +442,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, onlyShown: !!stops, deck: o.decks, hold: (on) => hold('request', on), took: () => { ink.reset(); lens.yield(); },
+						root: o.root, effects: o.effects, requests, onlyShown: !!stops, deck: o.decks, hold: (on) => hold('request', on), took: () => { ink.clear(); ink.reset(); lens.yield(); },
 						room: (taken) => { side = taken.right; o.room(taken); },
 						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {

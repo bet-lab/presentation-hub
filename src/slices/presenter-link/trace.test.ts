@@ -18,3 +18,16 @@ it('차례가 없거나 점이 잘못된 포인터를 버린다', () => {
 		expect(parseMessage({ ...trace, data: { kind: 'laser', point: { x, y: 1 } } })).toBeInstanceOf(InvalidMessage);
 	}
 });
+
+it('펜의 시작과 끝, 모아 보낸 점의 순서, 지우기를 그대로 전한다', () => {
+	const points = Array.from({ length: 180 }, (_, i) => ({ x: i, y: 40 + Math.sin(i) }));
+	for (const data of [{ kind: 'start', points: points.slice(0, 1) }, { kind: 'add', points }, { kind: 'end' }, { kind: 'undo' }, { kind: 'clear' }]) {
+		const wire = { ...trace, data };
+		const message = parseMessage(wire);
+		if (message instanceof InvalidMessage) throw new Error('필기를 읽지 못했다');
+		expect(serializeMessage(message)).toEqual(wire);
+	}
+	for (const bad of [[], [{ x: -5, y: 0 }], [{ x: 12, y: Infinity }]]) {
+		expect(parseMessage({ ...trace, data: { kind: 'add', points: bad } })).toBeInstanceOf(InvalidMessage);
+	}
+});

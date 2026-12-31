@@ -194,20 +194,24 @@ export type LinkOrderJson = {
 	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
 };
 
+export type DrawingTool = 'off' | 'laser' | 'pen';
+export type TraceJson =
+	| { kind: 'laser'; point: { x: number; y: number } | null }
+	| { kind: 'start' | 'add'; points: { x: number; y: number }[] }
+	| { kind: 'end' | 'undo' | 'clear' | 'keep' };
 /** 무대가 내는 면: 지금 자리를 읽게 하고 명령을 받는다 */
-export type DrawingTool = 'off' | 'laser';
-export type TraceJson = { kind: 'laser'; point: { x: number; y: number } | null };
 export type LinkSource = {
 	sourceStops?: readonly number[];
 	state(): LinkSnapshotJson;
 	onCommand(order: LinkOrderJson): void;
 	onTrace?(win: string, turn: number, data: TraceJson): void;
 	left?(win: string): void;
-	relay?(send: (turn: number, data: TraceJson) => void): void;
+	lines?(): readonly { x: number; y: number }[][];
 };
 
 /** 주소의 해시에 토큰과 지금 자리를 적는다(presenter-link 의 remember) */
 export type RememberPlace = () => void;
+export type RelayTrace = (turn: number, data: TraceJson) => void;
 
 /** 발표자 보기를 연다(presenter-link 의 openPresenter). 브라우저가 창을 막으면 blocked 다 */
 export type OpenPresenter = () => 'opened' | 'blocked';

@@ -47,7 +47,7 @@ export type LinkWindow = TransportWindow & PopupOpener & {
 
 /** 확대해 보는 영역. 덱 캔버스의 좌표(px)다 */
 export type Zoom = { x: number; y: number; w: number; h: number };
-export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | 'laser' | 'off';
+export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool['value'];
 /** win 은 확대에 딸린 명령(aim, zoom, unzoom)을 보낸 발표자 보기이고, turn 은 그 창이 보고 있던 확대의 차례다 */
 export type StageOrder = { action: Action; at?: number; zoom?: Zoom; win?: string; turn?: number };
 export type StageSnapshot = {
@@ -81,7 +81,7 @@ export type StageSource = {
 	onCommand(c: StageOrder): void;
 	onTrace?(win: string, turn: number, data: Trace): void;
 	left?(win: string): void;
-	relay?(send: (turn: number, data: Trace) => void): void;
+	lines?(): readonly { x: number; y: number }[][];
 };
 
 export type StageHandle = {
@@ -97,6 +97,7 @@ export type StageHandle = {
 	remember(): void;
 	// 해시를 적고 발표자 보기에 상태 전체를 보낸다. 첫 publish 전에는 아무 상태도 보내지 않는다.
 	publish(): void;
+	relay?(turn: number, data: Trace): void;
 	isOpenKey(e: KeyboardEvent): boolean;
 	close(): void;
 };
@@ -214,7 +215,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		const sourceAt = originalAt(at);
 		if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber || sourceAt instanceof InvalidNumber) return null;
 		return new StateMessage(new PresenterState(
-			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, s.tool ? new DrawingTool(s.tool) : null
+			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, s.tool ? DrawingTool.of(s.tool) : null
 		));
 	};
 
@@ -256,12 +257,12 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	};
 
 	// 두 운반이 같은 관문을 지난다. 어느 운반으로 온 명령이든 한 번만 처리하고, 처리할 때마다 붙은 끝 모두에 전체 상태를 보낸다
-	o.relay?.((seen, data) => {
+	const relay = (seen: number, data: Trace): void => {
 		const turn = readTurn(seen);
 		if (!published || !turn || turn instanceof InvalidNumber) return;
 		const message = traceMessage(null, restart, turn, data);
 		for (const end of ends) end.send(message);
-	});
+	};
 	const listener = {
 		trace: (m: TraceMessage) => {
 			if (m.win && restart.equals(m.restart)) o.onTrace?.(m.win.value, m.turn.value, traceJson(m));
@@ -271,7 +272,14 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			ends.add(l);
 			// 늦게 연 발표자 보기도 그때까지의 경과 시간이 든 첫 상태를 받는다. 첫 publish 전에는 보내지 않는다.
 			const m = published ? capture() : null;
-			if (m !== null) l.send(m);
+			if (m === null) return;
+			l.send(m);
+			// 새 창이 붙을 때만 이 장의 선을 복원한다. 채널을 함께 듣는 창도 같은 그림을 한 번만 갖는다.
+			const lines = o.lines?.();
+			if (m.state.turn && lines?.length) {
+				l.send(traceMessage(null, restart, m.state.turn, { kind: 'clear' }));
+				for (const points of lines) l.send(traceMessage(null, restart, m.state.turn, { kind: 'start', points }));
+			}
 		},
 		unlink: (l: StageEnd) => {
 			ends.delete(l);
@@ -378,7 +386,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			return popup.open((presenter ?? withoutHash(win.location.href)) + presenterHash(token), presenterName(token));
 		},
 		remember,
-		publish,
+		publish, relay,
 		// 한글 자판에서도 KeyP 는 KeyP 다. 조합 중의 키와 단축키 조합은 입력이 아니다.
 		isOpenKey: (e) => e.code === 'KeyP' && !e.metaKey && !e.ctrlKey && !e.altKey && !e.isComposing,
 		close() {
@@ -600,8 +608,9 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 const actionOf = (action: Action, at: number | undefined, zoom: Zoom | undefined, turn: PresenterState['turn']): Command['action'] | null => {
 	switch (action) {
 		case 'laser':
+		case 'pen':
 		case 'off':
-			return turn && new SelectTool(new DrawingTool(action), turn);
+			return turn && new SelectTool(DrawingTool.of(action), turn);
 		case 'next':
 			return new Next();
 		case 'prev':

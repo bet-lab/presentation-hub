@@ -28,9 +28,11 @@ import { createZoomView, type ZoomView } from './zoom.client.ts';
 // 단추와 이음 상태다. 전체 보기는 overview.client.ts 가 그린다. 배치와 밝기는 플레이어 문서의 presenter.css 가 정한다.
 // 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
 
-/** 발표 화면이 보낸 상태(presenter-link 의 PresenterSnapshot 과 같은 꼴) */
-export type DrawingTool = 'off' | 'laser';
-export type Trace = { kind: 'laser'; point: { x: number; y: number } | null };
+export type DrawingTool = 'off' | 'laser' | 'pen';
+export type Trace =
+	| { kind: 'laser'; point: { x: number; y: number } | null }
+	| { kind: 'start' | 'add'; points: { x: number; y: number }[] }
+	| { kind: 'end' | 'undo' | 'clear' | 'keep' };
 type DrawingFactory = (root: HTMLElement, o: {
 	canvas(): { w: number; h: number };
 	select(tool: DrawingTool): void;
@@ -43,6 +45,7 @@ type DrawingFactory = (root: HTMLElement, o: {
 	close(): void;
 };
 
+/** 발표 화면이 보낸 상태(presenter-link 의 PresenterSnapshot 과 같은 꼴) */
 export type LinkState = {
 	at: number;
 	total: number;
@@ -72,8 +75,8 @@ export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' 
 export type LinkPort = {
 	/** aim 은 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다 */
 	send(action: LinkAction, at?: number, zoom?: LinkState['zoom']): void;
-	/** 끊긴 발표 화면을 마지막 자리에서 다시 연다 */
 	trace?(data: Trace): void;
+	/** 끊긴 발표 화면을 마지막 자리에서 다시 연다 */
 	reopen(): void;
 	close(): void;
 };
@@ -507,6 +510,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const unmark = book?.subscribe(desktop.marked);
 	const unwatchCommands = agent && notes.watchWrite?.(desktop.commands);
 	const port = o.connect((state) => {
+		if (!state.connected || state.run !== last?.run || state.at !== last?.at) drawing?.show({ kind: 'clear' });
 		last = state;
 		receivedAt = o.now();
 		lostAt = state.connected ? null : lostAt ?? o.now();

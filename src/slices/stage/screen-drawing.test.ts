@@ -5,12 +5,11 @@ import type { TraceJson } from './ports.ts';
 async function screen() {
 	const h = start({ boot: deckBoot('present') });
 	const shown: TraceJson[] = [];
-	h.linkSource.relay?.((_, data) => shown.push(data));
-	h.begin(0);
+	h.begin(0, undefined, undefined, (_, data) => shown.push(data));
 	await flush();
 	const { state, onCommand } = h.linkSource;
-	const turn = () => state().zoomTurn!;
-	const select = (action: 'laser' | 'off') => onCommand({ action, turn: turn() });
+	const turn = () => state().zoomTurn ?? -1;
+	const select = (action: 'laser' | 'pen' | 'off') => onCommand({ action, turn: turn() });
 	const trace = (data: TraceJson, seen = turn()) => h.linkSource.onTrace?.('one', seen, data);
 	return { h, shown, state, turn, select, trace, onCommand };
 }
@@ -56,4 +55,19 @@ it('확대 고르기는 레이저를 끄고, 확대한 동안에는 레이저를
 	select('laser');
 	expect(state().tool).toBe('off');
 	expect(state().zoom).toBeDefined();
+});
+
+it('펜을 다시 켜도 앞 차례에서 늦게 온 획과 지우기를 받지 않는다', async () => {
+	const { select, turn, trace, shown, h } = await screen();
+	select('pen');
+	const first = turn();
+	select('off');
+	select('pen');
+	const points = [{ x: 60, y: 30 }];
+	trace({ kind: 'start', points }, first);
+	trace({ kind: 'add', points }, first);
+	trace({ kind: 'undo' }, first);
+	trace({ kind: 'clear' }, first);
+	expect(h.linkSource.lines?.()).toEqual([]);
+	expect(shown).toEqual([]);
 });

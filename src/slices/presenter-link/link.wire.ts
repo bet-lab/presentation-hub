@@ -34,6 +34,7 @@ import {
 	ClockWaiting,
 	CommandSeq,
 	DrawingTool,
+	TraceAction,
 	TracePoint,
 	DeckInput,
 	DeckScreen,
@@ -58,15 +59,26 @@ const UnseenShape = v.object({ at: v.number(), failed: v.boolean(), next: v.null
 
 const ZoomShape = v.object({ x: v.number(), y: v.number(), w: v.number(), h: v.number() });
 
-const ToolShape = v.picklist(['off', 'laser']);
+const ToolShape = v.picklist(['off', 'laser', 'pen']);
 const coordinate = v.pipe(v.number(), v.finite(), v.minValue(0));
 const PointShape = v.object({ x: coordinate, y: coordinate });
-const TraceShape = v.object({ kind: v.literal('laser'), point: v.nullable(PointShape) });
+const TraceShape = v.variant('kind', [
+	v.object({ kind: v.literal('laser'), point: v.nullable(PointShape) }),
+	v.object({ kind: v.picklist(['start', 'add']), points: v.pipe(v.array(PointShape), v.minLength(1)) }),
+	v.object({ kind: v.picklist(['end', 'undo', 'clear', 'keep']) })
+]);
 export type Trace = v.InferOutput<typeof TraceShape>;
 
-export const traceJson = (m: TraceMessage): Trace => ({ kind: 'laser', point: m.point });
-export const traceMessage = (win: WindowId | null, restart: RestartId, turn: ZoomTurn, data: Trace): TraceMessage =>
-	new TraceMessage(win, restart, turn, data.point && new TracePoint(data.point.x, data.point.y));
+export const traceJson = (m: TraceMessage): Trace => {
+	const kind = m.action.value;
+	if (kind === 'laser') return { kind, point: m.points[0] ?? null };
+	if (kind === 'start' || kind === 'add') return { kind, points: m.points };
+	return { kind };
+};
+export const traceMessage = (win: WindowId | null, restart: RestartId, turn: ZoomTurn, data: Trace): TraceMessage => {
+	const points = 'points' in data ? data.points : data.kind === 'laser' && data.point ? [data.point] : [];
+	return new TraceMessage(win, restart, turn, TraceAction.of(data.kind), points.map(({ x, y }) => TracePoint.of(x, y)));
+};
 
 const StateShape = v.object({
 	restart: v.string(),
@@ -167,7 +179,7 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const turn = readTurn(raw.zoomTurn);
 	if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber) return new InvalidMessage();
 	return new PresenterState(
-		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, raw.tool ? new DrawingTool(raw.tool) : null
+		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, raw.tool ? DrawingTool.of(raw.tool) : null
 	);
 };
 
@@ -181,7 +193,7 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 	switch (raw.kind) {
 		case 'tool': {
 			const turn = ZoomTurn.parse(raw.turn);
-			return turn instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new SelectTool(new DrawingTool(raw.tool), turn));
+			return turn instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new SelectTool(DrawingTool.of(raw.tool), turn));
 		}
 		case 'next':
 			return new Command(win, seq, restart, new Next());

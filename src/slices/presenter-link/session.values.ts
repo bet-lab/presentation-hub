@@ -214,9 +214,28 @@ export class ClockWaiting {
 
 /** 발표자가 슬라이드에서 짚은 점. 오른쪽과 아래쪽 경계는 덱 크기를 아는 발표 화면에서 확인한다. */
 export class TracePoint {
-	constructor(readonly x: number, readonly y: number) {}
+	declare private readonly nominal: void;
+	private constructor(readonly x: number, readonly y: number) {}
+
+	static of(x: number, y: number): TracePoint {
+		return new TracePoint(x, y);
+	}
 }
 
 export class DrawingTool {
-	constructor(readonly value: 'off' | 'laser') {}
+	declare private readonly nominal: void;
+	private constructor(readonly value: 'off' | 'laser' | 'pen') {}
+
+	static of(value: DrawingTool['value']): DrawingTool {
+		return new DrawingTool(value);
+	}
+}
+
+export class TraceAction {
+	declare private readonly nominal: void;
+	private constructor(readonly value: 'laser' | 'start' | 'add' | 'end' | 'undo' | 'clear' | 'keep') {}
+
+	static of(value: TraceAction['value']): TraceAction {
+		return new TraceAction(value);
+	}
 }

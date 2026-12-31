@@ -997,6 +997,7 @@ html[data-desk='dark'] .desk-transport .ph-presenter-step:first-child:enabled {
 	bottom: auto;
 	top: 100%;
 }
+.ph-presenter[data-overview] .ph-ink-tools,
 .ph-presenter:not([data-link='linked']) .ph-ink-tools,
 .ph-presenter-head:has(.ph-zoom-tip:not(:empty)) .ph-ink-tools {
 	display: none;
@@ -1006,8 +1007,25 @@ html[data-desk='dark'] .desk-transport .ph-presenter-step:first-child:enabled {
 		min-width: 2.75rem;
 		min-height: 2.75rem;
 	}
-	.ph-controls:has(.ph-ink-tools button[aria-pressed='true']) .ph-control {
-		opacity: 1;
-		pointer-events: auto;
+}
+.ph-presenter:not([data-wide]) .ph-presenter-now .ph-presenter-head:has(.ph-ink-tools) {
+	gap: 0.5rem;
+	min-height: 2.75rem;
+	align-items: center;
+}
+@media (width <= 42rem) {
+	.ph-presenter[data-layout='pair'] .ph-presenter-head:has(.ph-ink-tools) {
+		flex-wrap: wrap;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-head .ph-presenter-zoom {
+		min-height: 2.75rem;
+		margin-block: 0;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-head .ph-presenter-zoom::after {
+		inset: 0;
+	}
+	.ph-presenter[data-layout='pair'] .ph-ink-tools {
+		flex-wrap: wrap;
+		margin: 0;
 	}
 }

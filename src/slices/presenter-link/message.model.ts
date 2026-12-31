@@ -1,5 +1,5 @@
 import type { Command } from './command.model.ts';
-import type { ClockWaiting, DeckInput, DeckScreen, Elapsed, RestartId, Revision, SceneTime, SeenSpot, SessionToken, StopIndex, TracePoint, DrawingTool, WindowId, ZoomArea, ZoomTurn } from './session.values.ts';
+import type { ClockWaiting, DeckInput, DeckScreen, Elapsed, RestartId, Revision, SceneTime, SeenSpot, SessionToken, StopIndex, TracePoint, TraceAction, DrawingTool, WindowId, ZoomArea, ZoomTurn } from './session.values.ts';
 
 /** 발표 화면을 검게 가려 두었다 */
 export class CoveredBlack {
@@ -170,10 +170,12 @@ export class NoRole {
 
 /** win이 없으면 발표 화면에서 받아 그린 결과다. */
 export class TraceMessage {
+	declare private readonly nominal: void;
 	constructor(
 		readonly win: WindowId | null,
 		readonly restart: RestartId,
 		readonly turn: ZoomTurn,
-		readonly point: TracePoint | null
+		readonly action: TraceAction,
+		readonly points: TracePoint[]
 	) {}
 }

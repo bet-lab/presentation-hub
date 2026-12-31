@@ -145,6 +145,7 @@ export function connectBroadcast(open: OpenChannel, token: SessionToken, me: Win
 		quiet = setTimeout(() => {
 			quiet = null;
 			if (link === null) return;
+			bye();
 			drop();
 			on.lost();
 		}, timing.quietMs);

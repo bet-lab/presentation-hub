@@ -8,7 +8,7 @@ import { createReferenceButton } from './slide-reference.client.ts';
 import type { ZoomLook } from './screen-zoom.client.ts';
 import { createZoomButtons } from './zoom-button.client.ts';
 
-// 발표 화면의 단추 묶음: 확대, 에이전트용 주소 복사, 요청 남기기, 발표자 보기, 전체화면. 무대 밖, 문서 뿌리 아래 오른쪽 아래에 둔다. 모양은 플레이어
+// 발표 화면의 단추 묶음: 레이저, 펜, 확대, 에이전트용 주소 복사, 요청 남기기, 발표자 보기, 전체화면. 무대 밖, 문서 뿌리 아래 오른쪽 아래에 둔다. 모양은 플레이어
 // 문서의 스타일(src/apps/player/player.css)이 정한다.
 // 평소에는 숨어 있고(data-shown 이 없다), 마우스가 움직이거나 누른 뒤 잠깐과 키보드 초점이 있을 때만 보인다. 손가락은 화면
 // 가운데를 눌렀을 때만 보인다(present-touch.client.ts 가 tapped 를 부른다). 가장자리를 눌러 넘길 때마다 단추가 뜨지 않게 한다. 그래서 키로만 넘기는
@@ -46,8 +46,8 @@ export function createScreenControls(o: {
 	copyReference: (() => Promise<string>) | null;
 	/** 요청을 적는 칸. 요청을 받을 곳이 없는 문서(구운 파일)면 null 이고 단추를 두지 않는다. 거두는 일은 만든 쪽이 한다 */
 	desk: Pick<RequestDesk, 'element' | 'toggle' | 'conceal'> | null;
-	/** 확대를 켜고 끄는 일과 단추가 그릴 모습 */
 	drawing?: HTMLElement;
+	/** 확대를 켜고 끄는 일과 단추가 그릴 모습 */
 	zoom: { toggle(): void; look(): ZoomLook & { readonly covered: boolean } };
 }): ScreenControls {
 	const doc = o.root.ownerDocument;
@@ -156,6 +156,7 @@ export function createScreenControls(o: {
 		openPresenter,
 		toggleHidden: () => {
 			off = !off;
+			group.toggleAttribute('data-concealed', off);
 			if (off) {
 				// 초점이 남으면 :focus-visible 이 단추를 계속 보인다
 				for (const button of buttons()) button.blur();
@@ -168,6 +169,7 @@ export function createScreenControls(o: {
 		},
 		tapped: () => {
 			off = false;
+			group.removeAttribute('data-concealed');
 			desk?.conceal(false);
 			if (!asking && buttons().some((button) => button.hasAttribute('data-shown'))) dismiss();
 			else reveal();

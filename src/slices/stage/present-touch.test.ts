@@ -39,7 +39,7 @@ describe('손가락으로 누르기', () => {
 	it('가운데는 단추만 보이고 넘기지 않는다. 한 번 더 누르면 단추를 숨긴다', async () => {
 		const h = await present();
 		await tap(300);
-		expect(shown(h)).toBe(3);
+		expect(shown(h)).toBe(5);
 		await tap(210);
 		expect(shown(h)).toBe(0);
 		expect(turns(h)).toEqual([]);

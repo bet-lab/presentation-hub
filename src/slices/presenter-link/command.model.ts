@@ -68,5 +68,6 @@ export class Command {
 
 /** 켜고 끄기는 명령이다. 손의 움직임은 명령의 차례를 쓰지 않는다. */
 export class SelectTool {
+	declare private readonly nominal: void;
 	constructor(readonly tool: DrawingTool, readonly turn: ZoomTurn) {}
 }
