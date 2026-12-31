@@ -75,6 +75,7 @@ export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: st
 
 export type StageSource = {
 	sourceStops?: readonly number[];
+	fallbackStops?: readonly [number, number][];
 	state(): StageSnapshot;
 	onCommand(c: StageOrder): void;
 };
@@ -176,7 +177,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		if (!o.sourceStops || win.location.hash.split('&').includes('shown=1')) return at;
 		const exact = o.sourceStops.indexOf(at);
 		if (exact >= 0) return exact;
-		if (new URL(win.location.href).searchParams.get('run')) return 0;
+		if (new URL(win.location.href).searchParams.get('run')) return o.fallbackStops?.find(([old]) => old === at)?.[1] ?? 0;
 		const next = o.sourceStops.findIndex((stop) => stop >= at);
 		return next < 0 ? Math.max(0, o.sourceStops.length - 1) : next;
 	};

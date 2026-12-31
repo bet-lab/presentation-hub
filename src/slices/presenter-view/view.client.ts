@@ -486,7 +486,16 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const desktop = mountDesktop(parts, deck, memory, o.loadPicture);
 	const unmark = book?.subscribe(desktop.marked);
 	const unwatchCommands = agent && notes.watchWrite?.(desktop.commands);
+	// 이미 연결된 발표에서 청중이 최신 원문을 다시 연 경우에만 따라간다. 작성 중인 노트와 요청은 지킨다.
+	let linkedScreen = false;
 	const port = o.connect((state) => {
+		if (frame.searchParams.has('order') && state.connected && state.screen && deck.source?.screen) {
+			if (linkedScreen && state.screen !== deck.source.screen && !rehearsal?.status() &&
+				!notes.element.matches('[data-editing], [data-composing]') && !parts.main.querySelector('dialog[open], #nr-panel:not([hidden])')) {
+				linkedScreen = false;
+				root.ownerDocument.defaultView?.location.reload();
+			} else if (state.screen === deck.source.screen) linkedScreen = true;
+		}
 		last = state;
 		receivedAt = o.now();
 		lostAt = state.connected ? null : lostAt ?? o.now();

@@ -55,7 +55,7 @@ export function segmentReference(
 }
 
 /** 발표 화면이 같은 글을 만들 조각. 덱을 적은 첫 줄과, 덱 차례대로 구간마다의 줄과 편집 주소다 */
-export type DeckReferencesJson = { deck: string; sourceStops?: number[]; slides: { line: string; edit: string }[] };
+export type DeckReferencesJson = { deck: string; sourceStops?: number[]; fallbackStops?: [number, number][]; slides: { line: string; edit: string }[] };
 
 /**
  * 연 덱의 모든 구간을 가리키는 글의 조각. page는 편집 화면의 경로다. 발표 화면이 청중이 보는 구간의 것에 제 출처와 멈춤점을 붙여
@@ -68,6 +68,7 @@ export function deckReferences(
 	const { deck } = opened;
 	return {
 		deck: deckLine(deck, at.workspace), ...(opened.sourceStops && { sourceStops: opened.sourceStops }),
+		...(opened.fallbackStops && { fallbackStops: opened.fallbackStops }),
 		slides: deck.segments.map((_, index) => slideAt(deck, metas, index, at.page, opened.sourceIndices?.[index]))
 	};
 }

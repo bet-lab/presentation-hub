@@ -128,15 +128,24 @@ export class ReferenceLine {
 /** 예전 발표 주소의 정지 자리 번호. 제외한 구간의 본문이나 id를 문서에 싣지 않는다. */
 export class SourceStops {
 	declare private readonly nominal: void;
-	private constructor(readonly values: readonly number[]) {}
+	private constructor(readonly values: readonly number[], readonly fallback: readonly [number, number][]) {}
 
-	static parse(raw: unknown): SourceStops | InvalidValue {
+	static parse(raw: unknown, fallback: unknown = []): SourceStops | InvalidValue {
 		if (!Array.isArray(raw) || !raw.length) return new InvalidValue();
 		const values = new Set<number>();
 		for (const at of raw) {
 			if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || values.has(at)) return new InvalidValue();
 			values.add(at);
 		}
-		return new SourceStops([...values]);
+		if (!Array.isArray(fallback)) return new InvalidValue();
+		const targets = new Map<number, number>();
+		for (const pair of fallback) {
+			if (!Array.isArray(pair) || pair.length !== 2) return new InvalidValue();
+			const [original, next] = pair;
+			if (!Number.isSafeInteger(original) || original < 0 || values.has(original) || targets.has(original) ||
+				!Number.isSafeInteger(next) || next < 0 || next >= values.size) return new InvalidValue();
+			targets.set(original, next);
+		}
+		return new SourceStops([...values], [...targets]);
 	}
 }

@@ -1,4 +1,4 @@
-import type { RunOrder } from './run-order.wire.ts';
+import { writeOrder, type RunOrder } from './run-order.wire.ts';
 import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 
@@ -13,7 +13,7 @@ export const MISSING_RUN = '이 발표 구성이 삭제되었거나 존재하지
 /** 파일과 편집 이력은 그대로 두고, 발표·촬영·굽기와 요청 대조에 쓰는 순서만 만든다. */
 export function outputDeck(deck: DeckJson, run?: string | RunOrder): DeckJson {
 	const fixed = Array.isArray(run);
-	const order = fixed ? run.map(([id]) => id) : run && deck.runs?.find(({ id }) => id === run)?.segments;
+	const order = fixed ? resumedGroups(run, deck).flatMap(group => group.ids) : run && deck.runs?.find(({ id }) => id === run)?.segments;
 	const result = { ...deck };
 	delete result.runs;
 	if (run && !order) return { ...result, segments: [] };
@@ -97,8 +97,8 @@ export function forOutput(opened: OpenDeckJson, run?: string | RunOrder): OpenDe
 		if (index === undefined) throw new Error('발표할 슬라이드가 원본에 없습니다.');
 		return index;
 	});
-	const sourceStops = Array.isArray(run) ? resumedStops(run, deck) : originalStops(opened.deck, deck);
-	return { ok: true, deck, warnings, sourceIndices, sourceStops };
+	const stops = Array.isArray(run) ? resumedStops(run, opened.deck) : { sourceStops: originalStops(opened.deck, deck) };
+	return { ok: true, deck, warnings, sourceIndices, ...stops };
 }
 
 /** 발표 순서에서 파일에 적힌 정지 자리로 돌아가는 표 */
@@ -116,17 +116,85 @@ export function originalStops(deck: DeckJson, shown = outputDeck(deck)): number[
 	});
 }
 
-function resumedStops(order: RunOrder, deck: DeckJson) {
-	const starts = new Map(order.map(([id, start, ...beats]) => [id, { start, beats }]));
-	let extra = Math.max(...order.map(([, start, ...beats]) => start + beats.length));
-	return deck.segments.flatMap(row => {
-		const item = starts.get(row.id);
-		if (!item) throw new Error('발표 순서에 없는 슬라이드입니다.');
-		return [item.start, ...row.beats.map(({ at }) => {
-			const i = item.beats.indexOf(at);
-			return i < 0 ? ++extra : item.start + i + 1;
-		})];
+// 나누기는 같은 part 안에 맞닿는 범위를 만든다. 원래 범위 끝을 넘어 다음 장까지 끌어오지 않는다.
+function resumedGroups(order: RunOrder, deck: DeckJson) {
+	const positions = new Map(deck.segments.map((row, index) => [row.id, index]));
+	const reserved = new Set(order.map(row => row.id));
+	return order.map(item => {
+		const at = positions.get(item.id);
+		const ids: string[] = [];
+		if (at !== undefined) {
+			ids.push(item.id);
+			let head = deck.segments[at];
+			for (let i = at + 1; i < deck.segments.length; i++) {
+				const next = deck.segments[i];
+				if (!head.part || !head.range || head.range[1] >= item.end || reserved.has(next.id) ||
+					head.part !== next.part || !next.range || head.range[1] !== next.range[0] || next.range[1] > item.end ||
+					head.beats.at(-1)?.at !== head.range[1] || head.scene !== next.scene || head.seed !== next.seed) break;
+				ids.push(next.id);
+				reserved.add(next.id);
+				head = next;
+			}
+		}
+		return { item, ids };
 	});
+}
+
+/** 주소에는 처음의 번호를 쓴다. 지금은 없어진 번호만 따로 현재 발표 순번에 대응시킨다. */
+function resumedStops(order: RunOrder, deck: DeckJson) {
+	const groups = resumedGroups(order, deck);
+	const rows = new Map(deck.segments.map(row => [row.id, row]));
+	const sourceStops: number[] = [];
+	const fallbackStops: [number, number][] = [];
+	let extra = Math.max(...order.map(({ start, beats }) => start + beats.length));
+	let previous = 0;
+	for (const { item, ids } of groups) {
+		const { start, beats } = item;
+		if (!ids.length) {
+			// 다음 장이 있으면 지금까지 센 자리 수가 그 장의 시작이다. 끝에서 지워졌으면 바로 앞 장으로 간다.
+			for (let i = 0; i <= beats.length; i++) fallbackStops.push([start + i, sourceStops.length]);
+			continue;
+		}
+		const points: number[] = [];
+		const first = sourceStops.length;
+		const original = new Map(beats.map((at, i) => [at, start + i + 1]));
+		for (const id of ids) {
+			const row = rows.get(id);
+			if (!row) throw new Error('발표 순서에 없는 슬라이드입니다.');
+			previous = sourceStops.length;
+			points.push(row.range?.[0] ?? 0);
+			sourceStops.push(id === item.id ? start : ++extra);
+			for (const { at } of row.beats) {
+				points.push(at);
+				sourceStops.push(original.get(at) ?? ++extra);
+				original.delete(at);
+			}
+		}
+		let index = 0;
+		for (const [point, old] of original) {
+			while (index + 1 < points.length && points[index + 1] <= point) index++;
+			fallbackStops.push([old, first + index]);
+		}
+	}
+	for (const pair of fallbackStops) if (pair[1] === sourceStops.length) pair[1] = previous;
+	return fallbackStops.length ? { sourceStops, fallbackStops } : { sourceStops };
+}
+
+export function runAddressOf(deck: DeckJson, shown: DeckJson) {
+	const starts = originalStops(deck, shown);
+	let at = 0;
+	const order = shown.segments.map(row => {
+		const start = starts[at];
+		at += row.beats.length + 1;
+		return { id: row.id, start, end: row.range?.[1] ?? 1, beats: row.beats.map(beat => beat.at) };
+	});
+	const { text, count } = writeOrder(order);
+	const warning = count === order.length ? '' : '발표 주소가 너무 깁니다. 이 순서로는 앞에서 ' + count + '장까지 담을 수 있습니다. 슬라이드나 멈춤점을 줄여 주세요.';
+	return { text, warning };
+}
+
+export function runWarning(deck: DeckJson, run: string) {
+	return run ? runAddressOf(deck, outputDeck(deck, run)).warning : '';
 }
 
 export function runCount(deck: DeckJson, run: string) {
@@ -139,4 +207,4 @@ export function runCount(deck: DeckJson, run: string) {
 	return '발표 ' + shown + '장' + (excluded ? ' · ' + excluded + '장 제외' : '') + (deleted ? ' · ' + deleted + '장 삭제' : '');
 }
 
-export const runOutput = { forOutput, outputDeck, runCount, missing: MISSING_RUN, empty: EMPTY_RUN };
+export const runOutput = { runAddressOf, forOutput, outputDeck, runCount, missing: MISSING_RUN, empty: EMPTY_RUN };

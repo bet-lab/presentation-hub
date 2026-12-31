@@ -3,6 +3,7 @@ import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson } from './format.wire.ts';
 
 type Projection = {
+	runAddressOf(deck: DeckJson, shown: DeckJson): { text: string; warning: string };
 	forOutput(opened: OpenDeckJson, run?: string | RunOrder): OpenDeckJson;
 	outputDeck(deck: DeckJson, run?: string): DeckJson;
 	runCount(deck: DeckJson, run: string): string;
@@ -82,13 +83,7 @@ export function selectRun(source: Source, project: Projection, scope: Scope, ask
 	if (!run) return { source: { ...source, opened: forOutput(opened) }, address };
 	const shown = forOutput(opened, run);
 	if (!shown.ok || !shown.sourceStops) return refuse(project.empty);
-	const starts = shown.sourceStops;
-	let at = 0;
-	const text = JSON.stringify(shown.deck.segments.map(row => {
-		const start = starts[at];
-		at += 1 + row.beats.length;
-		return [row.id, start, ...row.beats.map(beat => beat.at)];
-	}));
-	if (!readOrder(text)) return refuse('발표 순서가 주소에 담기에는 너무 깁니다. 슬라이드를 줄인 구성을 고르세요.');
+	const { text, warning } = project.runAddressOf(deck, shown.deck);
+	if (warning) return refuse(warning);
 	return { source: { ...source, opened: shown }, address: { run, order: text } };
 }
