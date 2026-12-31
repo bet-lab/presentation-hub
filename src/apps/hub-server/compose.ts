@@ -24,7 +24,7 @@ import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, 
 import { hubUpdate } from '../../slices/hub-shell/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
-import { specimenDeck, specimenDiagram } from '../../slices/themes/index.server.ts';
+import { specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
 	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck,
@@ -493,7 +493,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	/** 라이브의 발표 문서. 사본은 작업 트리의 덱을 읽지 않으므로 반영이 끝나기를 기다리지 않는다. */
 	const readPage = (id: string, copy: DeckPageInput['copy'], use: (page: DeckPageInput, input: DocumentInput) => Promise<Response>) =>
 		read((generations, input) => use({ contentRoot, generations, id, shelf, base: liveDeckBase(id), copy }, input), copy === undefined);
-	const media = withBuiltinSvg(shelf, specimenDiagram);
+	const media = withBuiltinSvg(shelf, specimenPictures);
 	const cards = createPresenterCards();
 	const pictures = createThumbnails({
 		cacheDir: settings.cacheDir, engine: settings.captureEngine, serveMedia: captureMedia(media.serve), verifyMedia: media.verified
@@ -506,7 +506,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 	): ComparisonPorts => ({
 		open: async (id) => openDeckWithMedia({ ...await find(id), contentRoot, id, scenes }, shelf),
 		openVersion: (id, commit) => openVersionWithMedia({ checkout, contentRoot, id, commit, scenes }, shelf),
-		specimen: (height) => openDeckText(specimenDeck(height, media.ref), scenes),
+		specimen: (height, language) => openDeckText(specimenDeck(height, media.refs, language), scenes),
 		expand: (deck) => expandDeck(deck, scenes)
 	});
 	type Snapshot = <T>(use: (snapshot: GenerationsJson, root: string) => Promise<T>) => Promise<T>;

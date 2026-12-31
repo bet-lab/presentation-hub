@@ -19,13 +19,14 @@ const places = requestPlaces({
 		items: [{ id: 'deck-paper', title: '무늬 논문' }, { id: 'asset-rule', title: '반복무늬' }],
 		sets: [{ id: 'reading', name: '읽는 순서', members: [{ item: 'deck-paper', piece: 'page-2' }] }, { id: 'bare', name: '빈 묶음', members: [] }]
 	} },
-	themes: [{ meta: { id: 'night-field', name: '밤의 시야' } }],
+	themes: [{ meta: { id: 'night-field', name: '밤의 시야' } }, { meta: { id: 'night-field--en', name: '밤의 시야 영어' } }],
 	decks: [{ ok: false }, { ok: true, deck: talk }],
 	scenes: [{ id: 'big-number', name: '큰 숫자' }]
 }, {
 	segmentTitle: ({ props }) => String(props.title),
 	pieceName: (_, piece) => piece.replace('page-', '') + '쪽',
-	capture: ({ id }, piece) => id === 'deck-paper' ? '/media/' + (piece ?? 'page-1') : undefined
+	capture: ({ id }, piece) => id === 'deck-paper' ? '/media/' + (piece ?? 'page-1') : undefined,
+	specimenLanguage: ({ id }) => id.endsWith('--en') ? 'en' : 'ko'
 });
 
 function row(deck: string | null, target: RequestTargetJson, status: 'open' | 'doing' = 'open'): RequestRow {
@@ -96,6 +97,7 @@ describe('대상의 그림', () => {
 		['talk', { segment: 'end' }, '/hub/decks/talk/thumbnails/4?generation=g1&revision=3'],
 		['talk', { scene: 'big-number' }, '/hub/scenes/big-number/thumbnail?generation=g1&revision=3'],
 		[null, { theme: 'night-field' }, '/hub/themes/specimen/thumbnails/0?theme=night-field&generation=g1&revision=3'],
+		[null, { theme: 'night-field--en' }, '/hub/themes/specimen/thumbnails/0?theme=night-field--en&lang=en&generation=g1&revision=3'],
 		[null, { item: 'deck-paper', piece: 'page-2' }, '/hub/media/page-2'],
 		[null, { set: 'reading' }, '/hub/media/page-2']
 	])('%s의 %j는 %s에서 읽는다', (deck, target, src) => {

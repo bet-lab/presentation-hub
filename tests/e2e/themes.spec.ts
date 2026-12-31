@@ -15,7 +15,7 @@ import { worktreeChanges, worktreeSnapshot } from '../helpers/worktree.ts';
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
-/** 두 보기에서 비교 방식 전체가 화면 안에 남고 터치와 키보드로 왕복할 수 있어야 한다. */
+/** 두 보기에서 보기 방식 전체가 화면 안에 남고 터치와 키보드로 왕복할 수 있어야 한다. */
 test('테마 보기 전환이 좁은 화면에서도 잘리지 않는다', async ({ browser, baseURL }) => {
 	for (const [width, height] of [[320, 640], [360, 800], [390, 844], [1440, 900]]) {
 		const mobile = width < 600;
