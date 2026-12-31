@@ -20,6 +20,7 @@ import { validWorkspace } from './library.wire.ts';
 import type { DeckSavePorts, EditorMediaPorts, FinalPorts, RequestPorts } from './ports.ts';
 import { inboxTrailer } from './request-inbox.server.ts';
 import type { Access, ResourceAccess } from './resource-access.server.ts';
+import { saveRefusal } from './theme-language.server.ts';
 import { regularFile } from './worktree.server.ts';
 import type { WriterCheckout } from './writer-guard.server.ts';
 import { conditionalJson, decode, fileTag, invalid, refused, responseHeaders, stale } from './write-request.server.ts';
@@ -35,6 +36,8 @@ function absent() {
 	response.headers.set('x-deck-missing', '1');
 	return response;
 }
+/** 앞 모습으로 돌아가는 저장이다. 그사이 덱의 언어가 바뀌었어도 쓰던 테마로 돌아갈 수 있다. */
+const returning = (request: Request) => /(?:^|,)(?:undo|redo|restoreDeck)(?:,|$)/.test(request.headers.get('x-deck-operations') ?? '');
 const deckPath = (id: string) => 'decks/' + id + '/deck.json';
 
 const closed: Access = { writable: false, held: null };
@@ -220,6 +223,11 @@ export function createDeckService(access: ResourceAccess, ports?: DeckSavePorts,
 			if (!result.ok) return Response.json({ message: '덱의 내용을 확인해 주세요.', issues: result.issues }, {
 				status: 422, headers: responseHeaders()
 			});
+			// 복제와 최종본은 원본이 쓰던 테마를 그대로 이어받는다.
+			if (ports.themeRefusal && !copy && !returning(request)) {
+				const reason = await saveRefusal(ports.themeRefusal, writer.root, head, { before: previous, after: decode(result.bytes) ?? '' });
+				if (reason) return refused(422, reason);
+			}
 			const tag = fileTag(result.bytes);
 			let message = '';
 			if (key !== null) {

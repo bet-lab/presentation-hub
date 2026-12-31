@@ -24,7 +24,7 @@ import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, 
 import { hubUpdate } from '../../slices/hub-shell/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
-import { specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
+import { deckThemeRefusal, specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
 	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck,
@@ -373,6 +373,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			},
 			...deckSaveApi(saving.scenes, deckScenes.workspace),
 			noteScenes: deckScenes,
+			themeRefusal: deckThemeRefusal,
 			presents,
 			bornIn,
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } }),
@@ -449,7 +450,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 				...candidate(commit), remote, reportLibrary, interrupted, report: (_, brief, deck) => report?.(brief, deck)
 			}, use, undefined, base),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
-			keepLooks: (landed) => keepFormerLooks(landed, lookCodes)
+			keepLooks: (landed) => keepFormerLooks(landed, lookCodes),
+			themeRefusal: deckThemeRefusal
 		}
 	}, { ...options, building, noteRequests: { dataDir: baking.dataDir } });
 	// 라이브의 목록만 미리 찍는다. 작업 공간은 연 사람이 볼 것만 찍는다.

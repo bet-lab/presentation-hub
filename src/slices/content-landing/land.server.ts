@@ -6,7 +6,8 @@ import { finalsMessage, heldFinals } from './final-guard.server.ts';
 import { mergeCommits, readExperiment } from './land-merge.server.ts';
 import { drawnLooks, withFormerLooks, withoutLooks, type FormerLooks } from './land-takes.server.ts';
 import type { StrayFile } from './merged-deck.server.ts';
-import type { KeepLooks, KeptLooks } from './ports.ts';
+import type { KeepLooks, KeptLooks, ThemeRefusal } from './ports.ts';
+import { landingRefusals } from './theme-language.server.ts';
 import { writerRefusal } from './writer-guard.server.ts';
 export { mergeCommits, type MergeReport } from './land-merge.server.ts';
 
@@ -47,6 +48,8 @@ export type LandPorts<C extends Candidate> = {
 	publish: (candidate: C, apply: Apply, expected?: string) => Promise<boolean | 'external'>;
 	/** 실험을 합칠 때 그림이 달라진 구간의 앞 모습을 고른다. 없으면 남기지 않는다. 동기화에서는 부르지 않는다. */
 	keepLooks?: KeepLooks;
+	/** 실험을 합칠 때 덱에 새로 적용한 테마가 덱의 언어와 맞는지 묻는다. 동기화에서는 부르지 않는다. */
+	themeRefusal?: ThemeRefusal;
 };
 
 /** 서버 응답용 자료. recovery면 head는 마지막 관찰값일 뿐이다. 같은 라이브의 다음 쓰기 전에 이 자료로 복구한다. */
@@ -122,6 +125,8 @@ export async function withPreparedLand<C extends Candidate, T>(
 	if (plain === null || plain === expected) return finish(report);
 	const finals = review ? await heldFinals(root, { live: expected, head: source }, (await changesOf(root, expected, plain)).keys()) : [];
 	if (finals.length) return finish({ ...report, problem: 'validation', issues: [finalsMessage('files', finals)] });
+	const unfit = review && ports.themeRefusal ? await landingRefusals(ports.themeRefusal, root, { live: expected, merged: plain }) : [];
+	if (unfit.length) return finish({ ...report, problem: 'validation', issues: unfit });
 	const landing = { root, live: expected, merged: plain, source };
 	let looks: FormerLooks | undefined = review && ports.keepLooks ? await withFormerLooks(landing, ports.keepLooks) : undefined;
 	for (let again = false; ; again = true) {
