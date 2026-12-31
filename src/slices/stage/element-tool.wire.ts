@@ -16,6 +16,7 @@ const command = v.variant('act', [
 	v.strictObject({ ...stamp, act: v.literal('look'), place: v.nullable(place) }),
 	v.strictObject({ ...stamp, act: v.literal('pick'), x: coordinate, y: coordinate }),
 	v.strictObject({ ...stamp, act: v.literal('up') }),
+	v.strictObject({ ...stamp, act: v.literal('next-text') }),
 	v.strictObject({ ...stamp, act: v.literal('hover'), x: coordinate, y: coordinate }),
 	// 목록의 항목은 덱의 판독기(deck-plan.wire.ts 의 readAdjust)가 읽는다
 	v.strictObject({ ...stamp, act: v.literal('try'), adjust: v.nullable(v.array(v.unknown())) })
@@ -30,6 +31,8 @@ export type BoxJson = { readonly x: number; readonly y: number; readonly w: numb
 /** 글자의 값. family 는 테마 id 를 뺀 가족의 이름이고, 테마가 싣지 않는 글꼴이면 null 이다. size 는 요소에 걸 값의 단위다 */
 export type LettersJson = {
 	readonly family: string | null;
+	/** 테마의 세 역할 중 첫 글꼴이 하나에만 맞을 때 그 역할 */
+	readonly role?: 'heading' | 'sans' | 'mono';
 	readonly size: number;
 	readonly weight: number;
 	readonly align: 'left' | 'center' | 'right';
@@ -49,6 +52,8 @@ export type PickedJson = {
 	/** 이 요소의 항목과 목록 칸 전체의 항목이 몇 번째인지 */
 	readonly own: number | null;
 	readonly all: number | null;
+	/** 첫 글에 글자 값을 건 항목 번호. 무대가 덮어쓴 순서다 */
+	readonly letterItems?: readonly number[];
 	readonly name: string;
 	readonly text: string;
 	/** 더 올라갈 묶음이 없다 */
@@ -85,7 +90,7 @@ export type ColumnsJson = {
 };
 
 export type ElementAnswerJson =
-	| { readonly act: 'look' | 'pick' | 'up'; readonly picked: PickedJson | null; readonly columns: ColumnsJson | null }
+	| { readonly act: 'look' | 'pick' | 'up' | 'next-text'; readonly picked: PickedJson | null; readonly columns: ColumnsJson | null }
 	| { readonly act: 'hover'; readonly over: BoxJson | null }
 	| { readonly act: 'try'; readonly box: BoxJson | null };
 

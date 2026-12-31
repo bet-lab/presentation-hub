@@ -44,3 +44,21 @@ export const syncNextStep = {
 	land: '그 실험에서 「라이브 변경 가져오기」로 충돌을 풀고 라이브에 합치면 동기화를 다시 시작합니다.',
 	recover: ''
 };
+
+/** 검사 메시지에는 파일 경로나 원문이 섞일 수 있어 규칙별로 안내한다. */
+export const checkReason = {
+	'beat-order': '앞 멈춤점보다 진행도를 높이세요.',
+	'beat-out-of-range': '멈춤점이 재생 범위를 벗어났습니다.',
+	'beat-at-range-start': '멈춤점이 도착 화면과 겹칩니다.',
+	'duplicate-segment-id': '앞 슬라이드와 같은 ID를 썼습니다.',
+	'prop-field': '장면에 필요한 칸의 이름이나 값이 맞지 않습니다.',
+	'deck-version-newer': '더 새 버전의 허브에서 만든 덱입니다.',
+	'deck-shape': '덱 파일의 형식이 올바르지 않습니다.',
+	'deck-unreadable': '덱 파일을 읽지 못했습니다.',
+	'pin-stray': '지정한 컴포넌트 버전이 저장 이력에 없습니다.',
+	'theme-missing': '덱에 쓰인 테마를 찾을 수 없습니다.',
+	'media-missing': '그림이나 영상에 필요한 파일이 없습니다.',
+	'media-format': '그림이나 영상의 형식이 용도에 맞지 않습니다.',
+	'media-metadata-invalid': '그림이나 영상의 등록 정보와 파생본 관계를 확인하세요.',
+	unknown: '덱 검사를 통과하지 못했습니다.'
+};

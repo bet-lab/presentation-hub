@@ -69,12 +69,15 @@ export type DeskDeck = {
 export type Room = { readonly right: number; readonly bottom: number };
 
 export type DeskOptions = {
+	onlyShown?: boolean;
 	root: HTMLElement;
 	effects: Pick<StageEffects, 'now' | 'after'>;
 	requests: SlideRequests;
 	deck: DeskDeck;
 	/** 적는 동안 그림을 세워 둔다 */
 	hold(on: boolean): void;
+	/** 칸이 열려 그림 위의 누름과 끌기를 이제 이 묶음이 받는다 */
+	took(): void;
 	/** 탭이 차지한 자리만큼 무대를 비켜 세운다 */
 	room(taken: Room): void;
 	/** 지금 화면 가리개가 켜져 있는지. 가린 동안에는 강제 해제하지 않고 가리키기를 중단한다 */
@@ -93,6 +96,8 @@ export type RequestDesk = {
 	toggle(): void;
 	/** 바로 적게 한다. 열려 있던 탭에서는 글 칸으로 초점만 옮긴다 */
 	write(): void;
+	/** 그림 위의 누름과 끌기를 다른 도구에 내준다. 열린 칸을 닫고 쓰던 글은 남긴다 */
+	release(): void;
 	/** 화면의 단추를 숨겨 두었는지(H 키) 받는다. 숨기면 칸을 닫고, 숨겨 둔 동안에는 상태도 보이지 않는다 */
 	conceal(on: boolean): void;
 	/** 다 고친 요청이 있으면 보던 자리에서 새 내용을 연다 */
@@ -281,7 +286,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 		if (layout !== 'side' && layout !== 'sheet') return;
 		const position = deck.position();
 		tab.draw({
-			...rows.view(), sending: [...sending.keys()], slideOf: (segment) => deck.slide(segment), now: Date.now(),
+			...rows.view(), onlyShown: !!o.onlyShown, sending: [...sending.keys()], slideOf: (segment) => deck.slide(segment), now: Date.now(),
 			here: position === null ? null : { segment: position.seenId, slide: position.seenSegment + 1 }
 		});
 	};
@@ -327,6 +332,7 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 	};
 	/** 칸을 여닫거나 교체하면 앞 글의 전송을 취소하고, 새 칸의 권한을 읽는다. */
 	const show = (on: boolean, compact = false, focus = true): void => {
+		if (on && !open) o.took();
 		open = on;
 		cancelSend();
 		accessState = null;
@@ -658,6 +664,9 @@ export function createRequestDesk(o: DeskOptions & { hub: RequestHub }): Request
 			still();
 			draw();
 			render();
+		},
+		release: () => {
+			if (open) show(false);
 		},
 		conceal: (on) => {
 			concealed = on;

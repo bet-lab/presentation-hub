@@ -129,7 +129,7 @@ afterEach(() => {
 	vi.useRealTimers();
 });
 
-type Shown = { at: number; total: number; time: number; elapsedMs: number; connected: boolean };
+type Shown = { at: number; total: number; time: number; elapsedMs: number; connected: boolean; zoomTurn?: number };
 type Order = StageOrder;
 
 // 발표 화면과 발표자 보기 하나를 이어 준다. 시계는 가짜 Date 로 잰다.
@@ -137,9 +137,10 @@ function rig(options: { stageHash?: string } = {}) {
 	const stage = fakeWindow(options.stageHash ?? `#s=${TOKEN}&at=0`);
 	const orders: Order[] = [];
 	let at = 0;
+	let zoomTurn: number | undefined;
 	let base = Date.now();
 	const stageSource = {
-		state: () => ({ at, total: 5, time: 0, elapsedMs: Date.now() - base }),
+		state: () => ({ at, total: 5, time: 0, elapsedMs: Date.now() - base, ...(zoomTurn !== undefined && { zoomTurn }) }),
 		onCommand: (c: Order) => {
 			orders.push(c);
 			if (c.action === 'resetClock') base = Date.now();
@@ -156,10 +157,50 @@ function rig(options: { stageHash?: string } = {}) {
 		teardown.push(p.close);
 		return { p, shown, win };
 	};
-	return { stage, link, orders, presenter, setAt: (n: number) => (at = n) };
+	return { stage, link, orders, presenter, setAt: (n: number) => (at = n), setTurn: (n: number) => (zoomTurn = n) };
 }
 
 describe('포트 운반', () => {
+	it('확대에 딸린 명령에는 보낸 창을 싣는다. 창마다 다르고, 한 창의 것은 늘 같다', async () => {
+		const { link, orders, presenter } = rig();
+		link.publish();
+		const [one, two] = [presenter(), presenter()];
+		await settle();
+		// 두 창의 포트는 서로 차례를 지키지 않으므로 하나씩 보낸다
+		for (const send of [
+			() => one.p.send('aim', 0), () => two.p.send('aim', 0), () => one.p.send('unzoom'),
+			() => two.p.send('zoom', 0, { x: 0, y: 0, w: 10, h: 10 }), () => one.p.send('next')
+		]) {
+			send();
+			await settle();
+		}
+		const [a, b, c, d, next] = orders;
+		expect([a?.win === c?.win, b?.win === d?.win, a?.win === b?.win, typeof a?.win]).toEqual([true, true, false, 'string']);
+		expect(next).toEqual({ action: 'next' });
+	});
+
+	it('확대에 딸린 명령에는 마지막으로 받은 확대의 차례를 싣는다. 차례를 모르는 발표 화면이면 싣지 않는다', async () => {
+		const { link, orders, presenter, setTurn } = rig();
+		link.publish();
+		const { p, shown } = presenter();
+		await settle();
+		const send = async (): Promise<unknown[]> => {
+			orders.length = 0;
+			p.send('aim', 0);
+			p.send('zoom', 0, { x: 0, y: 0, w: 10, h: 10 });
+			p.send('unzoom');
+			p.send('next');
+			await settle();
+			return orders.map((order) => 'turn' in order ? order.turn : '없음');
+		};
+		expect(await send()).toEqual(['없음', '없음', '없음', '없음']);
+		setTurn(7);
+		link.publish();
+		await settle();
+		expect(shown.at(-1)?.zoomTurn).toBe(7);
+		expect(await send()).toEqual([7, 7, 7, '없음']);
+	});
+
 	it('다시 연 청중 창의 이름을 모르면 토큰이 있는 주소를 복사해도 포트를 받지 못한다', async () => {
 		const name = 'ph-stage-' + 'b'.repeat(32);
 		const original = fakeWindow();

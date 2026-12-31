@@ -18,7 +18,7 @@ import {
 	SlideReference,
 	SlideRequests
 } from './boot.model.ts';
-import { DeckId, DeckInput, DeckScreen, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine, RequestPictures } from './boot.values.ts';
+import { DeckId, DeckInput, DeckScreen, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine, RequestPictures, SourceStops } from './boot.values.ts';
 import { MediaHash } from './canvas.values.ts';
 import { BakedScenes, SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
 import { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
@@ -53,7 +53,7 @@ export type BootJson =
 			presenter?: string;
 			input?: string;
 			screen?: string;
-			references?: { deck: string; slides: { line: string; edit: string }[] };
+			references?: { deck: string; sourceStops?: number[]; slides: { line: string; edit: string }[] };
 			requests?: { url: string; deck: string; events: string; ask: string; pictures?: Record<string, string> };
 	  }
 	| { mode: 'present' | 'capture'; fontTimeoutMs?: number; errors: BootIssueJson[] }
@@ -184,7 +184,7 @@ const readDerived = (wrong: FieldName[], raw: unknown): DerivedMedia => {
 
 /** 에이전트용 주소. 한 줄이라도 틀리면 통째로 틀린 값이다. 줄이 어긋나면 다른 슬라이드의 주소를 복사하게 된다 */
 const readReferences = (raw: unknown): DeckReferences | InvalidValue => {
-	if (!isRecord(raw) || !Array.isArray(raw.slides) || Object.keys(raw).some((key) => key !== 'deck' && key !== 'slides')) return new InvalidValue();
+	if (!isRecord(raw) || !Array.isArray(raw.slides) || Object.keys(raw).some((key) => key !== 'deck' && key !== 'slides' && key !== 'sourceStops')) return new InvalidValue();
 	const deck = ReferenceLine.parse(raw.deck);
 	if (deck instanceof InvalidValue) return deck;
 	const slides: SlideReference[] = [];
@@ -195,7 +195,8 @@ const readReferences = (raw: unknown): DeckReferences | InvalidValue => {
 		if (line instanceof InvalidValue || edit instanceof InvalidValue) return new InvalidValue();
 		slides.push(new SlideReference(line, edit));
 	}
-	return new DeckReferences(deck, slides);
+	const stops = 'sourceStops' in raw ? SourceStops.parse(raw.sourceStops) : null;
+	return stops instanceof InvalidValue ? stops : new DeckReferences(deck, slides, stops);
 };
 
 const REQUEST_KEYS = new Set(['url', 'deck', 'events', 'ask', 'pictures']);

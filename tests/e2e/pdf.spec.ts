@@ -360,3 +360,38 @@ test('뒤에서 미리 띄운 그림이 깨지면 PDF와 자동 검사는 그림
 		await hub.close();
 	}
 });
+
+test('발표에서 제외한 장의 글·노트·매체는 두 방식의 PDF에 남지 않는다', async () => {
+	test.setTimeout(180_000);
+	const copy = await copyExampleContent();
+	try {
+		const path = join(copy.root, 'decks/demo/deck.json');
+		const value = JSON.parse(await readFile(path, 'utf8'));
+		const [board, first, last] = value.segments;
+		board.skip = true;
+		board.props.title = 'PRIVATEBOARD';
+		board.notes = 'PRIVATENOTE';
+		board.beats[0].notes = 'PRIVATEBEAT';
+		first.props.title = 'VISIBLEFIRST';
+		last.props.title = 'VISIBLELAST';
+		last.beats = [{ at: 1 }];
+		value.segments = [first, board, last];
+		await writeFile(path, JSON.stringify(value));
+		for (const pages of ['slide', 'stop']) {
+			const out = join(where().out, 'excluded-' + pages + '.pdf');
+			const ran = await run(process.execPath, ['build/pdf.js', 'demo', '--content', copy.root, '--out', out, '--pages', pages], HUB);
+			expect(ran.code, ran.output).toBe(0);
+			const bytes = await readFile(out);
+			const pdf = await readPdf(new Uint8Array(bytes));
+			expect(pdf.pages).toHaveLength(pages === 'slide' ? 2 : 3);
+			const text = pdf.pages.map(pageText).join('').replace(/\s/g, '');
+			expect(text).toContain(first.props.title);
+			expect(text).toContain(last.props.title);
+			for (const value of [board.props.title, board.notes, board.beats[0].notes, board.props.clip.slice(6)]) {
+				expect((text + JSON.stringify(pdf.metadata) + bytes.toString('latin1')).includes(value), value).toBe(false);
+			}
+		}
+	} finally {
+		await copy.cleanup();
+	}
+});

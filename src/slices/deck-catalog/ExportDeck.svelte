@@ -65,6 +65,7 @@
 	const kept = $derived(urls.baked !== undefined && format !== 'pdf');
 	const wait = $derived.by(() => {
 		if (!deck) return '덱이 목록에 없습니다.';
+		if (deck.excluded && !deck.segmentCount) return '모든 슬라이드가 제외되어 내보낼 수 없습니다.';
 		if (older.length) return '다음 슬라이드를 열어 새 판으로 옮긴 뒤 다시 내보내세요.';
 		if (kept && format === 'html' && deck.bake?.html === 'too-large' && (bake === 'ready' || bake === 'placeholder')) {
 			return '파일이 커서 HTML 크기 한도를 넘었습니다. ZIP을 선택하면 받을 수 있습니다.';

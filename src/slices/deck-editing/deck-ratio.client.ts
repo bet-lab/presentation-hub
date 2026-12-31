@@ -63,9 +63,15 @@ export function createDeckRatio({ current, commit, saved, regions, publish, tell
 
 	/** 끝까지 찬 구간을 찾아 건넨다. 다 읽지 못했으면 null이고, 취소했거나 덱이 바뀌었으면 부르지 않는다 */
 	async function search(ids: readonly string[], finish: (found: string[] | null) => void) {
+		const { deck } = current();
+		const rows = deck.segments.filter(({ id }) => ids.includes(id));
+		// 이어진 장의 맞춤은 발표에 남은 조각의 그림으로 함께 정한다.
+		const linked = new Set(rows.flatMap(({ skip, part }) => !skip && part ? [part] : []));
+		const excluded = rows.filter(({ skip, part }) => skip && !(part && linked.has(part))).length;
+		if (excluded) tell(`발표에서 제외한 슬라이드 ${excluded}장은 그림을 확인하지 않고 만든 모양 그대로 둡니다.`);
+		if (excluded === ids.length) return finish([]);
 		const stop = new AbortController();
 		const { signal } = stop;
-		const { deck } = current();
 		const wait = (ms = WAIT_MS) => setTimeout(() => { stop.abort(); }, ms);
 		const own = { stop, deck, before: formatDeck(deck), timer: wait(WRITE_MS) };
 		running = own;

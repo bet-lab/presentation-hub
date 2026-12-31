@@ -59,6 +59,7 @@ export function openView(more: Partial<ViewOptions> = {}) {
 	let receive: ((state: LinkState) => void) | null = null;
 	let changed: ((different: boolean) => void) | null = null;
 	const sent: [LinkAction, number | undefined][] = [];
+	const zooms: LinkState['zoom'][] = [];
 	const ticks: (() => void)[] = [];
 	const life = { portClosed: false, ticking: true, reopened: 0 };
 	const root = document.createElement('div');
@@ -73,7 +74,10 @@ export function openView(more: Partial<ViewOptions> = {}) {
 		connect: (onState) => {
 			receive = onState;
 			return {
-				send: (action, at) => sent.push([action, at]),
+				send: (action, at, zoom) => {
+					sent.push([action, at]);
+					if (zoom !== undefined) zooms.push(zoom);
+				},
 				reopen: () => {
 					life.reopened += 1;
 				},
@@ -102,6 +106,8 @@ export function openView(more: Partial<ViewOptions> = {}) {
 	return {
 		root,
 		sent,
+		/** zoom 명령에 실은 영역 */
+		zooms,
 		life,
 		prev,
 		next,

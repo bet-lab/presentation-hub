@@ -2,6 +2,7 @@
  * 작은 그림의 이름을 그 그림을 정하는 것만으로 짓는다. 화면은 이 이름으로 받은 그림을 다시 찾고, 서버는 저장된 덱에서 이름을 다시 지어
  * 청한 것과 같을 때만 그린다. 그래서 저장 앞뒤나 바깥 변경과 겹쳐도 다른 모습의 그림이 오지 않는다. 화면과 서버가 함께 쓴다.
  */
+import { previewDeckFor } from './output.client.ts';
 import type { OpenDeckJson } from './deck.wire.ts';
 import type { DeckJson, SegmentJson, TakeJson } from './format.wire.ts';
 import { deckUrl, type DeckAddress } from './save-api.wire.ts';
@@ -58,9 +59,14 @@ const linkedBefore = ({ segments }: DeckJson, { part }: SegmentJson, index: numb
 
 /** 구간의 멈춘 그림들의 이름. 같으면 덱을 고쳐 저장했어도 같은 그림이다 */
 export function lookName({ deck, generation }: Pictured, { segment, index }: Placed): string {
+	const skipped = deck.segments[index]?.skip;
+	const page = numbered(deck, segment) && !skipped;
+	const before = skipped ? [] : linkedBefore(deck, segment, index);
+	const start = before.findLastIndex((row) => row.skip) + 1;
 	return print([
-		generation.id, deck.theme, deck.canvas, deck.type ?? null, numbered(deck, segment) ? index : null,
-		linkedBefore(deck, segment, index).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
+		generation.id, deck.theme, deck.canvas, deck.type ?? null, page ? deck.segments.slice(0, index).filter((row) => !row.skip).length : null,
+		...(skipped && numbered(deck, segment) && segment.source ? ['source'] : []),
+		before.slice(start).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
 	]);
 }
 
@@ -119,9 +125,12 @@ export function pictureDeck(
 	const segment = take ? shownTake(home, take, sceneOf) : home;
 	if (!segment) return 'undrawable';
 	if (lookName({ deck, generation }, { segment, index }) !== want.look || want.beat > segment.beats.length) return 'changed';
-	const before = numbered(deck, segment) ? deck.segments.slice(0, index) : linkedBefore(deck, segment, index);
+	const shown = previewDeckFor(deck, home.id);
+	const place = shown.segments.findIndex((row) => row.id === segment.id);
+	const picture = take && !take.use ? { ...segment, ...(home.skip && { skip: home.skip }) } : shown.segments[place];
+	const before = numbered(shown, segment) ? shown.segments.slice(0, place) : linkedBefore(shown, shown.segments[place], place);
 	return {
-		deck: withoutTakes({ ...(want.theme === undefined || want.theme === deck.theme ? deck : inTheme(deck, want.theme)), segments: [...before, segment] }),
+		deck: withoutTakes({ ...(want.theme === undefined || want.theme === deck.theme ? shown : inTheme(shown, want.theme)), segments: [...before, picture] }),
 		stop: before.reduce((sum, { beats }) => sum + 1 + beats.length, want.beat)
 	};
 }

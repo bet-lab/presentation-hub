@@ -71,6 +71,7 @@ export function slideDifferences(a: SegmentJson, b: SegmentJson, scenes: SceneMe
 	const rows: Row[] = [];
 	compareLooks(rows, '', a, b, scenes);
 	compare(rows, '연결', a.part, b.part);
+	compare(rows, '발표 제외', a.skip, b.skip);
 	compare(rows, '구역', a.section, b.section);
 	const list = (slide: SegmentJson) => slide.takes?.map(({ id }) => id);
 	if (canonical(list(a)) !== canonical(list(b))) {

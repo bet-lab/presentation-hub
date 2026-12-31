@@ -171,3 +171,20 @@ describe('묶은 장면을 쓰는 덱', { timeout: 120_000 }, () => {
 		expect(listed.scenes.map(({ id }) => id)).toEqual(expect.arrayContaining(['edited', `edited@${first}`, `other@${first}`]));
 	});
 });
+
+it.each([0, 2])('짓지 못한 묶은 장면은 파일의 segments[%i]에 한 번만 알린다', { timeout: 120_000 }, async (index) => {
+	const segments = ['hidden', 'middle', 'last'].map((id, i) => segment(id, {
+		scene: i === index ? 'edited@' + 'a'.repeat(40) : 'edited', ...(i === 0 && { skip: true })
+	}));
+	await repo.put({ 'decks/skipped/deck.json': deckJson({ id: 'skipped', title: '제외', segments }) });
+	try {
+		const ran = await check('skipped');
+		expect(ran.code, ran.out + ran.err).toBe(index === 0 ? 0 : 1);
+		expect(JSON.parse(ran.out).issues).toMatchObject([{
+			level: index === 0 ? 'warning' : 'error', rule: 'pinned-scene',
+			segment: { number: index + 1, id: segments[index].id }
+		}]);
+	} finally {
+		await repo.put({ 'decks/skipped': null });
+	}
+});

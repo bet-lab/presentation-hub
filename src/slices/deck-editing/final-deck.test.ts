@@ -160,3 +160,16 @@ describe('저장 검사가 막은 덱', () => {
 		expect(blockedDeck({ text, id: 'other', media: [gone], themes: [] }, chart)).toBeNull();
 	});
 });
+
+it('첫 장이 빠진 최종본의 표지와 복원한 덱이 같고 전체 제외는 거절한다', async () => {
+	const first = row('hide', 'chart', { skip: true, notes: '빠질 노트', props: { title: '빠질 그림' } });
+	const last = row('cover', 'title');
+	const keep = (...rows: SegmentJson[]) => keptDeck({ id: 'talk', text: formatDeck(deck(rows)), head: HEAD, scenes: [] }, codes());
+	const saved = await keep(first, last);
+	if (!saved.ok) throw new Error(saved.message);
+	expect(read(saved.text, 'talk').segments).toEqual([last]);
+	const restored = await reopenedDeck({ text: saved.text, source: 'talk', id: 'back', title: '복원', head: HEAD }, codes(), metas);
+	if (!restored.ok) throw new Error(restored.message);
+	expect(read(restored.text, 'back').segments).toEqual([last]);
+	expect(await keep(first)).toMatchObject({ ok: false, message: expect.stringContaining('모든 슬라이드') });
+});

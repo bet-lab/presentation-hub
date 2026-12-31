@@ -9,7 +9,7 @@ afterEach(() => {
 });
 
 /** 문서의 키를 듣고, 부른 동작의 이름을 차례로 모은다. open 이면 전체 보기를 연 채로 시작한다 */
-function listen(open = false): string[] {
+function listen(open = false, zoomed = false): string[] {
 	const calls: string[] = [];
 	const flip = (name: string) => (): void => {
 		open = name === 'toggle' && !open;
@@ -23,6 +23,7 @@ function listen(open = false): string[] {
 		last: () => calls.push('last'),
 		black: () => calls.push('black'),
 		white: () => calls.push('white'),
+		zoom: { toggle: () => calls.push('확대'), active: () => zoomed },
 		notes: { scroll: (way) => calls.push(`노트 ${way}`), resize: (way) => calls.push(`글자 ${way}`) },
 		number: { handles: () => false, press: (code) => calls.push(`번호 ${code}`), clear: () => undefined },
 		overview: { isOpen: () => open, toggle: flip('toggle'), close: flip('close'), move: (step) => calls.push(`칸 ${step}`) }
@@ -111,6 +112,24 @@ describe('발표자 보기의 키', () => {
 		down('KeyO');
 		up('KeyO');
 		expect(calls).toEqual(['toggle', 'toggle']);
+	});
+
+	it('Z 는 확대할 곳을 고르게 하고, Escape 는 확대한 동안에만 되돌린다. 전체 보기를 연 동안에는 받지 않는다', () => {
+		const plain = listen();
+		down('KeyZ');
+		down('KeyZ', { repeat: true });
+		up('KeyZ');
+		expect(down('Escape').defaultPrevented).toBe(false);
+		expect(plain).toEqual(['확대']);
+		stop?.();
+		const zoomed = listen(false, true);
+		expect(down('Escape').defaultPrevented).toBe(true);
+		expect(zoomed).toEqual(['확대']);
+		stop?.();
+		const browsing = listen(true, true);
+		down('KeyZ');
+		down('Escape');
+		expect(browsing).toEqual(['close']);
 	});
 
 	it('전체 보기를 연 동안 방향키와 Home·End 는 칸을 옮기고, PageDown·PageUp 은 그대로 덱을 넘기며, Escape 는 닫는다', () => {

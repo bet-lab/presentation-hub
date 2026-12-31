@@ -1,6 +1,7 @@
 /** 라이브 동기화의 주기·변경·수동 요청을 한 회차로 모은다. 쓰기 큐는 run만 연다. */
 import { AsyncLocalStorage } from 'node:async_hooks';
 import * as v from 'valibot';
+import { syncChecks } from './sync-checks.server.ts';
 import { FinalTheme } from './command-transfer.wire.ts';
 import { afterLiveChange } from './sync.decide.ts';
 import { AutomaticSync, LandBeforeSync, ManualSync, RecoverSync, WaitForOthers, type SyncPolicy } from './sync.model.ts';
@@ -10,6 +11,7 @@ const commit = v.fallback(v.nullable(v.pipe(v.string(), v.regex(/^(?:[a-f0-9]{40
 
 /** 큐 밖에 보관하거나 CLI로 내보내기 전에 정의한 코드·객체 이름만 남긴다. */
 const reportSchema = v.object({
+	checks: v.fallback(v.optional(syncChecks), undefined),
 	finalTheme: v.optional(FinalTheme),
 	state: v.picklist(['disabled', 'synced', 'stopped', 'unpublished']),
 	stage: v.picklist(['disabled', 'fetch', 'download', 'land', 'conflict', 'upload', 'push', 'share', 'open', 'delete', 'done']),
@@ -35,6 +37,7 @@ export type RemoteAnswer = 'answers' | 'silent' | 'refused' | 'held';
 /** run은 서버의 기존 허가·복구를 거쳐 라이브만 동기화한다. 쓰기 거부면 null이다. */
 export type SyncSchedulePorts = {
 	enabled: boolean;
+	notify?: () => void;
 	/** 허가와 시작 복구를 마친 같은 라이브의 기기 기록이다. */
 	initial?: { report: ScheduledReport | null; lastSyncedAt: string | null; recheck?: true; periods?: number; backoff?: CheckBackoff };
 	/** 빌드나 가져오기 없이 원격과 라이브의 끝 커밋만 비교한다. */
@@ -255,6 +258,7 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 			}
 		}
 		running = undefined;
+		if (!closed) ports.notify?.();
 		const stopped = closed || !enabled || policy instanceof LandBeforeSync;
 		// 연결이나 다른 허브의 매체를 기다리는 동안의 변경은 다음에 도는 회차가 함께 올린다.
 		if (stopped || policy instanceof ManualSync || policy instanceof WaitForOthers) clearTimers();
@@ -272,12 +276,14 @@ export function createSyncSchedule(ports: SyncSchedulePorts): SyncSchedule {
 		if (policy instanceof LandBeforeSync) return Promise.resolve(report);
 		clearTimers();
 		running = Promise.resolve().then(() => scope(ports.run)).then(finish, () => finish(null));
+		ports.notify?.();
 		return running;
 	}
 
 	/** 앞 회차 도중에도 변경마다 마지막 시각을 다시 센다. 만료해도 실행 중인 회차에 삼켜지지 않는다. */
 	function changed(head?: string, landed: ConflictExperiment | null = null) {
 		if (closed || !enabled) return;
+		ports.notify?.();
 		const next = afterLiveChange(policy, landed);
 		if (next instanceof LandBeforeSync || ((next instanceof ManualSync || next instanceof WaitForOthers) && !running)) return;
 		if (next === policy && head && head === lastHead) return;

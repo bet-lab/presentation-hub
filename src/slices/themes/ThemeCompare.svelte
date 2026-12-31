@@ -25,6 +25,9 @@
 	import ThemeRow from './ThemeRow.svelte';
 	import ThemeToolbar from './ThemeToolbar.svelte';
 	import ThemeStage from './ThemeStage.svelte';
+	import ThemeInspectOverlay from './ThemeInspectOverlay.svelte';
+	import ThemeInspectPanel from './ThemeInspectPanel.svelte';
+	import { themeInspection } from './theme-inspect.svelte.ts';
 	import ThemeSearch from './ThemeSearch.svelte';
 	import ThemeTargetBar from './ThemeTargetBar.svelte';
 	import ThemeUse from './ThemeUse.svelte';
@@ -64,6 +67,11 @@
 	/** 상세에서 견본 대신 글꼴·색·레이아웃의 값을 본다 */
 	const specShown = $derived(detail && params.get('spec') === '1');
 	const large = $derived(params.get('large') === '1');
+	/** 크게 보며 여백과 글꼴을 재는지 */
+	const inspecting = $derived(large && params.get('inspect') === '1');
+	/** 크게 볼 때는 덱 전체 글자 설정까지 둔, 적용한 뒤의 모습이 기본이다. 견본과 비교 목록에는 없는 구분이다 */
+	const applying = $derived(large && !!deck && params.get('basis') !== 'theme');
+	const inspection = themeInspection();
 	let directory = $state.raw<Book | null>(null);
 	let decks = $state.raw<DeckSummary[]>([]);
 	let loaded = $state.raw<{ url: string; info: Positions }>();
@@ -195,6 +203,7 @@
 		theme: theme.id, generation: info?.generation ?? '', comparison: info?.input ?? '',
 		...(!deck && languageOf(theme) === 'en' && { lang: 'en' }), ...(height === 800 && { height: '800' })
 	});
+	const enlargedUrl = (theme: ThemeMeta) => url(theme, 'capture') + (applying ? '&applied=1' : '');
 	const styleOf = (theme: ThemeMeta) => generation?.themeStyles[theme.id];
 	const specs = themeSpecs(() => (large ? [] : pair ? rows : specShown && selected ? [selected] : []).map((theme) => ({ id: theme.id, css: styleOf(theme), canvas })));
 	const unread = $derived([
@@ -522,8 +531,14 @@
 
 {#snippet requestPreview(overlay: Snippet<[HTMLIFrameElement]>)}
 	{#if selected && info}
+		<!-- 요청 기록에는 기준이 없다. 표시한 자리가 다른 그림에 놓이지 않게 늘 같은 그림을 쓴다. -->
+		{#if info.withoutType && applying}<p class="mb-2 text-xs text-muted-foreground" data-without-type>요청의 그림에는 덱 전체 글자 설정을 반영하지 않습니다.</p>{/if}
 		<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} {overlay} onshow={(value) => pointing = value} />
 	{/if}
+{/snippet}
+
+{#snippet inspect(frame: HTMLIFrameElement)}
+	{#if selected}<ThemeInspectOverlay {inspection} {frame} of={enlargedUrl(selected) + '#' + stop} {stop} {canvas} />{/if}
 {/snippet}
 
 {#snippet judge()}
@@ -580,7 +595,7 @@
 {/snippet}
 
 <div class="min-w-0 break-keep wrap-anywhere [&_button]:transition-none" data-comparison>
-	<ThemeToolbar bind:height={toolbarHeight} bind:toolbarElement {selection} {themes} {directory} {decks} {duplicateDecks} {deck} set={params.get('set') ?? ''} {pair} {detail} {large} {total} {stop} {places}
+	<ThemeToolbar bind:height={toolbarHeight} bind:toolbarElement {selection} {themes} {directory} {decks} {duplicateDecks} {deck} set={params.get('set') ?? ''} {pair} {detail} {large} {inspecting} {applying} {total} {stop} {places}
 		usable={!deck && !!catalog?.deckWritable && decks.length > 0} canFind={themes.length > 1} {finding} bind:findButton
 		status={copied} {update} {choose} {jump} {close} {toggleFind} {copyButton} {options} />
 	{#if large && finding && themes.length > 1}
@@ -628,7 +643,7 @@
 	{#if using && !rows.some((theme) => theme.id === using)}
 		<p data-using-elsewhere>‘{deckToastTitle}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
 	{/if}
-	{#if info?.withoutType}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
+	{#if info?.withoutType && !applying && !inspecting}<p class="text-muted-foreground" data-without-type>덱 전체 글자 설정은 비교에 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
 		{#if !catalog || (!info && !failure)}
 			{#if !session.problem}<p role="status">테마를 준비하고 있습니다.</p>{/if}
@@ -641,13 +656,20 @@
 						{#if errorFor(selected.id)}
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if total}
-							<div class="enlarged" style:--ratio={ratio}>
-								{#if modal || pointing}
-									<div style:aspect-ratio={ratio} class="bg-canvas"></div>
-								{:else}
-									{#key url(selected, 'capture')}
-										<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} />
-									{/key}
+							<div class={['grid items-start gap-x-6 gap-y-4', inspecting && 'min-[1100px]:grid-cols-[minmax(0,1fr)_21rem]']}>
+								<div class="enlarged w-full min-w-0" style:--ratio={ratio}>
+									{#if modal || pointing}
+										<div style:aspect-ratio={ratio} class="bg-canvas"></div>
+									{:else}
+										{#key enlargedUrl(selected)}
+											<ThemeStage src={enlargedUrl(selected)} name={selected.name} {stop} {ratio} {check} keep={inspecting} overlay={inspecting ? inspect : undefined} />
+										{/key}
+									{/if}
+								</div>
+								{#if inspecting}
+									<ThemeInspectPanel {inspection} of={enlargedUrl(selected) + '#' + stop}
+										basis={!deck ? '견본에서 잰 값입니다.' : applying ? '덱에 이 테마를 적용한 결과에서 잰 값입니다.'
+											: '테마 비교용 화면에서 잰 값입니다. 덱 전체 글자 설정은 뺐고, 요소에 따로 정한 값은 남아 있습니다.'} />
 								{/if}
 							</div>
 						{/if}

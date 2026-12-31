@@ -357,7 +357,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			{ hubRoot, contentRoot }, committedDeckHashes(decks), readLibrary(library), { readCheckout, committed: media }, signal
 		),
 		validate: (commit, referenceBase, sceneFailures) => validateSave(candidate(commit), referenceBase, sceneFailures),
-		sync: syncPorts(env, { contentRoot, hubRoot }),
+		sync: { ...syncPorts(env, { contentRoot, hubRoot }), notify: () => notifier.publish({ event: 'sync', data: {} }) },
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		decks: {
 			media: {
@@ -410,7 +410,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		requests: {
 			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
 			picture: savedPicture({
-				deck: review.deck,
+				deck: review.presentation,
 				live: async (source) => settledDrawingNames(await liveBuild(source)),
 				workspace: async (name, source) => settledDrawingNames(await pool.settled(await requireWorkspace(gate, name), source))
 			}),
@@ -447,7 +447,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		landing: {
 			withCandidate: (commit, use, reportLibrary, report, remote, interrupted, base) => withValidatedWriteCandidate({
-				...candidate(commit), remote, reportLibrary, interrupted, report: (_, brief, deck) => report?.(brief, deck)
+				...candidate(commit), remote, reportLibrary, interrupted, report: (_, brief, deck, failure) => report?.(brief, deck, failure)
 			}, use, undefined, base),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
 			keepLooks: (landed) => keepFormerLooks(landed, lookCodes),

@@ -101,7 +101,13 @@ export class HidesFrame {
 	declare private readonly nominal: void;
 }
 
-export type SegmentFrame = FollowsDeckFrame | HidesFrame;
+/** 편집기에서 제외한 장 하나를 열면 출처는 남고 발표 쪽 번호는 없다. */
+export class SourceOnly {
+	declare private readonly nominal: void;
+	constructor(readonly source: SourceLine) {}
+}
+
+export type SegmentFrame = FollowsDeckFrame | HidesFrame | SourceOnly;
 
 /** 구간이 part 와 상관없이 갖는 것 */
 export class SegmentBody {
@@ -216,7 +222,7 @@ export class Move {
 export class PageFrame {
 	declare private readonly nominal: void;
 	constructor(
-		readonly page: PageNumber,
+		readonly page: PageNumber | Unset,
 		readonly source: SourceLine | Unset
 	) {}
 }

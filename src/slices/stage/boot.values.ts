@@ -124,3 +124,19 @@ export class ReferenceLine {
 		return typeof raw === 'string' && raw.trim() !== '' && !/[\r\n]/.test(raw) ? new ReferenceLine(raw) : new InvalidValue();
 	}
 }
+
+/** 예전 발표 주소의 정지 자리 번호. 제외한 구간의 본문이나 id를 문서에 싣지 않는다. */
+export class SourceStops {
+	declare private readonly nominal: void;
+	private constructor(readonly values: readonly number[]) {}
+
+	static parse(raw: unknown): SourceStops | InvalidValue {
+		if (!Array.isArray(raw) || !raw.length) return new InvalidValue();
+		const values: number[] = [];
+		for (const at of raw) {
+			if (typeof at !== 'number' || !Number.isSafeInteger(at) || at <= (values.at(-1) ?? -1)) return new InvalidValue();
+			values.push(at);
+		}
+		return new SourceStops(values);
+	}
+}

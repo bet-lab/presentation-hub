@@ -82,7 +82,7 @@ function withOtherEdit(base: SegmentJson, mine: SegmentJson, other: SegmentJson,
 	const label = selected.takes?.find((take) => take.use);
 	if (label?.pair !== active.pair || selected.scene !== other.scene) return null;
 	const takes = selected.takes?.map((take) => take.use ? active : take);
-	if (canonical({ id: selected.id, section: selected.section, ...lookOf(other), takes }) !== canonical(other)) return null;
+	if (canonical({ id: selected.id, section: selected.section, skip: selected.skip, ...lookOf(other), takes }) !== canonical(other)) return null;
 	const changed = kept(labelOf(active), lookOf(other), code.commit);
 	return { ...mine, takes: mine.takes.map((take) => take.id === active.id ? changed : take) };
 }

@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest';
 import { comparisonResponse, type ComparisonPorts } from './comparison.server.ts';
 import type { GenerationsJson, OpenedDeckJson } from './generation.wire.ts';
+import { withCaptureTheme } from './serve.server.ts';
 
 const GEN_ID = 'a'.repeat(16);
 
@@ -111,4 +112,20 @@ it('0-기준 연속 구간 번호를 어긴 timeline.stops 는 잘못된 slideSt
 	for (const bad of [[-1], [1.5], [1], [0, 2], [0, 1, 0]]) {
 		await expect(comparisonResponse(generations, 'broken', new URLSearchParams(), 'stops', portsFor(bad))).rejects.toThrow();
 	}
+});
+
+it('적용한 결과를 묻는 캡처만 덱 전체 글자 설정을 남기고, 나머지는 테마 이름 말고 덱을 바꾸지 않는다', () => {
+	const opened = openedDeck('덱', [0], { font: 'sans' });
+	const generation = generations.generation;
+	if (!generation || !opened.ok) throw new Error('시험 자료가 비었다');
+	expect(withCaptureTheme(generation, opened, ['default'], true)).toEqual({ ...opened, deck: { ...opened.deck, theme: 'default' } });
+	expect(withCaptureTheme(generation, opened, ['default'])).toEqual(openedDeck('덱', [0]));
+	expect(withCaptureTheme(generation, opened, ['없는-테마'], true)).toHaveProperty('issue');
+});
+
+it('적용한 결과는 내용 덱에만 1로 한 번 지정할 수 있다', async () => {
+	const capture = async (id: string | null, query: string) =>
+		(await comparisonResponse(generations, id, new URLSearchParams(query), 'capture', portsFor([0], { type: { font: 'sans' } }))).status;
+	for (const query of ['applied=0', 'applied=', 'applied=1&applied=1']) expect(await capture('pages', 'theme=default&' + query)).toBe(400);
+	expect(await capture(null, 'theme=default&applied=1')).toBe(400);
 });

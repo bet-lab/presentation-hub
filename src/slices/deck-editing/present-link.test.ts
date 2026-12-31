@@ -292,3 +292,23 @@ describe('발표 준비에서 확인한 판과 시작 위치', () => {
 		expect(actions.notify).toHaveBeenCalledWith('편집본이 저장됐습니다. 저장본을 다시 확인하세요.');
 	});
 });
+
+it.each([
+	['a', 'a', 0, 1], ['b', 'b', 1, 2], ['b', 'c', 1, 2], ['ab', 'a', 0, 1], ['bc', 'c', 0, 1], ['abc', 'c', null, null]
+])('제외한 구간 %s, 보고 있던 구간 %s에서 시작하는 발표 자리', (ids, target, at, slide) => {
+	const { view } = setup({ segment: String(target), beat: 0 });
+	const deck = structuredClone(talk);
+	for (const row of deck.segments) if (String(ids).includes(row.id)) row.skip = true;
+	const place = presentPlace(view, deck);
+	if (at === null) expect(place).toBeNull();
+	else expect(place).toMatchObject({ at, slide, slides: 3 - String(ids).length, scene: 1 });
+});
+
+it('편집기에서 여는 주소도 제외된 구간의 멈춤점을 원본대로 센다', async () => {
+	const { view, actions, open } = setup({ segment: 'c', beat: 0 });
+	view.savedTag = '"tag"';
+	view.deck = structuredClone(talk);
+	view.deck.segments[1].skip = true;
+	await openPresent(actions, 'here', open);
+	expect(open).toHaveBeenCalledWith(here(4), '_blank', 'noopener');
+});

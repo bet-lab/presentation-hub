@@ -19,6 +19,7 @@ import {
 	type ThemeNotice
 } from './deck.model.ts';
 import { readElementCommand } from './element-tool.wire.ts';
+import { inspectStage } from './inspect.client.ts';
 import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
 import { standObjects, type ObjectDeck } from './annotation.client.ts';
@@ -47,6 +48,7 @@ import {
 	type BootScenes,
 	type PlayerReplyJson
 } from './message.wire.ts';
+import type { ZoomRegion } from './canvas.values.ts';
 import { bakedMediaResolver, derivedMediaResolver, unsavedMediaResolver, type MediaResolver } from './media.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
@@ -137,6 +139,8 @@ export type PlayerOptions = PlayerPorts & {
 		pictures?: typeof createPictureSearch;
 		/** 겹친 물체와 터치로 고를 수 있는 가까운 물체들이다. */
 		candidates?: ReturnType<typeof answerObjectCandidates>;
+		/** 테마 화면이 캡처 틀에 물은 여백과 글자 값 */
+		inspect?: typeof inspectStage;
 		/** 발표 화면에서 앱의 주석 도구가 켜진 동안 물체를 고를 수 있게 한다 */
 		stand(deck: ObjectDeck): ReturnType<typeof standObjects>;
 		/** 캡처 문서에서 장면이 붙인 이름을 읽는 창구를 연다. 장면 검사가 쓴다 */
@@ -240,6 +244,14 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 	/** 창에서 요청 탭이 차지한 자리. 무대는 남은 자리의 가운데에 선다 */
 	let taken: Room = { right: 0, bottom: 0 };
+	/** 발표 화면이 확대해 보는 영역 */
+	let zoom: ZoomRegion | null = null;
+	const view = {
+		get innerWidth() { return Math.max(1, o.win.innerWidth - taken.right); },
+		get innerHeight() { return Math.max(1, o.win.innerHeight - taken.bottom); },
+		get devicePixelRatio() { return o.win.devicePixelRatio; },
+		get zoom() { return zoom; }
+	};
 	// 모드마다 다른 행동(시작, 해시, 키, 오류 화면). 덱 길이 알리는 일을 먼저 받고 캡처 창구에 넘긴다
 	const page = createDeckDocument({
 		root: o.root,
@@ -266,7 +278,16 @@ export function createPlayer(o: PlayerOptions): Player {
 			slide: (segment) => decks.slide(segment),
 			standing: () => decks.standing(),
 			cover: (on) => decks.cover(on),
-			halt: () => decks.halt()
+			halt: () => decks.halt(),
+			pause: (on) => decks.pause(on),
+			canvas: () => decks.canvas()
+		},
+		zoom: {
+			view,
+			show: (region) => {
+				zoom = region;
+				decks.fit();
+			}
 		},
 		room: (next) => {
 			if (next.right === taken.right && next.bottom === taken.bottom) return;
@@ -281,11 +302,7 @@ export function createPlayer(o: PlayerOptions): Player {
 	const decks: DeckPlayer = createDeckPlayer({
 		timing,
 		root: o.root,
-		view: {
-			get innerWidth() { return Math.max(1, o.win.innerWidth - taken.right); },
-			get innerHeight() { return Math.max(1, o.win.innerHeight - taken.bottom); },
-			get devicePixelRatio() { return o.win.devicePixelRatio; }
-		},
+		view,
 		resolver: unsaved?.resolve ?? o.resolver,
 		importChunk: (url) => o.importChunk(url),
 		styleLoaded: (link) => o.styleLoaded(link),
@@ -761,6 +778,7 @@ export function startPlayer(
 				answer,
 				pictures: createPictureSearch,
 				candidates: answerObjectCandidates(win, picker),
+				inspect: inspectStage,
 				stand: (deck) => standObjects(win, picker, deck),
 				check: (deck) => Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true })
 			},

@@ -153,7 +153,7 @@ const TRIAL = 10;
  * 요소에 스타일을 잠깐 걸어 가며 읽고, 끝나면 인라인 스타일을 되돌린다. 돌리거나 기울인 묶음에서는 값의 가로가 화면의 가로가 아니라서 실제로 옮겨
  * 보아야 안다. 한 차례 안에서 끝나 화면에는 보이지 않는다
  */
-function trying<T>(element: Element, read: (wear: (style: string) => void) => T): T {
+export function trying<T>(element: Element, read: (wear: (style: string) => void) => T): T {
 	const written = element.getAttribute('style');
 	// 전환은 길이만 없앤다. 전환할 속성을 바꾸면 돌던 전환이 끊긴다
 	const still = `${written ?? ''};transition-duration:0s!important;transition-delay:0s!important`;
@@ -235,6 +235,14 @@ function sideOf(element: Element, target: Element, ruler: Ruler): SelfAlign['sid
 	return hasRoom ? null : self.side;
 }
 
+// 테마가 같은 가족을 여러 역할로 쓰면 어느 역할인지 짐작하지 않는다. 시스템 고정폭 글꼴도 견준다.
+function fontRole(css: CSSStyleDeclaration): LettersJson['role'] {
+	const first = (value: string) => value.split(',')[0]?.trim().replace(/^["']|["']$/g, '');
+	const family = first(css.fontFamily);
+	const matches = (['heading', 'sans', 'mono'] as const).filter((role) => family && first(css.getPropertyValue('--font-' + role)) === family);
+	return matches.length === 1 ? matches[0] : undefined;
+}
+
 /**
  * 글자 값. text 는 보이는 첫 글이고 whole 은 그 온 글을 담은 요소다. 장면이 쪼개 그린 글은 조각이 아니라 온 글이 한쪽에 놓이므로, 글이 놓인
  * 쪽은 whole 에서 먼저 읽는다
@@ -248,7 +256,7 @@ export function lettersOf({ target, theme }: StageFrame, text: Element, whole: E
 	const align = textAlign.replace(/^-(?:webkit|moz)-/, '');
 	const side = sideOf(whole, target, ruler) ?? (whole === text ? null : sideOf(text, target, ruler));
 	return {
-		family: ownFamilyName(text.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
+		role: fontRole(css), family: ownFamilyName(text.ownerDocument, theme, css.fontFamily), size: hundredths(Number.parseFloat(css.fontSize)), weight: Number(css.fontWeight),
 		align: side ?? (align === 'center' || align === 'left' || align === 'right' ? align : align === 'end' ? end : start)
 	};
 }

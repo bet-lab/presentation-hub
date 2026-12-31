@@ -304,3 +304,74 @@ test('검사를 끝내지 못한 회차와 덱 검사에 걸린 회차가 서로
 	await expect(panel.getByText('원격 변경이 덱 검사 또는 빌드를 통과하지 못했습니다.')).toBeVisible();
 	await expect(panel.getByText('문제를 해결한 뒤 동기화를 다시 시도하세요.')).toBeVisible();
 });
+
+test('이전 성공 뒤 저장, 전송 중 추가 저장, 조회 실패와 재접속을 머리줄에서 구별한다', async ({ page }) => {
+	let state: object | null = snapshot();
+	await page.route(ENDPOINT, (route) => state ? route.fulfill({ json: state }) : route.fulfill({ status: 503 }));
+	await page.goto('/decks');
+	const label = (text: string) => button(page, text + ', 동기화 상태');
+	await expect(label('동기화됨')).toBeVisible();
+	const read = async (next: object | null) => {
+		state = next;
+		const response = page.waitForResponse(ENDPOINT);
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+		await response;
+	};
+	for (const running of [false, true, false]) {
+		await read({ ...snapshot(), sync: { ...snapshot().sync, pending: true, running, report: null } });
+		await expect(label(running ? '보내는 중' : '전송 대기')).toBeVisible();
+	}
+	await read(snapshot());
+	await expect(label('동기화됨')).toBeVisible();
+	await read(null);
+	await expect(label('동기화됨')).toHaveCount(0);
+	await expect(label('확인 못함')).toBeVisible();
+	await read(snapshot());
+	await expect(label('동기화됨')).toBeVisible();
+});
+
+test.describe('휴대폰의 동기화 상태', () => {
+	test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+	test('상태가 바뀌어도 작업 공간 자리를 지키고 긴 덱과 남은 수를 창 안에 표시한다', async ({ page }) => {
+		let report: object | null = READY;
+		let pending = false;
+		await page.route(ENDPOINT, (route) => route.fulfill({
+			json: { ...snapshot(), sync: { ...snapshot(report).sync, pending } }
+		}));
+		await page.goto('/decks');
+		await expect(button(page, '동기화됨, 동기화 상태')).toBeVisible();
+		const menu = page.getByTestId('workspace-menu');
+		const before = await menu.boundingBox();
+		pending = true;
+		report = null;
+		await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+		const trigger = button(page, '전송 대기, 동기화 상태');
+		await expect(trigger).toBeInViewport({ ratio: 1 });
+		expect(await trigger.evaluate((node) => parseFloat(getComputedStyle(node, '::after').minHeight))).toBeGreaterThanOrEqual(44);
+		expect(await menu.boundingBox()).toEqual(before);
+		const decks = ['book', 'article', 'notes'].map((deck, index) => ({
+			deck, title: '긴제목'.repeat(30), slide: index + 1, rule: 'prop-field', by: null
+		}));
+		report = { ...STOPPED, stage: 'land', problem: 'validation', retry: 'manual', experiment: null, checks: { decks, more: 2 } };
+		await trigger.click();
+		const panel = dialog(page);
+		await expect(panel.getByText(/외 2개 덱/)).toBeVisible();
+		await expect(panel.getByText(/번 슬라이드/)).toHaveCount(3);
+		await expect(panel.getByText(/마지막 편집/)).toHaveCount(0);
+		await expect(panel.getByText(/원격에 보내지 않은/)).toBeVisible();
+		expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+	});
+});
+
+test('라이브를 확인하지 못한 첫 조회에서도 쓰기 제한과 정리 기록을 함께 보여 준다', async ({ page }) => {
+	const state = snapshot(null, { writeBlocked: true, entries: [] });
+	await page.route(ENDPOINT, (route) => route.fulfill({ json: { ...state, sync: { ...state.sync, pending: null } } }));
+	await page.goto('/decks');
+	await button(page, '확인 못함, 동기화 상태').click();
+	const panel = dialog(page);
+	await expect(panel.getByText(/현재 라이브 저장과 실험 반영이 중지/)).toBeVisible();
+	await expect(panel.getByText(/변경이 있는지 확인하지 못했습니다/)).toBeVisible();
+	await expect(panel.getByRole('button', { name: '상태 다시 확인' })).toBeVisible();
+	await panel.getByRole('tab', { name: '정리 기록' }).click();
+	await expect(panel.getByText('아직 삭제한 항목이 없습니다.')).toBeVisible();
+});

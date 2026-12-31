@@ -1,4 +1,5 @@
 // 한 편집기와 한 iframe의 연결. 작업 공간·세대·덱을 바꾸기 전에 dispose한다.
+import { previewDeckFor } from './output.client.ts';
 import type { DeckJson } from './format.wire.ts';
 import type { SceneMetaListJson } from './ports.ts';
 import {
@@ -73,6 +74,7 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let committed: Selection | null = null;
 	let selected: Selection | null = null;
+	let editingExcluded: string | undefined;
 	let loaded: DeckJson | null = null;
 	/** 무대가 이 탭의 파일로 그린 그림의 참조 */
 	let own: string[] = [];
@@ -124,8 +126,8 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 	};
 
 	/** 저장하지 않은 파일은 서버에 없으므로 덱과 함께 넘긴다. 파일의 바이트는 옮기지 않는다. */
-	const inputOf = (deck: DeckJson) => {
-		const drawn = withoutTakes(deck);
+	const inputOf = (deck: DeckJson, segment: string) => {
+		const drawn = withoutTakes(previewDeckFor(deck, segment));
 		const unsaved = files?.(drawn.segments);
 		own = [...unsaved ?? []].flatMap(([ref, file]) => (file.type.startsWith('image/') ? [ref] : []));
 		return { deck: drawn, scenes, themes, sceneMetas, ...(unsaved?.size ? { files: Object.fromEntries(unsaved) } : {}) };
@@ -146,7 +148,9 @@ export function createDeckPreview({ frame, generation, publish, missed, files, t
 		}
 		const { deck, target } = selected;
 		// 편집 이력의 덱은 불변이다. 같은 판에서 눈금만 바뀌면 전체 덱을 다시 보내지 않는다.
-		const input = loaded === deck ? undefined : inputOf(deck);
+		const editing = deck.segments.find((row) => row.id === target.segment)?.skip ? target.segment : undefined;
+		const input = loaded === deck && editing === editingExcluded ? undefined : inputOf(deck, target.segment);
+		editingExcluded = editing;
 		if (input) {
 			migration?.resolve(null);
 			loaded = deck;

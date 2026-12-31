@@ -205,3 +205,15 @@ describe('그림 주소의 답', () => {
 		expect(answer).not.toContain('memo');
 	});
 });
+
+it('앞 장의 제외가 쪽 번호나 이어지는 시간에 영향을 줄 때만 그림 이름을 바꾼다', () => {
+	const name = (skip: boolean, pageFrame = false, part?: string) => {
+		const next = { ...base.segments[1], ...(part && { part }) };
+		const deck = { ...base, pageFrame, segments: [skip ? { ...segment, skip: true as const } : segment, next] };
+		return lookName({ deck, generation }, { segment: next, index: 1 });
+	};
+	expect(name(true)).toBe(name(false));
+	expect(name(true, false, 'other')).toBe(name(false, false, 'other'));
+	expect(name(true, true)).not.toBe(name(false, true));
+	expect(name(true, false, 'old')).not.toBe(name(false, false, 'old'));
+});

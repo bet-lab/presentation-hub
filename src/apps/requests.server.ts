@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import {
 	requestIssues, requestOrigins, requestsFromFolder, type RequestChange, type RequestFiles, type RequestHistory
 } from '../slices/content-landing/index.server.ts';
-import { readDeckShape, segmentTitle, type SceneMetaListJson } from '../slices/deck-editing/index.server.ts';
+import { presentationOf, readDeckShape, segmentTitle, type SceneMetaListJson } from '../slices/deck-editing/index.server.ts';
 import { capture, decodeLibraryJson, tilePiece } from '../slices/references/index.server.ts';
 import { matchesEdit, openRequests, parseRequestPath, requestCatalog, requestPath, requestPlaces, sameRequest, unfinishedRequests } from '../slices/requests/index.server.ts';
 import { scanCommittedScenes, scanScenes } from '../slices/scene-catalog/index.server.ts';
@@ -29,7 +29,7 @@ function connect(
 		readOrigins: (targets) => requestOrigins(history, targets, {
 			decode: decodeLibraryJson, readDeckShape, current: decks, scenes
 		})
-	}, requestPlaces({ refs, themes, decks, scenes: metas }, {
+	}, requestPlaces({ refs, themes, decks, scenes: metas, presentations: decks.map(presentationOf) }, {
 		segmentTitle: (segment) => segmentTitle(segment, metas.find(({ id }) => id === segment.scene)), pieceName: tilePiece, capture, specimenLanguage
 	}));
 }
