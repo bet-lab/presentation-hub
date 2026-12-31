@@ -6,6 +6,7 @@ import { dragTo, movePatch, type Drag, type Guides, type Move } from './element-
 import {
 	elementMessage, isAbout, readElementState, type BoxJson, type ColumnsJson, type ElementActJson, type PickedJson, type PlaceJson
 } from './element-tool.wire.ts';
+import { hitBox, shownBoxes } from './free-layout.client.ts';
 import type { AdjustJson, DeckJson } from './format.wire.ts';
 import { propAt, stepsOf, submit, textField } from './inspector.client.ts';
 import { patchAdjust, patchList, type AdjustPatch } from './overlay.client.ts';
@@ -55,7 +56,9 @@ export function startsWithList({ list, own, all }: PickedJson, adjust: readonly 
 	return hasLetters(adjust[all ?? -1]) || list.shown === 0;
 }
 
-export function createElementTool(actions: EditorActions) {
+export function createElementTool(actions: EditorActions, selectBox?: (index: number) => void) {
+	/** 원본이 나중에 바뀌거나 사라져도 복사한 때의 값만 쓴다. */
+	let format = $state.raw<{ segment: string; place: PlaceJson; patch: AdjustPatch; missingFont: boolean } | null>(null);
 	let view = $state.raw<EditorView | null>(null);
 	let picked = $state.raw<PickedJson | null>(null);
 	/** 무대나 고친 글 목록에서 요소를 새로 고른 횟수. 그림이 바뀌어 같은 요소를 다시 찾은 것은 세지 않는다 */
@@ -104,7 +107,7 @@ export function createElementTool(actions: EditorActions) {
 	/** 답이 오면 그 글을 고치러 간다 */
 	let writing = false;
 	/** 답을 받기 전에 그림이 바뀌면 새 그림에서 다시 할 일 */
-	let intent: Point | 'up' | null = null;
+	let intent: Point | 'up' | 'next-text' | null = null;
 	/** 찾지 못했을 때 이어서 찾아볼 자리 */
 	let others: PlaceJson[] = [];
 	let again = false;
@@ -151,6 +154,7 @@ export function createElementTool(actions: EditorActions) {
 			ask({ act: 'look', place: other });
 			return;
 		}
+		const paste = format && choosing;
 		const climb = again && intent === 'up';
 		const same = !!next && !!picked && (again || isSame(next.place, picked.place));
 		if (next && !again) picks++;
@@ -170,7 +174,8 @@ export function createElementTool(actions: EditorActions) {
 			live = null;
 			ownPlace = adjust[next.own ?? -1] ?? null;
 			wanted = { place: next.place, list: next.list?.at ?? null, size: lengthOf(view, next.list?.at ?? null) };
-			if (climb) up();
+			if (paste && next.letters) applyFormat();
+			else if (climb) up();
 			else if (writing) go();
 		}
 		writing = false;
@@ -178,6 +183,11 @@ export function createElementTool(actions: EditorActions) {
 	}
 	/** 새 그림에서는 무대가 고른 것을 잊는다. 하려던 일이 있으면 그것을 하고, 아니면 같은 요소를 다시 고른다 */
 	function look() {
+		if (intent === 'next-text') {
+			if (isFree()) pickTextBox();
+			else ask({ act: 'next-text' });
+			return;
+		}
 		if (intent && intent !== 'up') {
 			ask({ act: 'pick', x: intent.x, y: intent.y });
 			return;
@@ -185,7 +195,7 @@ export function createElementTool(actions: EditorActions) {
 		others = [];
 		again = !!picked;
 		// 앞 멈춤점에는 없던 상자도 다시 찾는다
-		if (boxAt !== null) wanted ??= { place: { at: boxAt }, list: null, size: null };
+		if (!format && boxAt !== null) wanted ??= { place: { at: boxAt }, list: null, size: null };
 		if (wanted && view) {
 			const { place, list, size } = wanted;
 			// 내용 칸에서 그 글을 적는 동안과 고친 뒤에는 적어 둔 글이 낡는다. 목록의 길이가 그대로면 그 번호가 같은 글이다
@@ -199,14 +209,15 @@ export function createElementTool(actions: EditorActions) {
 	function pick(at: Point, fresh = false) {
 		// 다시 그리는 중이면 새 그림에서 묻는다. 무대가 그리지 못했으면 물을 그림이 오지 않는다
 		writing = false;
-		if (paused || inTransition || isFree() || !(picture ?? view?.preview?.pending)) return;
+		if (paused || inTransition || !(picture ?? view?.preview?.pending)) return;
+		if (isFree()) return pickTextBox(at);
 		settle();
 		choosing = true;
 		intent = at;
 		others = [];
 		again = false;
 		if (!picture) return;
-		if (fresh) send({ act: 'look', place: null });
+		if (fresh || format) send({ act: 'look', place: null });
 		ask({ act: 'pick', x: at.x, y: at.y });
 	}
 	/** 그 칸으로 간다. 자유 배치에서는 상자 도구가 두 번 누른 글 상자의 칸을 준다 */
@@ -350,6 +361,84 @@ export function createElementTool(actions: EditorActions) {
 		else if (!issue && (to === 'own' || !whole)) ownPlace = picked?.place ?? null;
 		return issue;
 	}
+	/** 계산된 글자 크기나 굵기를 고정하지 않는다. 목록에 직접 적은 값은 한 글의 값이 없을 때만 옮긴다. */
+	function copyFormat(): string {
+		settle();
+		const refused = refusal();
+		if (refused || !view?.segment || !picked?.letters || inTransition) return refused || MOVED;
+		const source = { ...all, ...own };
+		const fontItem = own?.font !== undefined ? own : all;
+		const index = fontItem ? adjust.indexOf(fontItem) : -1;
+		const segment = view.deck.segments.indexOf(view.segment);
+		format = {
+			segment: view.segment.id, place: picked.place,
+			patch: { font: source.font ?? null, size: source.size ?? null, weight: source.weight ?? null, align: source.align ?? null },
+			missingFont: view.missing?.some((one) => one.segment === segment && one.item === index && one.font !== null) ?? false
+		};
+		clear();
+		frame?.parentElement?.querySelector<HTMLElement>('[data-slot="covered-frame-cover"]')?.focus();
+		return '';
+	}
+	function cancelFormat() {
+		format = null;
+		intent = null;
+		if (isFree()) {
+			boxAt = null;
+			clear();
+		}
+	}
+	/** 자유 배치의 무대는 좌표 대신 상자 번호로만 묻는다. */
+	function pickTextBox(at?: Point) {
+		intent = null;
+		if (!format || !view?.segment || !picture) return;
+		const boxes = shownBoxes(view.segment, picture.progress);
+		const words = boxes.filter(({ box }) => box.kind === 'text').reverse();
+		const current = words.findIndex(({ index }) => boxAt === '/boxes/' + index + '/text');
+		const hit = at ? hitBox(boxes, at, null, 0) : words[current + 1] ?? words[0];
+		if (!hit || !words.some(({ index }) => index === hit.index)) return;
+		boxAt = '/boxes/' + hit.index + '/text';
+		choosing = !!at;
+		again = false;
+		others = [];
+		ask({ act: 'look', place: { at: boxAt } });
+	}
+	function nextText() {
+		if (paused || inTransition || !(picture ?? view?.preview?.pending)) return;
+		settle();
+		others = [];
+		again = choosing = writing = false;
+		intent = 'next-text';
+		if (picture) look();
+	}
+	function applyFormat() {
+		if (!format || !picked?.letters || asked || inTransition) return;
+		const { segment, place, patch, missingFont } = format;
+		const now = actions.current();
+		if (!view || now.segment !== view.segment || now.deck !== view.deck || refusal()) return actions.notify(MOVED);
+		if (now.segment?.id === segment && isSame(place, picked.place)) return;
+		const skipped: string[] = [];
+		const values = { ...patch };
+		if (!picked.aligns) {
+			if (patch.align) skipped.push('정렬');
+			delete values.align;
+		}
+		if (missingFont) {
+			skipped.push('글꼴');
+			delete values.font;
+		}
+		// 「이 칸의 글 모두」가 기본인 목록에서도 한 글에만 건다.
+		whole = false;
+		const issue = change('own', values);
+		if (issue) return actions.notify(issue);
+		format = null;
+		if (boxAt) selectBox?.(Number(boxAt.split('/')[2]));
+		if (skipped.length) actions.notify(skipped.join('·') + '은 적용할 수 없어 제외했습니다.');
+	}
+	function resetFormat(): string {
+		settle();
+		return change('own', NO_LETTERS);
+	}
+
 	/** 고른 요소의 값을 모두 지운다. 「이 칸의 글 모두」면 칸 전체의 값도 지운다 */
 	function reset(): string {
 		settle();
@@ -404,7 +493,7 @@ export function createElementTool(actions: EditorActions) {
 	}
 	/** 끌기를 시작한다. 고른 요소를 아직 재는 중이거나 옮겨지지 않는 요소면 거짓이다 */
 	function grab(kind: Drag['kind'], near: number): boolean {
-		if (hold || refusal() || !picture || asked || isFree()) return false;
+		if (format || hold || refusal() || !picture || asked || isFree()) return false;
 		let drag: Drag | null;
 		if (kind === 'columns') drag = columns && { kind, from: columns, near };
 		else if (kind === 'width') drag = picked?.width ? { kind, from: picked, near } : null;
@@ -463,6 +552,18 @@ export function createElementTool(actions: EditorActions) {
 		if (last && last.deck === trusted && last.deck !== next.deck && last.revision === next.revision && !elsewhere && !redrawn &&
 			leavesView(last.deck, next.deck, segment?.id ?? null)) trusted = next.deck;
 		const foreign = !!last && last.deck !== next.deck && next.deck !== trusted;
+		if (format && (!next.writable || last?.workspace !== next.workspace || last?.deck.id !== next.deck.id)) cancelFormat();
+		// 누른 뒤 대상이 바뀌면 같은 좌표에 새로 온 다른 글에 적용하지 않는다.
+		if (format && foreign) {
+			forget();
+			boxAt = null;
+			clearTimeout(askTimer);
+			asked = 0;
+		}
+		if (format && (foreign || (redrawn && isFree())) && choosing) {
+			choosing = false;
+			intent = null;
+		}
 		const isBroken = (hold || attempt) && (elsewhere || foreign || stopped || !next.writable);
 		if (isBroken || (hold && redrawn)) {
 			release();
@@ -483,7 +584,7 @@ export function createElementTool(actions: EditorActions) {
 			intent = null;
 			choosing = false;
 		}
-		const followed = segment?.scene === 'free-layout' && follow(segment.props.boxes, box);
+		const followed = !format && segment?.scene === 'free-layout' && follow(segment.props.boxes, box);
 		if (!redrawn && !followed) return;
 		picture = drawn;
 		clearTimeout(askTimer);
@@ -504,6 +605,9 @@ export function createElementTool(actions: EditorActions) {
 
 	return {
 		get picked() { return picked; },
+		get copying() { return format !== null; },
+		get hasFormat() { return hasLetters(own); },
+		copyFormat, applyFormat, cancelFormat, resetFormat, nextText,
 		/** 바뀐 그림에서 다시 재기 전이나 움직이는 동안에는 앞 그림의 둘레를 넘기지 않는다. */
 		get requestPoint() {
 			return view && trusted === view.deck && picture && !asked && !dragging && !paused && !choosing && !live && picked

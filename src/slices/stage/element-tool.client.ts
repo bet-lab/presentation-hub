@@ -135,7 +135,7 @@ export function createElementTool(frame: StageFrame): ElementTool {
 	};
 
 	/** 고른 요소와 단 묶음. 요소를 가리킬 자리를 만들지 못하면 고른 것이 없다 */
-	const answer = (act: 'look' | 'pick' | 'up', content: SceneProps, element: Element | null): ElementAnswerJson => {
+	const answer = (act: 'look' | 'pick' | 'up' | 'next-text', content: SceneProps, element: Element | null): ElementAnswerJson => {
 		chosen = element;
 		const worn = values.worn();
 		const screen = look(content);
@@ -168,6 +168,16 @@ export function createElementTool(frame: StageFrame): ElementTool {
 			if (elements === null) return null;
 			touched = null;
 			return answer(act, props, elements.find((element) => ruler.isShown(element) && ruler.boxOf(element).w > 0) ?? null);
+		}
+		if (act === 'next-text') {
+			touched = null;
+			const words = screen.choices.filter(({ element, picture }) => !picture && ruler.isShown(element));
+			const start = words.findIndex(({ element }) => element === chosen) + 1;
+			for (const { element } of [...words.slice(start), ...words.slice(0, start)]) {
+				const found = answer(act, props, element);
+				if (found.act === act && found.picked?.letters) return found;
+			}
+			return answer(act, props, null);
 		}
 		if (act === 'up') return answer(act, props, chosen && (groupOf(target, ruler, chosen) ?? chosen));
 		const element = elementAt(screen, ruler, command);

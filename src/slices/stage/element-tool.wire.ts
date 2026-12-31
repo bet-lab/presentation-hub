@@ -16,6 +16,7 @@ const command = v.variant('act', [
 	v.strictObject({ ...stamp, act: v.literal('look'), place: v.nullable(place) }),
 	v.strictObject({ ...stamp, act: v.literal('pick'), x: coordinate, y: coordinate }),
 	v.strictObject({ ...stamp, act: v.literal('up') }),
+	v.strictObject({ ...stamp, act: v.literal('next-text') }),
 	v.strictObject({ ...stamp, act: v.literal('hover'), x: coordinate, y: coordinate }),
 	// 목록의 항목은 덱의 판독기(deck-plan.wire.ts 의 readAdjust)가 읽는다
 	v.strictObject({ ...stamp, act: v.literal('try'), adjust: v.nullable(v.array(v.unknown())) })
@@ -85,7 +86,7 @@ export type ColumnsJson = {
 };
 
 export type ElementAnswerJson =
-	| { readonly act: 'look' | 'pick' | 'up'; readonly picked: PickedJson | null; readonly columns: ColumnsJson | null }
+	| { readonly act: 'look' | 'pick' | 'up' | 'next-text'; readonly picked: PickedJson | null; readonly columns: ColumnsJson | null }
 	| { readonly act: 'hover'; readonly over: BoxJson | null }
 	| { readonly act: 'try'; readonly box: BoxJson | null };
 

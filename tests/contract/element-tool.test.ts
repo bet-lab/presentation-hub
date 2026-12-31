@@ -22,6 +22,7 @@ const accepted: ElementCommandJson[] = [
 	{ ...stamp, act: 'pick', x: -4.5, y: 12.25 },
 	{ ...stamp, act: 'hover', x: 640, y: 0 },
 	{ ...stamp, act: 'up' },
+	{ ...stamp, act: 'next-text' },
 	{ ...stamp, act: 'try', adjust: null },
 	{ ...stamp, act: 'try', adjust: [{ at: '/title', size: 64 }] }
 ];
@@ -83,7 +84,7 @@ describe('무대의 요소 도구', () => {
 
 	it('무대는 편집기가 보낸 명령을 그대로 읽는다', () => {
 		const acts: ElementActJson[] = [
-			{ act: 'look', place: null }, { act: 'look', place: { at: '1/2', tag: 'p', of: 1, text: '글' } }, { act: 'pick', x: 1, y: 2.5 }, { act: 'up' },
+			{ act: 'look', place: null }, { act: 'look', place: { at: '1/2', tag: 'p', of: 1, text: '글' } }, { act: 'pick', x: 1, y: 2.5 }, { act: 'up' }, { act: 'next-text' },
 			{ act: 'hover', x: -1, y: 0 }, { act: 'try', adjust: null }, { act: 'try', adjust: [{ at: '/title', move: [1, 2] }] }
 		];
 		for (const act of acts) expect(readElementCommand(structuredClone(elementMessage(picture, 7, act)))).toEqual({ ...stamp, ...act });

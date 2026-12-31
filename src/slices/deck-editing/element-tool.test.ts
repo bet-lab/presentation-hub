@@ -82,7 +82,7 @@ function open(adjust?: AdjustJson[]) {
 	sync();
 	answer(null);
 	return {
-		tool, sent, sync, reply, answer, redraw, commit, draft,
+		tool, sent, sync, reply, answer, redraw, commit, draft, notify: actions.notify,
 		/** 요소 하나를 누르고 무대가 답한다 */
 		pick(next: PickedJson | null, grid: ColumnsJson | null = null) {
 			tool.pick({ x: 1, y: 2 });
@@ -679,4 +679,103 @@ it('바로 요청할 요소는 화면에서 다시 잰 뒤에만 내보내고, �
 	h.join((deck) => ({ ...deck, segments: deck.segments.map((segment) =>
 		segment.id === 'a' ? { ...segment, props: { ...segment.props, title: '다른 제목' } } : segment) }));
 	expect(h.tool.requestPoint).toBeNull();
+});
+
+describe('서식 복사', () => {
+	it('글과 목록에 직접 지정한 값만 옮긴다. 목록 전체가 선택돼도 대상 한 곳의 글자만 한 번 바꾼다', () => {
+		const list = { at: '/points', size: 30, font: 'heading' };
+		const one = { at: '/points/1', text: '나', weight: 700, move: [10, 15], width: 210 } satisfies AdjustJson;
+		const target = { at: '/points/0', text: '가', move: [5, 1], width: 230 } satisfies AdjustJson;
+		const h = open([list, one, target]);
+		h.pick(point({ all: 0, own: 1 }));
+		h.tool.copyFormat();
+		h.go('b');
+		h.redraw();
+		h.answer(null);
+		expect(h.tool.copying).toBe(true);
+		h.pick(point({ place: { at: '/points/0', text: '가' }, all: 0, own: 2 }));
+		expect(h.tool.copying).toBe(false);
+		expect(h.tool.whole).toBe(false);
+		expect(h.other).toEqual([list, one, { ...target, size: 30, font: 'heading', weight: 700 }]);
+		h.pick(picked());
+		expect(h.commit).toHaveBeenCalledTimes(1);
+	});
+
+	it('정렬을 받지 못하는 글에 적용하고 알린다. 복원해도 자리와 폭은 남는다', () => {
+		const source = { at: '/title', align: 'center', size: 42 } satisfies AdjustJson;
+		const target = { at: '/points/1', text: '나', move: [3, 4], width: 160 } satisfies AdjustJson;
+		const h = open([source, target]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat();
+		h.pick(point({ own: 1, aligns: false }));
+		expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('정렬'));
+		expect(h.adjust).toEqual([source, { ...target, size: 42 }]);
+		h.redraw();
+		h.answer(point({ own: 1, aligns: false }));
+		expect(h.tool.resetFormat()).toBe('');
+		expect(h.adjust).toEqual([source, target]);
+	});
+
+	it('그림과 다시 그린 원본은 지나치고, 취소한 뒤에 온 답은 적용하지 않는다', () => {
+		const h = open([{ at: '/title', weight: 800 }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat();
+		h.redraw();
+		h.answer(picked({ own: 0 }));
+		h.pick(picked({ letters: null }));
+		expect(h.tool.copying).toBe(true);
+		h.tool.pick({ x: 2, y: 1 });
+		h.tool.cancelFormat();
+		h.answer(point());
+		expect(h.commit).not.toHaveBeenCalled();
+	});
+
+	it('다른 슬라이드가 그려지기 전에 누른 Enter로 첫 글을 고른 뒤 Space로 적용한다', () => {
+		const h = open([{ at: '/title', size: 45 }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat();
+		h.go('b');
+		h.tool.nextText();
+		h.redraw();
+		expect(h.sent.at(-1)).toMatchObject({ act: 'next-text', segment: 'b' });
+		h.answer(point());
+		expect(h.commit).not.toHaveBeenCalled();
+		h.tool.applyFormat();
+		expect(h.other).toContainEqual({ at: '/points/1', text: '나', size: 45 });
+	});
+
+	it('목표가 사라진 뒤 원래 번호에 들어온 글에는 적용하지 않고 덱을 떠나면 복사도 끝낸다', () => {
+		const h = open([{ at: '/title', size: 45 }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat();
+		h.tool.nextText();
+		h.answer(point());
+		h.replace((deck) => ({ ...deck, segments: deck.segments.map((row) => ({ ...row, props: { ...row.props, points: ['가', '다'] } })) }));
+		h.redraw();
+		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: null });
+		h.answer(null);
+		h.tool.applyFormat();
+		expect(h.commit).not.toHaveBeenCalled();
+		h.replace((deck) => ({ ...deck, id: 'another' }));
+		expect(h.tool.copying).toBe(false);
+	});
+
+	it('다른 사람이 원본을 지워도 복사한 값은 남고 대상을 바꿔 그리면 이전 좌표를 다시 쓰지 않는다', () => {
+		const h = open([{ at: '/title', size: 45 }]);
+		h.pick(picked({ own: 0 }));
+		h.tool.copyFormat();
+		h.go('b');
+		h.redraw();
+		h.answer(null);
+		h.tool.pick({ x: 3, y: 12 });
+		const late = h.sent.at(-1);
+		h.replace((deck) => ({ ...deck, segments: deck.segments.slice(1) }));
+		h.redraw();
+		expect(h.sent.at(-1)).toMatchObject({ act: 'look', place: null });
+		h.reply({ picked: point(), columns: null }, late);
+		h.answer(null);
+		expect(h.commit).not.toHaveBeenCalled();
+		h.pick(point());
+		expect(h.other).toContainEqual({ at: '/points/1', text: '나', size: 45 });
+	});
 });

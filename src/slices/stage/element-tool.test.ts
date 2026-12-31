@@ -142,6 +142,13 @@ describe('고르기', () => {
 		expect(await pick(850, 50)).toMatchObject({ name: '영상' });
 	});
 
+	it('자판으로 보이는 글만 차례로 고르고 마지막 다음에는 첫 글로 간다', async () => {
+		const { tool } = open('<p data-box="0 0 40 40">앞</p><img data-box="20 0 50 50"><p data-box="10 10 30 30" hidden>숨김</p><p data-box="0 60 40 40">뒤</p>');
+		for (const text of ['앞', '뒤', '앞']) {
+			expect(await tool.run({ ...stamp, act: 'next-text' })).toMatchObject({ picked: { text } });
+		}
+	});
+
 	it('보이지 않는 글은 고르지 않는다. 조상이 흐리거나 숨은 글도 같다', async () => {
 		const { pick } = open(`
 			<div data-box="0 0 900 90"><p data-box="0 0 50 50" style="opacity: 0.04">투명</p>

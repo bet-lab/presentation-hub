@@ -88,7 +88,7 @@
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
-	const tool = createElementTool(actions);
+	const tool = createElementTool(actions, (index) => canvas?.chooseBoxes([index]));
 	const arrival = takeArrival(() => props, tab);
 
 	function expand() {

@@ -7,6 +7,7 @@
 	import type { BoxPick, EditorView } from './editor.client.ts';
 	import type { EditorSession } from './editor-session.client.ts';
 	import type { JsonValue } from './format.wire.ts';
+	import { layered } from './segment-list.client.ts';
 	import { sameItem } from './inspector.client.ts';
 	import type { DeckSaveState } from './save.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
@@ -186,6 +187,19 @@
 		};
 	});
 
+	$effect(() => {
+		if (!tool.copying) return;
+		function cancel(event: KeyboardEvent) {
+			if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+			if (event.target instanceof Element && layered(event.target)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			tool.cancelFormat();
+		}
+		window.addEventListener('keydown', cancel, true);
+		return () => window.removeEventListener('keydown', cancel, true);
+	});
+
 	export function addBeat() {
 		timeline?.addBeat();
 	}
@@ -224,6 +238,16 @@
 			</div>
 		{/if}
 	</div>
+	{#if tool.copying}
+		<div data-copy-format class="flex shrink-0 items-center gap-2 bg-muted px-3 py-1">
+			<p role="status" class="min-w-0 grow">
+				서식을 적용할 글을 누르세요.
+				<span class="text-muted-foreground [@media(hover:none)]:hidden">무대에서 Enter로 선택, Space로 적용, Esc로 취소</span>
+				{#if tool.picked?.letters}<span class="sr-only">{tool.picked.text}</span>{/if}
+			</p>
+			<Button size="sm" variant="outline" class="[@media(hover:none)]:size-11" onclick={tool.cancelFormat}>취소</Button>
+		</div>
+	{/if}
 	<div class="stage-body">
 		<EditorConflict {save} {session} {offline} />
 		{#if segment}
@@ -288,7 +312,7 @@
 		<div inert={blocked} class={['shrink-0', stacked && pins.pointing && '[@media(hover:none)]:hidden']}>
 			{#if !candidate && frame && segment.scene === 'free-layout'}
 				<div class="border-t bg-background px-3 py-2">
-					<FreeLayoutTools bind:this={layoutTools} blocked={blocked || running} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box bind:held
+					<FreeLayoutTools bind:this={layoutTools} blocked={blocked || running || tool.copying} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box bind:held
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
 			{/if}
