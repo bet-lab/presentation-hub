@@ -5,6 +5,7 @@ import { cp, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { expect, it, onTestFinished, vi } from 'vitest';
+import * as transaction from '../../src/slices/content-landing/transaction.server.ts';
 import * as child from '../../src/platform/child-json.server.ts';
 import { commandCheckout, readTransferCommandResponse } from '../../src/slices/content-landing/index.server.ts';
 import { manualClock, origin, post, silentRemote, syncService as fixture, syncUrl } from '../helpers/sync-service.ts';
@@ -906,4 +907,32 @@ it('인덱스 잠금 뒤 재개한 게시가 최종본 목록을 한 번만 갱�
 	expect(await server.run()).toMatchObject({ state: 'synced', head });
 	expect(await server.run()).toMatchObject({ state: 'synced', head });
 	expect(finalsChanged).toHaveBeenCalledOnce();
+});
+
+it('차례 밖에서 라이브 커밋을 읽지 못하면 원격 변경을 보류하고 실패를 기록한다', async () => {
+	const { open, advance, head } = await fixture();
+	const initial = await head();
+	const remote = await advance('원격 변경');
+	const original = transaction.openWriteTransaction;
+	const failure = Object.assign(new Error('읽지 못한 경로'), { code: 'EIO' });
+	const start = vi.spyOn(transaction, 'openWriteTransaction').mockImplementationOnce(async (...args) => ({
+		...await original(...args), head: async () => { throw failure; }
+	}));
+	const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+	const expected = { state: 'stopped', stage: 'land', problem: 'invalid', retry: 'manual' };
+	try {
+		const server = open();
+		expect(await server.run()).toMatchObject({ ...expected, head: null, remote });
+		expect(warn).toHaveBeenCalledOnce();
+		expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed: sync · EIO'));
+		expect((await server.status()).sync.report).toMatchObject(expected);
+		await server.close();
+	} finally {
+		start.mockRestore();
+		warn.mockRestore();
+	}
+	expect(await head()).toBe(initial);
+	const next = open();
+	expect((await next.status()).sync.report).toMatchObject(expected);
+	expect(await next.run()).toMatchObject({ state: 'synced', head: remote });
 });

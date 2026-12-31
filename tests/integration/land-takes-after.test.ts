@@ -1,4 +1,5 @@
 /** 앞 모습을 남기는 일이 반영을 막거나 약속을 바꾸지 않는지와, 올린 뒤 같은 실험에서 이어 고치는 길을 실제 저장소에서 본다. */
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { landBranch, landCommit, type LandPorts } from '../../src/slices/content-landing/index.server.ts';
 import { deck, name, openChanges, segment } from './changes-fixture.ts';
@@ -97,6 +98,26 @@ describe('막혔을 때', { timeout: 120_000 }, () => {
 		expect(f.checked[1]).toBe(await f.tip(f.git));
 		expect(f.landing.published).toBe(1);
 		expect(names(await liveDeck(f))).toEqual({ a: ['12/26 반영 전', '버전 1*'] });
+	});
+
+	it.each(['화면', '명령'])('%s 반영에서 병합이 던지면 경로 없이 원인을 한 번만 기록한다', async (from) => {
+		const { f, live } = await edited();
+		const { tag } = await f.changes();
+		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		const old = process.env.TMPDIR;
+		try {
+			vi.stubEnv('TMPDIR', join(f.root, '없는 폴더'));
+			const response = from === '화면' ? await f.post('land', tag) : await f.land();
+			expect(response.status).toBe(503);
+			const kind = from === '화면' ? 'experiment' : 'land';
+			expect(warn).toHaveBeenCalledOnce();
+			expect(warn).toHaveBeenCalledWith(expect.stringContaining('failed: ' + kind + ' · ENOENT'));
+			expect(warn.mock.calls[0][0]).not.toContain(f.root);
+		} finally {
+			vi.stubEnv('TMPDIR', old);
+			warn.mockRestore();
+		}
+		expect(await f.tip(f.git)).toBe(live);
 	});
 
 	it('화면 승인 검사 중 다른 덱을 두 번 저장하면 마지막 라이브에서 다시 합친다', async () => {

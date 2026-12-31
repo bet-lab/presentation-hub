@@ -51,7 +51,7 @@ import { allLeftovers, leftoverRecords, lockMessage, pendingRecord, standingLock
 import { createFirstBuildReads } from './first-build-read.server.ts';
 import { createLiveState } from './live-state.server.ts';
 import { blocked, createReviewReader, diagnose, notice, reviewTag } from './write-review.server.ts';
-import { logSlowTurn, withFailureLog } from './failure-log.server.ts';
+import { logFailure, logSlowTurn, withFailureLog } from './failure-log.server.ts';
 import { CHECK_UNFINISHED, conditionalJson, fileTag, invalid, refused, responseHeaders, stale, uncertain, unfinished } from './write-request.server.ts';
 import { reviewAction, singleStringField } from './write-request.wire.ts';
 import { testFile, testPath, TEST_FILE_LIMIT } from './test-resource.server.ts';
@@ -301,9 +301,22 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 				if (stale || missed()) return 'again' as const;
 				return record(history, result);
 			});
-			const result = !last && tip
-				? await withPreparedLand({ root: checked.live.root, expected: await opened.tx.head(), source: tip }, publication, commit)
-				: await commit();
+			if (last || !tip) {
+				const result = await commit();
+				if (result === 'again') continue;
+				return result;
+			}
+			let expected: string;
+			try {
+				expected = await opened.tx.head();
+			} catch (cause) {
+				// 매체 전송 전의 커밋을 지금 판으로 기록하면 그사이의 저장이 빠진다.
+				logFailure('sync', cause);
+				return history ? record(history, {
+					state: 'stopped', stage: 'land', problem: 'invalid', retry: 'manual', head: null, remote: tip, experiment: null
+				}) : unsafeHistory;
+			}
+			const result = await withPreparedLand({ root: checked.live.root, expected, source: tip }, publication, commit);
 			if (result !== 'again') return result;
 		}
 	});
@@ -521,9 +534,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 	const land = async (request: Request) => {
 		const command = await landRequest(request, options.localOrigin);
 		if (command instanceof Response) return command;
-		return landing.run((turn) => authorized('land', (tx, writer) => landing.apply(command, writer, tx, turn,
+		return withFailureLog('land', () => landing.run((turn) => authorized('land', (tx, writer) => landing.apply(command, writer, tx, turn,
 			experiments && ((input) => experiments.prepareLand(writer, input))
-		), landDisabled, landUnknown)).catch(landUnknown);
+		), landDisabled, landUnknown))).catch(landUnknown);
 	};
 
 	const experiment = async (request: Request) => {
@@ -665,7 +678,9 @@ export function createWriteService<C extends { commit: string }>(roots: Roots, p
 		read: firstReads.read,
 		get openingWriter() { return openingWriter; }, experiments, localOrigin: options.localOrigin, library: ports.library, remote: ports.sync?.remote ?? null,
 		inspectWriter, interrupted: landing.interrupted,
-		authorize: (apply) => landing.run((turn) => authorized('experiment', (tx, live) => apply(tx, live, turn), () => readOnly('읽기 전용입니다.'), uncertain)).catch(uncertain),
+		authorize: (apply) => withFailureLog('experiment', () => landing.run((turn) =>
+			authorized('experiment', (tx, live) => apply(tx, live, turn), () => readOnly('읽기 전용입니다.'), uncertain)
+		)).catch(uncertain),
 		storage: (live) => separateStorage(live, roots, ports.cleanup),
 		land: (tx, live, branch, commit, expected, confirmMissing, turn) => landing.apply({ branch, ...(confirmMissing && { confirmMissing }) }, live, tx, turn, async () => ({ commit }), expected),
 		crossed: async ({ root, name, owner }, live, head) => ports.review ? bothProblem({ root, name, live, head }, owner, ports.review) : null,
