@@ -66,7 +66,7 @@ export function outline(box: Box): Record<Axis, Span> {
 }
 
 /** 셈에서 생긴 소수점 찌꺼기를 저장하지 않는다 */
-const tidy = (value: number) => Math.round(value * 1e4) / 1e4 || 0;
+export const tidy = (value: number) => Math.round(value * 1e4) / 1e4 || 0;
 
 /** 한 축으로 옮긴 자리. 옮길 거리가 찌꺼기뿐이면 적힌 값을 그대로 둔다 */
 export const moved = ({ x, y }: Point, axis: Axis, by: number): Point =>

@@ -33,7 +33,7 @@
 		if (count > 1) return count + '개 선택';
 		if (!selection.rect) return '';
 		const { x, y, width, height } = selection.rect;
-		return `X ${Math.round(x)} · Y ${Math.round(y)} · ${Math.round(width)} × ${Math.round(height)}`;
+		return `X ${Math.round(x)} Y ${Math.round(y)} · ${Math.round(width)}×${Math.round(height)}`;
 	});
 	const touch = '[@media(hover:none)]:h-11';
 	/** 무대에 전한 목록의 선택 */
@@ -89,5 +89,5 @@
 		onclick={() => controls?.gather()}><SquareDashedMousePointer />여러 개 고르기</ToggleButton>
 	<AlignMenu {count} disabled={!view.writable || !controls} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
 	<!-- 끄는 동안 줄이 늘면 무대의 크기가 바뀌어 끌기가 끊긴다. 남은 자리만 쓰고 자리를 요구하지 않는다. -->
-	<p class="min-w-0 flex-1 basis-0 truncate text-right tabular-nums text-muted-foreground" role={count > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
+	<p class="min-w-0 flex-1 basis-0 truncate text-right text-2xs tabular-nums text-muted-foreground" role={count > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
 </div>

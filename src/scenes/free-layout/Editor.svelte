@@ -1,13 +1,23 @@
 <script module lang="ts">
 	type Rect = { x: number; y: number; width: number; height: number };
+	/** 끄는 상자가 이웃과 맞은 선이나 같은 간격. at은 그 축에 수직인 자리이거나 간격을 그을 자리다 */
+	type Guide = { kind: 'line' | 'gap'; axis: 'x' | 'y'; at: number; low: number; high: number };
 	/** handles는 하나만 고른 때 크기를 바꾸는 손잡이를 보일지, area는 둘러 고르는 네모다 */
-	export type LayoutTool = { picks: number[]; grid: boolean; handles: boolean; area: Rect | null; scale: number; serial: number };
+	export type LayoutTool = { picks: number[]; grid: boolean; handles: boolean; area: Rect | null; guides: Guide[]; scale: number; serial: number };
 </script>
 
 <script lang="ts">
 	import type { Props } from './scene.ts';
 
 	let { tool, boxes }: { tool: LayoutTool; boxes: Props['boxes'] } = $props();
+	const thin = $derived(1 / tool.scale);
+	/** 선은 가늘게 긋고, 간격은 양 끝에 눈금이 달린 띠로 잰다 */
+	function strip({ kind, axis, at, low, high }: Guide) {
+		const line = kind === 'line', breadth = line ? thin : 9 * thin;
+		const along = { at: low, size: high - low }, cross = { at: at - breadth / 2, size: breadth };
+		const [x, y] = line === (axis === 'x') ? [cross, along] : [along, cross];
+		return `left:${x.at}px;top:${y.at}px;width:${x.size}px;height:${y.size}px`;
+	}
 	const picked = $derived(tool.picks.map((index) => ({ index, box: boxes[index] })));
 </script>
 
@@ -56,8 +66,12 @@
 	></div>
 {/if}
 
+{#each tool.guides as guide, at (at)}
+	<div aria-hidden="true" class="{guide.kind} {guide.axis}" data-layout-guide={guide.kind} data-axis={guide.axis} style={strip(guide)} style:--scene-thin="{thin}px"></div>
+{/each}
+
 <style>
-	.selection, .grid, .handle, .area {
+	.selection, .grid, .handle, .area, .line, .gap {
 		position: absolute;
 		box-sizing: border-box;
 		pointer-events: none;
@@ -78,6 +92,26 @@
 	.area {
 		outline: dashed var(--color-accent);
 		background: color-mix(in srgb, var(--color-accent) 8%, transparent);
+	}
+
+	.line {
+		background: var(--color-danger);
+	}
+
+	.gap {
+		--scene-ink: linear-gradient(var(--color-danger) 0 0);
+		background: var(--scene-ink), var(--scene-ink), var(--scene-ink);
+		background-repeat: no-repeat;
+	}
+
+	.gap.x {
+		background-position: left, right, center;
+		background-size: var(--scene-thin) 100%, var(--scene-thin) 100%, 100% var(--scene-thin);
+	}
+
+	.gap.y {
+		background-position: top, bottom, center;
+		background-size: 100% var(--scene-thin), 100% var(--scene-thin), var(--scene-thin) 100%;
 	}
 
 	.handle {

@@ -7,7 +7,7 @@ import { readLayoutCommand, layoutReceipt, type LayoutReceiptJson } from '../../
 
 const target = { generation: '1'.repeat(16), document: '2'.repeat(32), load: 2, seq: 3, segment: 'photo', layout: { batch: 1 } };
 const box = { x: -4.5, y: 12.3, width: 140, height: 42 };
-const sent: LayoutCommandJson = layoutMessage(target, 7, { picks: [1, 3], rects: [box, { ...box, x: 9 }], grid: true, handles: false, area: null });
+const sent: LayoutCommandJson = layoutMessage(target, 7, { picks: [1, 3], rects: [box, { ...box, x: 9 }], grid: true, handles: false, area: null, guides: [{ kind: 'line', axis: 'x', at: 40.5, low: -3, high: 90 }] });
 const receipt: LayoutReceiptJson = layoutReceipt(sent);
 
 describe('자유 배치 도구와 무대', () => {
@@ -37,7 +37,7 @@ describe('자유 배치 도구와 무대', () => {
 			{ generation: '' }, { document: '0' }, { load: 4 }, { seq: -2 }, { serial: 0 }, { batch: 0 },
 			{ segment: '' }, { picks: null }, { picks: [1] }, { picks: [1, 1] }, { picks: [0.5, 1] }, { picks: [-1, 1] }, { grid: 0 }, { handles: 1 },
 			...[{ ...box, x: NaN }, { ...box, width: 0 }, { ...box, height: Infinity }, { ...box, rotation: 45 }].map((bad) => ({ rects: [box, bad] })),
-			{ area: { ...box, width: -1 } }, { props: {} }, { type: 'preview' }
+			{ area: { ...box, width: -1 } }, { guides: null }, { guides: [{ kind: 'arc', axis: 'x', at: 0, low: 0, high: 1 }] }, { guides: [{ kind: 'gap', axis: 'y', at: 0, low: NaN, high: 1 }] }, { props: {} }, { type: 'preview' }
 		]) expect(readLayoutCommand({ ...sent, ...patch })).toBeNull();
 		for (const patch of [{ type: 'preview-drawn' }, { serial: NaN }, { batch: -1 }]) {
 			expect(readLayoutReceipt({ ...receipt, ...patch })).toBeNull();

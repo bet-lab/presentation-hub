@@ -12,10 +12,11 @@ const command = v.strictObject({
 	picks: v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(0))),
 	rects: v.nullable(v.array(v.strictObject({ x: coordinate, y: coordinate, width: length, height: length }))),
 	grid: v.boolean(), handles: v.boolean(),
-	area: v.nullable(v.strictObject({ x: coordinate, y: coordinate, width: side, height: side }))
+	area: v.nullable(v.strictObject({ x: coordinate, y: coordinate, width: side, height: side })),
+	guides: v.array(v.strictObject({ kind: v.picklist(['line', 'gap']), axis: v.picklist(['x', 'y']), at: coordinate, low: coordinate, high: coordinate }))
 });
 export type LayoutCommandJson = v.InferOutput<typeof command>;
-export type LayoutReceiptJson = Omit<LayoutCommandJson, 'type' | 'picks' | 'rects' | 'grid' | 'handles' | 'area'> & { type: 'free-layout-drawn' };
+export type LayoutReceiptJson = Omit<LayoutCommandJson, 'type' | 'picks' | 'rects' | 'grid' | 'handles' | 'area' | 'guides'> & { type: 'free-layout-drawn' };
 
 export function readLayoutCommand(data: unknown): LayoutCommandJson | null {
 	if (!data || typeof data !== 'object' || !('type' in data) || data.type !== 'free-layout-tool') return null;

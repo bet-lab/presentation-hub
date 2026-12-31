@@ -637,3 +637,95 @@ describe('여러 상자 고르기', () => {
 		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 1], rects: null });
 	});
 });
+
+describe('끄는 동안의 안내선', () => {
+	// 화면의 1.25px가 장면의 1px이라, 화면에서 6px 안쪽은 장면에서 4.8px 안쪽이다
+	const still = { ...box, rotation: 0, x: 400, y: 300, width: 200, height: 100 };
+	const own = { ...box, rotation: 0, x: 60, y: 60, width: 80, height: 80 };
+	function open(more: object[] = []) {
+		const h = start();
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes: JSON.parse(JSON.stringify([own, still, ...more])) }, beats: [{ at: 1 }] } });
+		h.cover.focus();
+		const key = (type: string, init: KeyboardEventInit) => {
+			const event = new KeyboardEvent(type, { cancelable: true, ...init });
+			h.cover.dispatchEvent(event);
+			return event;
+		};
+		/** 잡은 상자를 장면의 x로 옮긴다 */
+		const to = (x: number, more: MouseEventInit = {}) => h.pointer('pointermove', (x - own.x) * 1.25, 1, undefined, more);
+		return { ...h, key, to, now: () => h.commands.at(-1) };
+	}
+
+	it('이웃의 끝에 가까우면 그 자리에 그리고 선을 보이며, 놓으면 선을 지우고 그 자리를 저장한다', () => {
+		const h = open();
+		h.pointer('pointerdown');
+		h.to(396);
+		expect(h.now()).toMatchObject({ rects: [{ x: 400, y: 60 }], guides: [{ kind: 'line', axis: 'x', at: 400, low: 60, high: 400 }] });
+		h.to(394);
+		expect(h.now()).toMatchObject({ rects: [{ x: 394 }], guides: [] });
+		h.pointer('pointerup', (397 - own.x) * 1.25);
+		expect(h.now()).toMatchObject({ rects: [{ x: 400 }], guides: [] });
+		h.reply({ ...stamp, type: 'free-layout-drawn', batch: layout.batch, serial: h.now()?.serial });
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setProps', id: 'one', props: { boxes: [{ ...own, x: 400 }, still] } });
+	});
+	it('격자를 켰어도 이웃이 가까우면 이웃을 따르고, 멀면 격자를 따르며 선이 없다', () => {
+		const h = open([{ ...still, x: 803, y: 500 }]);
+		h.tools.snap();
+		h.pointer('pointerdown');
+		h.to(801);
+		expect(h.now()).toMatchObject({ grid: true, rects: [{ x: 803, y: 60 }], guides: [{ at: 803 }] });
+		h.to(700);
+		expect(h.now()).toMatchObject({ rects: [{ x: 704, y: 60 }], guides: [] });
+	});
+	it.each([['metaKey', 'Meta'], ['ctrlKey', 'Control'], ['altKey', 'Alt']])('%s를 누르는 동안에는 격자에도 이웃에도 맞추지 않고, 손을 멈춘 채 누르고 떼어도 바로 바뀐다', (held, key) => {
+		const h = open();
+		h.tools.snap();
+		h.pointer('pointerdown');
+		h.to(398);
+		expect(h.now()).toMatchObject({ rects: [{ x: 400 }] });
+		expect(h.key('keydown', { key, [held]: true }).defaultPrevented).toBe(true);
+		expect(h.now()).toMatchObject({ rects: [{ x: 398 }], guides: [] });
+		h.to(397, { [held]: true });
+		expect(h.now()).toMatchObject({ rects: [{ x: 397 }], guides: [] });
+		h.key('keyup', { key });
+		expect(h.now()).toMatchObject({ rects: [{ x: 400 }], guides: [{ axis: 'x', at: 400 }] });
+		// 누른 채로도 취소한다
+		h.key('keydown', { key, [held]: true });
+		h.key('keydown', { key: 'Escape', [held]: true });
+		expect(h.now()).toMatchObject({ rects: null, guides: [] });
+		h.pointer('pointerup', 300);
+		expect(h.commit).not.toHaveBeenCalled();
+	});
+	it.each(['Escape', 'blur', 'pointercancel'])('%s로 그만두면 선이 사라진다', (way) => {
+		const h = open();
+		h.pointer('pointerdown');
+		h.to(398);
+		expect(h.now()?.guides).toHaveLength(1);
+		if (way === 'Escape') h.key('keydown', { key: way });
+		else if (way === 'blur') h.cover.blur();
+		else h.pointer(way);
+		expect(h.now()).toMatchObject({ rects: null, guides: [] });
+		expect(h.commit).not.toHaveBeenCalled();
+	});
+	it('누르며 손이 떨린 만큼으로는 이웃에 끌려가지 않고, 방향키도 1px씩 옮긴다', () => {
+		const near = { ...still, x: 62, y: 400 };
+		const h = open([near]);
+		h.pointer('pointerdown');
+		h.pointer('pointermove', 1);
+		expect(h.now()).toMatchObject({ rects: [{ x: 60.8 }], guides: [] });
+		h.key('keydown', { key: 'Escape' });
+		h.tools.choose([0]);
+		h.key('keydown', { key: 'ArrowRight' });
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ props: { boxes: [{ ...own, x: 61 }, still, near] } }));
+	});
+	it('여럿을 끌면 감싼 외곽을 맞추고, 함께 끄는 상자에는 맞추지 않는다', () => {
+		const pair = { ...own, x: 160, width: 100 };
+		const h = open([pair]);
+		h.tools.choose([2, 0]);
+		h.pointer('pointerdown');
+		h.to(397);
+		expect(h.now()).toMatchObject({ picks: [2, 0], rects: [{ x: 500, y: 60 }, { x: 400, y: 60 }] });
+		// 감싼 외곽(400–600)의 왼쪽, 가운데, 오른쪽이 모두 맞는다
+		expect(h.now()?.guides.map(({ at }) => at)).toEqual([400, 500, 600]);
+	});
+});

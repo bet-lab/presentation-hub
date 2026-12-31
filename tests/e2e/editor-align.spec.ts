@@ -1,4 +1,4 @@
-/** 자유 배치의 상자 여럿을 골라 맞추고 간격을 나눈다. 놓인 자리는 플레이어가 그린 그림에서 재고, 저장한 뒤 새 탭에서 다시 잰다. */
+/** 자유 배치의 상자 여럿을 골라 맞추고 간격을 나누며, 끄는 동안 이웃에 맞는 자리를 안내한다. 놓인 자리는 플레이어가 그린 그림에서 재고, 저장한 뒤 새 탭에서 다시 잰다. */
 import { expect, type Page } from '@playwright/test';
 import { button, select, stage, test } from '../helpers/editor-controls.ts';
 
@@ -12,6 +12,9 @@ let photos = [[60, 200, 320, 180], [520, 260, 200, 260], [900, 230, 240, 120]].m
 const block = (x: number, y: number, width: number, height: number, more: object = {}) =>
 	({ ...base, kind: 'shape', x, y, width, height, shape: 'rect', fill: '--color-accent', stroke: '--color-accent', ...more });
 const turned = [block(80, 200, 200, 100), block(420, 300, 200, 100, { rotation: 90 }), block(820, 260, 200, 100, { rotation: 30 })];
+/** 가운데 상자의 양쪽 간격이 같은 자리는 x 525다. 8px 격자로는 520이나 528이다 */
+const apart = [block(60, 200, 320, 180), block(430, 260, 200, 260), block(870, 230, 240, 120)];
+const apartTurned = [block(60, 200, 320, 180, { rotation: 30 }), block(430, 260, 200, 260, { rotation: 15 }), block(870, 230, 240, 120, { rotation: 90 })];
 const tight = [block(100, 200, 200, 100), block(220, 260, 300, 100), block(420, 320, 200, 100)];
 
 test.beforeEach(async ({ page, controls }) => {
@@ -20,7 +23,7 @@ test.beforeEach(async ({ page, controls }) => {
 		if (!row) throw new Error('그림이 든 슬라이드가 없다');
 		photos = photos.map((photo) => ({ ...photo, src: String(row.props.image) }));
 		const free = (id: string, boxes: object[]) => ({ id, scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [] });
-		deck.segments = [free('one', [words, ...photos]), free('turned', turned), free('tight', tight), free('two', []), row];
+		deck.segments = [free('one', [words, ...photos]), free('turned', turned), free('tight', tight), free('two', []), row, free('apart', apart), free('apart-turned', apartTurned)];
 	});
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
 });
@@ -145,7 +148,7 @@ test('키보드만으로 골라 더하고 빼고, 맞추고, 되돌리고, 선�
 	const before = await seen(page);
 	// 위에 그린 것부터 들른다. 셋을 더한 뒤 글 상자까지 더했다가 뺀다
 	await page.keyboard.press('Enter');
-	for (const _ of [1, 2, 3]) await page.keyboard.press('Shift+Enter');
+	for (let times = 0; times < 3; times++) await page.keyboard.press('Shift+Enter');
 	await picked(page, 3, 2, 1, 0);
 	await page.keyboard.press('Shift+ ');
 	await picked(page, 3, 2, 1);
@@ -201,7 +204,7 @@ test('고른 여럿을 함께 끌고, 복제하고, 잘라 다른 슬라이드�
 	await controls.unchanged();
 
 	await controls.roundTrip('setProps', () => page.keyboard.press('ControlOrMeta+d'), async (_, deck, changed) => {
-		expect(deck.segments).toHaveLength(5);
+		expect(deck.segments).toHaveLength(7);
 		const copies = [photos[0], photos[2]].map((photo) => ({ ...photo, x: photo.x + 24, y: photo.y + 24 }));
 		expect(deck.segments[0].props.boxes).toEqual([words, ...photos, ...(changed ? copies : [])]);
 		if (changed) await picked(page, 4, 5);
@@ -209,7 +212,7 @@ test('고른 여럿을 함께 끌고, 복제하고, 잘라 다른 슬라이드�
 	await cover(page).focus();
 	await pick(page, 3, 1);
 	await controls.save('setProps', () => page.keyboard.press('ControlOrMeta+x'), async (_, deck) => {
-		expect(deck.segments).toHaveLength(5);
+		expect(deck.segments).toHaveLength(7);
 		expect(deck.segments[0].props.boxes).toEqual([words, photos[1]]);
 	});
 	await picked(page);
@@ -220,7 +223,7 @@ test('고른 여럿을 함께 끌고, 복제하고, 잘라 다른 슬라이드�
 	});
 	await picked(page, 0, 1);
 	await controls.roundTrip('setProps', () => page.keyboard.press('Delete'), async (_, deck, changed) => {
-		expect(deck.segments).toHaveLength(5);
+		expect(deck.segments).toHaveLength(7);
 		expect(deck.segments[3].props.boxes).toEqual(changed ? [] : [photos[0], photos[2]]);
 	});
 });
@@ -242,12 +245,103 @@ test('빈 곳에서 끌면 네모에 든 상자를 고르고, 전체 보기를 �
 	await expect(panel.locator('[data-segment-id="one"]')).toBeFocused();
 	// 이 단축키는 전체 보기의 슬라이드에 걸린다
 	await page.keyboard.press('ControlOrMeta+d');
-	await expect(panel.locator('[data-segment-id]')).toHaveCount(6);
+	await expect(panel.locator('[data-segment-id]')).toHaveCount(8);
 	await page.keyboard.press('ControlOrMeta+z');
-	await expect(panel.locator('[data-segment-id]')).toHaveCount(5);
+	await expect(panel.locator('[data-segment-id]')).toHaveCount(7);
 	await panel.locator('[data-segment-id="one"]').dblclick();
 	await expect(stage(page).locator('[data-box]')).toHaveCount(4);
 	await expect(button(page, '되돌리기')).toBeDisabled();
+});
+
+/** 상자의 가운데를 잡아 슬라이드의 px만큼 끈다. 아직 놓지 않는다 */
+async function hold(page: Page, index: number, dx: number, dy: number) {
+	const box = await stage(page).locator(`[data-box="${index}"]`).boundingBox(), all = await stage(page).boundingBox();
+	if (!box || !all) throw new Error('상자가 없다');
+	const scale = all.width / 1280, x = box.x + box.width / 2, y = box.y + box.height / 2;
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + dx * scale, y + dy * scale, { steps: 8 });
+}
+const guides = (page: Page) => stage(page).locator('[data-layout-guide]');
+const spaces = async (page: Page) => gaps(await seen(page), 'left', 'right');
+
+test('폭이 다른 세 상자의 가운데를 끌면 양쪽 간격이 같은 자리에 놓이고, 놓거나 취소하면 안내선이 사라진다', async ({ page, controls }) => {
+	await open(page, 'apart');
+	const before = await seen(page);
+	for (const grid of [false, true]) {
+		if (grid) await button(page, '격자 맞춤').click();
+		await hold(page, 1, 92, 0);
+		await expect.poll(() => spaces(page)).toEqual([145, 145]);
+		await expect(stage(page).locator('[data-layout-guide="gap"][data-axis="x"]')).toHaveCount(2);
+		// 맞춤을 잠시 끄면 끈 자리에 그대로 있고, 떼면 다시 맞는다
+		await page.keyboard.down('Meta');
+		await expect(guides(page)).toHaveCount(0);
+		await expect.poll(async () => Math.abs((await seen(page))[1].left - 522)).toBeLessThan(1);
+		await page.keyboard.up('Meta');
+		await expect.poll(() => spaces(page)).toEqual([145, 145]);
+		await page.keyboard.press('Escape');
+		await expect(guides(page)).toHaveCount(0);
+		await expect.poll(() => seen(page)).toEqual(before);
+		await page.mouse.up();
+		await controls.unchanged();
+		if (!grid) continue;
+		// 이웃이 멀면 격자를 따르고 선은 없다
+		await hold(page, 1, 54, 0);
+		await expect.poll(async () => (await seen(page))[1].left).toBe(480);
+		await expect(guides(page)).toHaveCount(0);
+		await page.keyboard.press('Escape');
+		await page.mouse.up();
+	}
+	await controls.roundTrip('setProps', async () => {
+		await hold(page, 1, 92, 0);
+		await expect(guides(page)).toHaveCount(2);
+		await page.mouse.up();
+		await expect(guides(page)).toHaveCount(0);
+	}, async (tab, deck, changed) => {
+		expect(deck.segments[5].props.boxes).toEqual([apart[0], { ...apart[1], x: changed ? 525 : 430 }, apart[2]]);
+		await open(tab, 'apart');
+		expect(await spaces(tab)).toEqual(changed ? [145, 145] : [50, 240]);
+		await expect(guides(tab)).toHaveCount(0);
+	});
+});
+
+test('회전한 상자도 보이는 외곽의 양쪽 간격이 같고, 화면 배율이 달라도 같은 자리다', async ({ page }) => {
+	const lefts: number[] = [];
+	for (const width of [1440, 1100]) {
+		await page.setViewportSize({ width, height: 900 });
+		await open(page, 'apart-turned');
+		const [a, b, c] = await seen(page);
+		await hold(page, 1, (a.right + c.left) / 2 - (b.left + b.right) / 2 + 2, 0);
+		await expect(stage(page).locator('[data-layout-guide="gap"]')).toHaveCount(2);
+		await page.mouse.up();
+		await expect(button(page, '되돌리기')).toBeEnabled();
+		const [first, second] = await spaces(page);
+		expect(Math.abs(first - second)).toBeLessThan(0.03);
+		lefts.push((await seen(page))[1].left);
+		await button(page, '되돌리기').click();
+		await expect(button(page, '되돌리기')).toBeDisabled();
+	}
+	expect(Math.abs(lefts[0] - lefts[1])).toBeLessThan(0.03);
+});
+
+test('이웃의 끝과 슬라이드의 가운데에 맞은 선을 보이고, 발표와 목록의 그림에는 남기지 않는다', async ({ page, controls }) => {
+	await open(page, 'apart');
+	// 위 끝을 왼쪽 상자의 위 끝(200)에, 가운데를 슬라이드의 가운데(640)에 맞춘다
+	await controls.save('setProps', async () => {
+		await hold(page, 1, 112, -58);
+		await expect(stage(page).locator('[data-layout-guide="line"][data-axis="x"]')).toHaveCount(1);
+		await expect(stage(page).locator('[data-layout-guide="line"][data-axis="y"]')).toHaveCount(1);
+		const line = await stage(page).locator('[data-layout-guide="line"][data-axis="x"]').boundingBox(), all = await stage(page).boundingBox();
+		if (!line || !all) throw new Error('선이 없다');
+		expect(Math.abs((line.x + line.width / 2 - all.x) / all.width * 1280 - 640)).toBeLessThan(1);
+		expect(line.height).toBeCloseTo(all.height, 0);
+		await page.mouse.up();
+	}, async (_, deck) => {
+		expect(deck.segments[5].props.boxes).toEqual([apart[0], { ...apart[1], x: 540, y: 200 }, apart[2]]);
+	});
+	const tab = await controls.present(0);
+	await expect(tab.locator('[data-layout-guide], [data-layout-selection], [data-layout-area]')).toHaveCount(0);
+	await tab.close();
 });
 
 test.describe('손가락으로 쓰는 화면', () => {

@@ -5,17 +5,21 @@ import type { JsonValue } from './format.wire.ts';
 import { alignBoxes, distributeBoxes, type AlignBase, type Edge } from './free-layout-align.client.ts';
 import { boxesIn, dragBox, hitBox, isBox, moveBoxes, sceneSpace, shownBoxes, type Axis, type Box, type Drawing, type Hit, type Point } from './free-layout.client.ts';
 import { layoutMessage, noMarks, readLayoutReceipt, sameLayout, type LayoutCommandJson, type LayoutMarks, type Rect } from './free-layout.wire.ts';
+import { neighborsOf, snapBoxes, type Neighbors } from './free-layout-snap.client.ts';
 import { boxRemoval } from './free-layout-boxes.client.ts';
 import { sameItem } from './inspector.client.ts';
 import { logicalPoint, type PreviewLayoutJson, type PreviewResultJson } from './preview.client.ts';
 import { usedId } from './takes.client.ts';
 
+/** 포인터가 있던 화면의 자리 */
+type Spot = { clientX: number; clientY: number; pointerType: string };
 type Press = { pointer: number; x: number; y: number; width: number; height: number; previous: readonly number[] };
 /**
  * held는 함께 옮기는 상자들이고 그 가운데 잡은 것이 hit이다. tap은 움직이지 않고 떼면 고를 상자이고, still이면 아직 손이 떨린 만큼만 움직였다.
+ * slid는 손이 떨린 것보다 멀리 끌었다는 뜻이다. 그때부터 이웃에 맞춘다. near는 끌기를 시작할 때 셈한 이웃이고, last는 맞춤을 켜고 끄는 키를 눌렀을 때 다시 셈할 마지막 자리다.
  * again은 글 상자를 두 번 누른 둘째 손이다. 움직이지 않고 떼면 그 글을 고치러 간다
  */
-type Drag = Press & { hit: Hit; held: Drawing[]; tap: readonly number[] | null; still: boolean; again: boolean; moved: boolean };
+type Drag = Press & { hit: Hit; held: Drawing[]; tap: readonly number[] | null; still: boolean; again: boolean; moved: boolean; slid: boolean; near: Neighbors; last: Spot };
 /** 빈 곳에서 끌어 둘러 고르는 손. kept는 그 전에 고른 채로 두는 상자다 */
 type Lasso = Press & { kept: readonly number[]; still: boolean; area: Rect | null };
 type Pending = { command: LayoutCommandJson; drag: Drag; rects: Rect[] };
@@ -46,6 +50,11 @@ export function drawing(view: EditorView) {
 		result.generation !== view.generation.id || result.segment !== segment.id) return null;
 	return result;
 }
+
+/** 화면에서 이웃에 끌려가는 거리(px) */
+const REACH = 6;
+/** 이 키를 누르고 있으면 격자에도 이웃에도 맞추지 않는다 */
+const isFree = (event: PointerEvent | KeyboardEvent) => event.metaKey || event.ctrlKey || event.altKey;
 
 const unchanged = (box: Rect, rect: Rect) =>
 	box.x === rect.x && box.y === rect.y && box.width === rect.width && box.height === rect.height;
@@ -244,7 +253,7 @@ export function bindLayoutTools(
 		else place(new Map(picks.map((pick, at) => [pick, next[at]])));
 	}
 
-	function point(event: PointerEvent, inside: boolean) {
+	function point(event: Spot, inside: boolean) {
 		if (!picture || !view.segment) return null;
 		const space = sceneSpace(view.deck.canvas, view.segment);
 		const spot = scenePoint(frame, picture.layout, space, event);
@@ -252,7 +261,7 @@ export function bindLayoutTools(
 		const { x, y, width, height, scale } = spot;
 		const { w, h } = space;
 		if (inside && (x < 0 || y < 0 || x > w || y > h)) return null;
-		return { x: Math.min(w, Math.max(0, x)), y: Math.min(h, Math.max(0, y)), width, height,
+		return { x: Math.min(w, Math.max(0, x)), y: Math.min(h, Math.max(0, y)), width, height, scale,
 			radius: (event.pointerType === 'touch' ? 20 : 12) / scale };
 	}
 
@@ -293,8 +302,12 @@ export function bindLayoutTools(
 			return;
 		}
 		choose(next);
+		const held = selected();
+		const { segment } = view;
+		if (!segment) return;
+		const rest = visible().filter(({ index }) => !held.some((row) => row.index === index)).map(({ box }) => box);
 		drag = {
-			...press, hit, held: selected(), tap, still: adds || tap !== null,
+			...press, hit, held, near: neighborsOf(rest, sceneSpace(view.deck.canvas, segment)), last: event, slid: false, tap, still: adds || tap !== null,
 			again: again && previous.length === 1 && member && !hit.corner && box.kind === 'text', moved: false
 		};
 		doubled = drag.again;
@@ -302,7 +315,7 @@ export function bindLayoutTools(
 	}, options);
 
 	/** 누른 자리에서 손이 떨린 만큼만 움직였다 */
-	const isStill = (event: PointerEvent) => !!last && (event.pointerType === 'touch' ?
+	const isStill = (event: Spot) => !!last && (event.pointerType === 'touch' ?
 		Math.hypot(event.clientX - last.x, event.clientY - last.y) <= SLIP : isNear(last, { x: event.clientX, y: event.clientY }));
 
 	function surround(hand: Lasso, event: PointerEvent) {
@@ -320,31 +333,44 @@ export function bindLayoutTools(
 		show();
 	}
 
+	/** 잡은 상자들을 그 자리까지 옮기거나 크기를 바꿔 그린다. free이면 격자에도 이웃에도 맞추지 않는다. 배치가 달라졌으면 null이다 */
+	function pull(hand: Drag, free: boolean, done: boolean) {
+		const p = point(hand.last, false);
+		const lead = hand.held.find(({ index }) => index === hand.hit.index)?.box;
+		if (!p || !lead || !view.segment || p.width !== hand.width || p.height !== hand.height) return null;
+		const delta = hand.again || hand.still ? { x: 0, y: 0 } : { x: p.x - hand.x, y: p.y - hand.y };
+		const space = sceneSpace(view.deck.canvas, view.segment);
+		const boxes = hand.held.map(({ box }) => box);
+		const snapped = !hand.hit.corner && hand.slid && !free ? snapBoxes(boxes, lead, delta, { grid, near: hand.near, reach: REACH / p.scale }, space) : null;
+		const rects = snapped?.rects ?? (hand.hit.corner ? [dragBox(lead, hand.hit.corner, delta, grid && !free, space)] : moveBoxes(boxes, lead, delta, grid && !free, space));
+		const away = boxes.some((box, at) => !unchanged(box, rects[at]));
+		hand.moved ||= away;
+		const command = send({ rects, guides: done ? [] : snapped?.guides ?? [] });
+		if (!command) return null;
+		show(rects.length === 1 ? rects[0] : null);
+		return { rects, away, command };
+	}
+
 	function move(event: PointerEvent) {
 		if (event.defaultPrevented || !fresh()) return cancel();
 		if (lasso) return lasso.pointer === event.pointerId ? surround(lasso, event) : undefined;
-		const p = point(event, !drag);
 		if (!drag) {
+			const p = point(event, true);
 			const hover = p && hitBox(visible(), p, handled(), p.radius);
 			if (cover) cover.style.cursor = hover?.corner ? (hover.corner === 'ne' || hover.corner === 'sw' ? 'nesw-resize' : 'nwse-resize') : hover ? 'move' : cursor;
 			return;
 		}
 		if (drag.pointer !== event.pointerId) return;
-		const lead = drag.held.find(({ index }) => index === drag?.hit.index)?.box;
-		if (!p || !lead || !view.segment || p.width !== drag.width || p.height !== drag.height) return cancel();
 		// 두 번 누르거나 더하고 빼며 손이 떨린 만큼은 옮기지 않는다. 그보다 움직이면 끌기다.
 		drag.again &&= !!last && isNear(last, { x: event.clientX, y: event.clientY });
 		drag.still &&= isStill(event);
-		const delta = drag.again || drag.still ? { x: 0, y: 0 } : { x: p.x - drag.x, y: p.y - drag.y };
-		const space = sceneSpace(view.deck.canvas, view.segment);
-		const boxes = drag.held.map(({ box }) => box);
-		const rects = drag.hit.corner ? [dragBox(lead, drag.hit.corner, delta, grid, space)] : moveBoxes(boxes, lead, delta, grid, space);
-		const away = boxes.some((box, at) => !unchanged(box, rects[at]));
-		drag.moved ||= away;
-		const command = send({ rects });
-		if (!command) return cancel();
-		show(rects.length === 1 ? rects[0] : null);
-		if (event.type !== 'pointerup') return;
+		drag.slid ||= !isStill(event);
+		drag.last = event;
+		const done = event.type === 'pointerup';
+		const drawn = pull(drag, isFree(event), done);
+		if (!drawn) return cancel();
+		if (!done) return;
+		const { rects, away, command } = drawn;
 		const held = drag;
 		drag = null;
 		if (!away) {
@@ -393,9 +419,19 @@ export function bindLayoutTools(
 	// 자료로 정하므로 새 그림을 기다리지 않는다.
 	const idle = () => choice.chosen().length > 0 && !engaged() && settled();
 	cover.addEventListener('cut', (event) => { if (!idle()) event.preventDefault(); }, options);
+	/** 끄는 중에 맞춤을 잠시 끄는 키를 누르거나 떼면 손을 움직이지 않아도 그 자리에서 다시 맞춘다 */
+	function retry(event: KeyboardEvent) {
+		if (!drag || !['Meta', 'Control', 'Alt'].includes(event.key)) return false;
+		// Alt만 눌렀다 떼면 창의 메뉴로 초점이 가는 브라우저가 있다
+		event.preventDefault();
+		if (!fresh() || !pull(drag, isFree(event), false)) cancel();
+		return true;
+	}
+	cover.addEventListener('keyup', retry, options);
 	cover.addEventListener('keydown', (event) => {
+		if (retry(event)) return;
 		if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.code === 'KeyD') return idle() ? undefined : event.preventDefault();
-		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.metaKey || event.ctrlKey) return;
+		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || ((event.metaKey || event.ctrlKey) && !(event.key === 'Escape' && engaged()))) return;
 		if (event.key === 'Delete' || event.key === 'Backspace') {
 			// 무대에서는 고른 상자만 지운다. 고른 상자가 없거나 그림이 바뀌는 중이라고 구간을 대신 지우지 않는다.
 			event.preventDefault();
