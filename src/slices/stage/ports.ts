@@ -175,10 +175,23 @@ export type LinkSnapshotJson = {
 	unseen?: UnseenJson;
 	/** 화면을 가렸으면 그 색 */
 	cover?: 'black' | 'white';
+	/** 확대해 보이고 있으면 그 영역 */
+	zoom?: ZoomJson;
+	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
+	zoomTurn?: number;
 };
 
-/** 발표자 보기가 보낸 명령. goto 는 at 을 싣는다. cover 로 시작하는 둘은 그 색으로 가리고, 이미 그 색이면 푼다 */
-export type LinkOrderJson = { action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite'; at?: number };
+/** 확대해 보는 영역. 덱 캔버스의 좌표(px)라 두 창의 크기와 상관없이 같은 곳이다 */
+export type ZoomJson = { x: number; y: number; w: number; h: number };
+
+/**
+ * 발표자 보기가 보낸 명령. goto 는 at 을 싣는다. cover 로 시작하는 둘은 그 색으로 가리고, 이미 그 색이면 푼다. aim 은 발표자가 자리
+ * at 을 보며 확대할 곳을 고르고 있다는 알림이다. zoom 은 보고 고른 자리 at 과 그 영역을 싣고, unzoom 은 고르기를 그만두고 원래 크기로
+ * 되돌린다. 이 셋은 보낸 발표자 보기(win)와 그 창이 보고 있던 확대의 차례(turn)를 함께 싣는다
+ */
+export type LinkOrderJson = {
+	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom'; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
+};
 
 /** 무대가 내는 면: 지금 자리를 읽게 하고 명령을 받는다 */
 export type LinkSource = { sourceStops?: readonly number[]; state(): LinkSnapshotJson; onCommand(order: LinkOrderJson): void };
