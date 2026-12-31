@@ -14,6 +14,8 @@
 	import { SPECIMEN_LANGUAGES, SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
 	import { themeSpecs } from './theme-spec.svelte.ts';
 	import SpecimenOptions from './SpecimenOptions.svelte';
+	import ThemeDraft from './ThemeDraft.svelte';
+	import { fields, previewValues, inputValue, type Draft, type DraftName } from './theme-draft.client.ts';
 	import ThemeDiff from './ThemeDiff.svelte';
 	import { themeDiff } from './theme-diff.svelte.ts';
 	import ThemeGallery from './ThemeGallery.svelte';
@@ -43,7 +45,12 @@
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const api = $derived('/api' + prefix + '/themes');
 	const session = untrack(() => comparisonSession(api, openEditor));
-	untrack(() => keepDrafts)(session);
+	const drafts = new SvelteMap<string, Draft>();
+	untrack(() => keepDrafts)({
+		get held() { return session.held; },
+		get drafting() { return session.drafting || [...drafts.values()].some(({ input }) => Object.keys(input).length); },
+		refresh: session.refresh
+	});
 	const catalog = $derived(session.catalog);
 	const params = $derived(new SvelteURLSearchParams(query));
 	const deck = $derived(DeckId.parse(params.get('deck') ?? '')?.text ?? '');
@@ -212,7 +219,42 @@
 	});
 	const enlargedUrl = (theme: ThemeMeta) => url(theme, 'capture') + (applying ? '&applied=1' : '');
 	const styleOf = (theme: ThemeMeta) => generation?.themeStyles[theme.id];
-	const specs = themeSpecs(() => (large ? [] : pair ? rows : specShown && selected ? [selected] : []).map((theme) => ({ id: theme.id, css: styleOf(theme), canvas })));
+	const draft = $derived(large && selectedId ? drafts.get(selectedId) : undefined);
+	const wantedSpecs = $derived.by(() => {
+		if (!large && pair) return rows;
+		return selected && (large ? draft : specShown) ? [selected] : [];
+	});
+	const specs = themeSpecs(() => wantedSpecs.map((theme) => ({ id: theme.id, css: styleOf(theme), canvas })));
+	const css = $derived(selected && styleOf(selected));
+	const reading = $derived(specs.of(css));
+	// 세대 번호는 다른 테마를, 폴더 태그는 판정만 고쳐도 바뀐다. 이 테마의 CSS 해시만 견준다.
+	const sourceTag = $derived(css?.split('/').at(-1) ?? '');
+	const changed = $derived(!!draft && draft.source !== sourceTag);
+	const lostDrafts = $derived([...drafts].filter(([id, item]) =>
+		Object.keys(item.input).length && !themes.some((theme) => theme.id === id)));
+	const original = $derived(reading.spec ?? draft?.original);
+	const preview = $derived(draft && reading.spec && previewValues(draft.input, reading.spec, canvas));
+	const picture = $derived(selected ? enlargedUrl(selected) + '#' + stop + JSON.stringify(preview?.values ?? {}) : '');
+	let fontMissing = $state(false);
+
+	async function startDraft(theme: ThemeMeta) {
+		if (!drafts.has(theme.id)) drafts.set(theme.id, { source: sourceTag, input: {} });
+		if (!large) await show(theme, stop, 'edit-theme');
+		await tick();
+		document.querySelector<HTMLElement>('[data-theme-draft] button')?.focus({ preventScroll: true });
+	}
+	function changeDraft(name: DraftName, text?: string) {
+		if (!draft || !selectedId || !original) return;
+		const input = { ...draft.input };
+		if (text === undefined || (reading.spec && text === inputValue(reading.spec, name))) delete input[name];
+		else input[name] = text;
+		drafts.set(selectedId, { ...draft, original, input });
+	}
+	async function cancelDraft() {
+		if (selectedId) drafts.delete(selectedId);
+		await tick();
+		(document.getElementById('edit-theme') ?? document.getElementById('close-stage'))?.focus({ preventScroll: true });
+	}
 	const unread = $derived([
 		session.problem,
 		failure,
@@ -561,7 +603,26 @@
 {/snippet}
 
 {#snippet inspect(frame: HTMLIFrameElement)}
-	{#if selected}<ThemeInspectOverlay {inspection} {frame} of={enlargedUrl(selected) + '#' + stop} {stop} {canvas} />{/if}
+	{#if selected}<ThemeInspectOverlay {inspection} {frame} of={picture} {stop} {canvas} />{/if}
+{/snippet}
+
+{#snippet editButton(theme: ThemeMeta)}
+	<Button id="edit-theme" variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!drafts.has(theme.id) && (!css || !total || !!errorFor(theme.id))}
+		onclick={() => startDraft(theme)}>{drafts.has(theme.id) ? '초안 이어서 편집' : '초안 편집'}</Button>
+{/snippet}
+
+{#snippet editPanel()}
+	{#if draft}
+		{#if original}
+			<ThemeDraft spec={original} input={draft.input} errors={preview?.errors ?? {}} notices={preview?.notices ?? {}} {changed} {fontMissing}
+				restricted={catalog?.writable ? '' : workspace ? '읽기 전용 공간이나 파일 편집용 작업 사본에서는 화면에서 저장할 수 없습니다. ' : '읽기 전용 공간에서는 저장할 수 없습니다. '}
+				change={changeDraft} cancel={cancelDraft} />
+		{:else}
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={cancelDraft}>초안 취소</Button>
+		{/if}
+		{#if reading.failed}{@render unreadSpec()}
+		{:else if !reading.spec && css}<p role="status">테마의 값을 불러오고 있습니다.</p>{/if}
+	{/if}
 {/snippet}
 
 {#snippet judge()}
@@ -600,7 +661,7 @@
 {/snippet}
 
 {#snippet options()}
-	{#if !deck && !specShown}<SpecimenOptions lang={lang ?? ''} {height} {update} />{/if}
+	{#if !deck && (!specShown || draft)}<SpecimenOptions lang={lang ?? ''} {height} {update} />{/if}
 {/snippet}
 
 {#snippet unreadSpec(className?: string)}
@@ -656,6 +717,13 @@
 	{:else if !large}
 		{@render options()}
 	{/if}
+	{#each lostDrafts as [id, item] (id)}
+		<div role="alert" class="space-y-2 text-xs">
+			<p>‘{id}’ 테마의 원본을 찾을 수 없습니다. 원본이 돌아오면 초안을 이어서 편집할 수 있습니다.</p>
+			<p>{fields.flatMap(([name, label]) => item.input[name] === undefined ? [] : [label + ' ' + item.input[name]]).join(' · ')}</p>
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => drafts.delete(id)}>‘{id}’ 초안 취소</Button>
+		</div>
+	{/each}
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large || detail ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
 		<p data-theme-error={error.theme}>{error.theme} {error.message}</p>
@@ -666,7 +734,7 @@
 	{#if using && !rows.some((theme) => theme.id === using)}
 		<p data-using-elsewhere>‘{deckToastTitle}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
 	{/if}
-	{#if diff.blocked || (!large && deck && (diff.status || (selected && using && selected.id !== using)))}
+	{#if !draft && (diff.blocked || (!large && deck && (diff.status || (selected && using && selected.id !== using))))}
 		<ThemeDiff {diff} current={using ? nameOf(using) : ''} candidate={selected?.name ?? ''} {canvas} {check}
 			enabled={!!using && !!selected && using !== selected.id && stopsSynced && !errorFor(selected.id) && !applied.busy} />
 	{/if}
@@ -680,23 +748,30 @@
 			<div class="flex min-w-0 flex-col gap-4" style:--dock="{narrow ? 0 : dock}px">
 				{#if large}
 					<div class="min-w-0 space-y-3" data-enlarged>
-						{#if errorFor(selected.id)}
-							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
-						{:else if total}
-							<div class={['grid items-start gap-x-6 gap-y-4', inspecting && 'min-[1100px]:grid-cols-[minmax(0,1fr)_21rem]']}>
-								<div class="enlarged w-full min-w-0" style:--ratio={ratio}>
+						{#if errorFor(selected.id) || !total}
+							{#if errorFor(selected.id)}<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>{/if}
+							{@render editPanel()}
+						{:else}
+							<div class={['grid items-start gap-x-6 gap-y-4', (inspecting || draft) && 'min-[1100px]:grid-cols-[minmax(0,1fr)_21rem]']}>
+								<div class={['enlarged w-full min-w-0', draft && 'preview']} style:--ratio={ratio} style:--toolbar-height="{toolbarHeight}px">
 									{#if modal || pointing}
 										<div style:aspect-ratio={ratio} class="bg-canvas"></div>
 									{:else}
 										{#key enlargedUrl(selected)}
-											<ThemeStage src={enlargedUrl(selected)} name={selected.name} {stop} {ratio} {check} keep={inspecting} overlay={inspecting ? inspect : undefined} />
+											<ThemeStage src={enlargedUrl(selected)} name={selected.name} {stop} {ratio} {check} keep={inspecting || !!draft} fixed={draft ? canvas : undefined}
+												preview={preview?.values} onfonts={(missing) => fontMissing = missing} overlay={inspecting ? inspect : undefined} />
 										{/key}
 									{/if}
 								</div>
-								{#if inspecting}
-									<ThemeInspectPanel {inspection} of={enlargedUrl(selected) + '#' + stop}
-										basis={!deck ? '견본에서 잰 값입니다.' : applying ? '덱에 이 테마를 적용한 결과에서 잰 값입니다.'
-											: '테마 비교용 화면에서 잰 값입니다. 덱 전체 글자 설정은 뺐고, 요소에 따로 정한 값은 남아 있습니다.'} />
+								{#if draft || inspecting}
+									<div class="min-w-0 space-y-4">
+										{#if draft}{@render editPanel()}{:else}{@render editButton(selected)}{/if}
+										{#if inspecting}
+											<ThemeInspectPanel {inspection} of={picture}
+												basis={!deck ? '견본에서 잰 값입니다.' : applying ? '덱에 이 테마를 적용한 결과에서 잰 값입니다.'
+													: '테마 비교용 화면에서 잰 값입니다. 덱 전체 글자 설정은 뺐고, 요소에 따로 정한 값은 남아 있습니다.'} />
+										{/if}
+									</div>
 								{/if}
 							</div>
 						{/if}
@@ -705,7 +780,7 @@
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
 							{applyBlockedReason} {applyBlockId} language={languageText}
 							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
-							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={useEnlarged} />
+							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={draft ? undefined : useEnlarged} />
 						{@render sources(selected)}
 						{#if selected.reinterpret.length}<Reinterpretation theme={selected} />{/if}
 					</div>
@@ -719,13 +794,13 @@
 							<div role="group" aria-label="상세 보기" class="ml-auto flex gap-1">
 								<ToggleButton pressed={!specShown} onclick={() => update({ spec: null })}>{deck ? '슬라이드' : '견본'}</ToggleButton>
 								<ToggleButton pressed={specShown} onclick={() => update({ spec: '1', theme: selected?.id ?? null })}>스펙</ToggleButton>
+								{@render editButton(selected)}
 							</div>
 						</div>
 						{#if errorFor(selected.id)}
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if specShown}
-							{@const css = styleOf(selected)}
-							{@const { spec, failed } = specs.of(css)}
+							{const { spec, failed } = $derived(reading)}
 							{#if spec}<ThemeSpec theme={selected} {spec} />
 							{:else if failed}{@render unreadSpec()}
 							{:else}<p role="status">{css ? '테마의 값을 불러오고 있습니다.' : '이 테마는 지금 빌드에 들어 있지 않아 값을 읽을 수 없습니다.'}</p>{/if}
@@ -759,7 +834,7 @@
 						</div>
 					</div>
 				{/if}
-				{#if large || detail || !narrow}
+				{#if !draft && (large || detail || !narrow)}
 					<div class={['min-w-0', !narrow && 'docked']} bind:offsetHeight={dock}>{@render judge()}</div>
 				{/if}
 			</div>
@@ -771,6 +846,12 @@
 <style>
 	/* 본문의 폭을 다 쓰되, 낮은 창에서는 머리줄과 도구 줄, 접은 판정 칸 사이에 한 장이 다 보이는 데까지만 키운다. */
 	.enlarged { max-width: max(20rem, calc((100svh - 9.25rem) * (var(--ratio)))); }
+	@media (width >= 1100px) {
+		.preview { position: sticky; top: calc(var(--spacing-bar) + var(--toolbar-height) + 1rem); }
+	}
+	@media (width < 48rem) and (height >= 40rem) and (orientation: portrait) {
+		.preview { position: sticky; top: var(--spacing-bar); z-index: 2; }
+	}
 	/* 판정 칸은 창 아래에 붙어 고른 테마와 함께 보인다. 낮은 창에서는 그림을 가리므로 붙지 않는다. */
 	@media (height >= 37.5rem) {
 		.docked {
