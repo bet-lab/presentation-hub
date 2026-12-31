@@ -18,7 +18,7 @@ Keep existing `marks` as written. Each points to a field by `at` and its exact n
 | `derivedFrom`? | ID of the deck this one was cloned from directly. Clone `a` to `b` and `b` to `c`, and `c` records `b`. |
 | `pageFrame`? | Boolean, off by default |
 | `type`? | Type for the whole deck. See [Override type and layout](#override-type-and-layout). |
-| `language`? | `ko`, `en` or `mixed`, the language the audience reads. Omit it when nobody has decided. Count slide text only, not numbers, abbreviations or speaker notes. `en` sets `lang="en"` on the presentation and exported HTML. A theme that lists only the other language cannot be newly applied. |
+| `language`? | `ko`, `en` or `mixed`, the language the audience reads. Omit it when nobody has decided. Count slide text only, not numbers, abbreviations or speaker notes. `en` sets `lang="en"` on the presentation and exported HTML, and the language of the PDF. Do not use a theme that lists only the other language; `hub deck check` warns about it. |
 | `segments` | Array in presentation order. An empty array is valid but cannot play. |
 
 **Segment**
