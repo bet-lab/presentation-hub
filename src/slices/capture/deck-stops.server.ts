@@ -2,7 +2,7 @@ import type { Page } from 'playwright';
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { drawInOrder, type DeckStopJson, type MissingJson } from './deck-stop-order.server.ts';
-import type { BodyGapsJson, InspectScreen, MeasureBody, ReadTextSizes, ServeMedia, TextSizesJson } from './ports.ts';
+import type { BodyResultJson, InspectScreen, MeasureBody, ReadTextSizes, ServeMedia, TextSizesJson } from './ports.ts';
 import { takeStops, unmigratedInPage } from './stops.server.ts';
 
 /**
@@ -28,14 +28,14 @@ const BODY_LIMIT = 5_000;
 const NO_PAGE_FRAME = '.ph-page-frame { visibility: hidden !important }';
 
 /** 본문의 위아래 빈자리. 이 값은 경고에만 쓰므로, 재지 못한 것을 그 자리의 실패로 만들지 않는다 */
-async function bodyGaps(page: Page, body: MeasureBody): Promise<BodyGapsJson | null> {
+async function bodyGaps(page: Page, body: MeasureBody, settled: boolean): Promise<BodyResultJson> {
 	try {
-		const clip = await page.evaluate(body.find);
-		if (clip === null) return null;
+		const clip = await page.evaluate(body.find, settled);
+		if (clip === null || 'reason' in clip) return { clearance: clip };
 		const { x, y, width, height } = clip;
 		return await body.measure(await page.screenshot({ clip: { x, y, width, height }, style: NO_PAGE_FRAME, timeout: BODY_LIMIT }), clip);
 	} catch {
-		return null;
+		return { clearance: null };
 	}
 }
 
@@ -65,9 +65,9 @@ export async function captureDeckStops(
 						const findings = await page.evaluate(ports.inspect, { ...o.canvas, quote: true });
 						if (typeof findings === 'string') throw new Error(findings);
 						const missing = await page.evaluate(missingInPage);
-						const body = at === o.documents[document]?.settled ? await bodyGaps(page, ports.body) : null;
+						const body = await bodyGaps(page, ports.body, at === o.documents[document]?.settled);
 						const type = await readType(page, ports.type);
-						drawn.push({ at, ok: true, findings, missing, ...(body && { body }), ...(type && { type }) });
+						drawn.push({ at, ok: true, findings, missing, ...body, ...(type && { type }) });
 					})
 				);
 				return { drawn, failure: result.ok ? null : result };

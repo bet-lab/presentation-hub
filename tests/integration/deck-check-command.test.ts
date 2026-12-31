@@ -21,7 +21,7 @@ const MISSING = `media:${'0'.repeat(64)}`;
 type Request = Parameters<DrawDeckStops>[0];
 const noDraw: DrawDeckStops = async () => { throw new Error('그리지 않는다'); };
 const clean: DrawDeckStops = async ({ documents }) =>
-	documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, findings: [], missing: [] })));
+	documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] })));
 
 let root = '';
 let cleanup = async (): Promise<void> => {};
@@ -85,7 +85,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		const scene = await run(['scene', '--no-draw', '--json']);
 		expect(scene.code).toBe(1);
 		expect(JSON.parse(scene.out)).toMatchObject({
-			deck: 'scene', segments: 2, stops: 2, drawn: 0,
+			deck: 'scene', segments: 2, stops: 2, drawn: 0, clearance: [],
 			issues: [{
 				level: 'error', rule: 'unknown-scene', path: '/scene', stop: null,
 				segment: { number: 2, id: 'two', title: '제목 two', scene: 'absent' }
@@ -188,7 +188,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 	it('준비하지 못한 멈춤점과 그 때문에 그리지 못한 멈춤점을 저마다 오류로 적는다', async () => {
 		await put('stuck', [title('one'), title('two', { beats: [{ at: 0.5 }, { at: 1 }] }), title('three'), title('four')]);
 		const ran = await run(['stuck'], async () => [
-			{ at: 0, ok: true, findings: [], missing: [] },
+			{ at: 0, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] },
 			{ at: 1, ok: false, message: 'ready-timeout 1' }
 		]);
 		expect(ran.code).toBe(1);
@@ -247,9 +247,9 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		const deckFont = { segment: null, item: null, font: 'gothic' };
 		const lost = (item: number) => ({ segment: 1, item, font: null });
 		const ran = await run(['warned'], async () => [
-			{ at: 0, ok: true, findings: [], missing: [deckFont] },
-			{ at: 1, ok: true, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1)'], missing: [deckFont, lost(0), lost(1)] },
-			{ at: 2, ok: true, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 2)'], missing: [deckFont, lost(1)] }
+			{ at: 0, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [deckFont] },
+			{ at: 1, ok: true, clearance: { reason: 'no-subtitle' }, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1)'], missing: [deckFont, lost(0), lost(1)] },
+			{ at: 2, ok: true, clearance: { reason: 'no-subtitle' }, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 2)'], missing: [deckFont, lost(1)] }
 		]);
 		expect(ran.code, ran.out + ran.err).toBe(0);
 		expect(ran.out.split('\n')).toEqual([

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawnFindings, stopTally, type DrawnStopJson } from './deck-check-stops.server.ts';
+import { drawnFindings, stopTally, subtitleClearance, type DrawnStopJson } from './deck-check-stops.server.ts';
 import { typeFindings, type TextSizesJson } from './deck-check-type.server.ts';
 import { deckCheckJson, deckCheckText, deckIssueLines, type DeckFindingJson } from './deck-check.wire.ts';
 
@@ -11,7 +11,7 @@ const finding = (over: Partial<DeckFindingJson>): DeckFindingJson => ({
 	level: 'warning', rule: 'overflow', message: '글이 넘친다', segment: 1, stop: null, path: null, ...over
 });
 const report = (findings: DeckFindingJson[], over: object = {}) =>
-	deckCheckJson({ deck: 'talk', segments: SEGMENTS, stops: 4, drawn: 4, findings, ...over });
+	deckCheckJson({ deck: 'talk', segments: SEGMENTS, stops: 4, drawn: 4, clearance: [], findings, ...over });
 
 describe('덱 검사의 보고', () => {
 	it('구간이 있는 문제에는 번호와 이름, 칸과 멈춤점을 적고 덱 전체의 문제에는 구간을 적지 않는다', () => {
@@ -301,6 +301,37 @@ describe('그래프 글자의 강약', () => {
 		expect(found(read([['legends', '측정', 700, 17.7]]))).toMatchObject([{
 			rule: 'plot-text-role', message: 'data-plot-text에 없는 역할입니다: legends 「측정」. '
 				+ '쓸 수 있는 역할은 axis-name, tick, legend, name, value, value-strong입니다.'
+		}]);
+	});
+});
+
+describe('부제와 그림 사이', () => {
+	it('부제인지 불확실한 자리 수는 경고에 더하지 않고 끝에 한 번 적는다', () => {
+		const clearance = [0, 1, 2].map((stop) => ({ segment: 1, stop, status: 'unmeasured', reason: 'uncertain-subtitle' }));
+		const lines = deckCheckText(report([], { clearance: [...clearance, { segment: 2, stop: 0, status: 'unmeasured' }] }));
+		expect(lines.slice(1)).toEqual(['오류 0개 · 경고 0개', '부제인지 확실하지 않아 간격을 재지 않은 자리 3곳(자세한 내용은 --json)']);
+		expect(deckCheckText(report([]))).toHaveLength(2);
+	});
+
+	it('측정 실패만 경고하고 부제 후보와 빈 본문은 사유를 남긴다', () => {
+		const readings = [null, { reason: 'uncertain-subtitle' }, { reason: 'no-figure' }] as const;
+		const drawn = readings.map((clearance, at) => ({ at, ok: true as const, findings: [], missing: [], clearance }));
+		const result = subtitleClearance(readings.map(() => ({ segment: 0 })), drawn, new Set());
+		expect(result.clearance).toMatchObject([
+			{ status: 'unmeasured' }, { status: 'unmeasured', reason: 'uncertain-subtitle' }, { status: 'not-applicable', reason: 'no-figure' }
+		]);
+		expect(result.findings).toMatchObject([{ rule: 'subtitle-gap-unmeasured', stop: 0 }]);
+	});
+
+	it('최솟값보다 좁은 자리만 구간별로 묶어 가장 좁은 멈춤과 개수를 적는다', () => {
+		const gaps = [16, 15, 3, 17, 16, 17];
+		const stops = gaps.map((_, at) => ({ segment: at < 4 ? 0 : 1 }));
+		const drawn = gaps.map((gap, at) => ({ at, ok: true as const, findings: [], missing: [], clearance: { gap, minimum: 16 } }));
+		const { clearance, findings: found } = subtitleClearance(stops, drawn, new Set([0]));
+		expect(clearance.map(({ status }) => status)).toEqual(['pass', 'warning', 'warning', 'pass', 'pass', 'pass']);
+		expect(found).toEqual([{
+			level: 'warning', rule: 'subtitle-gap', segment: 0, stop: 2, path: null,
+			message: expect.stringMatching(/3px.*16px.*2곳/)
 		}]);
 	});
 });

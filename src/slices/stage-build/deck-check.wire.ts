@@ -1,5 +1,11 @@
 // 덱 검사(hub deck check)가 내는 보고의 꼴과 글. hub check 와 hub land 가 읽지 못한 덱을 알리는 줄도 여기서 짓는다.
 
+export type ClearanceStopJson = { segment: number; stop: number } & (
+	{ status: 'pass' | 'warning'; gap: number; minimum: number }
+	| { status: 'not-applicable'; reason: 'no-subtitle' | 'intentional-overlap' | 'no-figure' | 'disabled' }
+	| { status: 'unmeasured'; reason?: 'uncertain-subtitle' }
+);
+
 /** --json 이 내는 꼴이다. stops 는 도착을 넣은 정지 자리의 수이고 drawn 은 그 가운데 그려 본 수다 */
 export type DeckCheckJson = {
 	deck: string;
@@ -7,6 +13,7 @@ export type DeckCheckJson = {
 	excluded?: number;
 	stops: number;
 	drawn: number;
+	clearance: ClearanceStopJson[];
 	issues: {
 		level: 'error' | 'warning';
 		rule: string;
@@ -69,7 +76,7 @@ const byPlace = (a: DeckFindingJson, b: DeckFindingJson): number =>
 	(a.segment ?? -1) - (b.segment ?? -1) || Number(a.level === 'warning') - Number(b.level === 'warning') || stopOrder(a) - stopOrder(b);
 
 export function deckCheckJson(o: {
-	deck: string; segments: readonly SegmentNameJson[]; excluded?: number; stops: number; drawn: number; findings: readonly DeckFindingJson[];
+	deck: string; segments: readonly SegmentNameJson[]; excluded?: number; stops: number; drawn: number; clearance: ClearanceStopJson[]; findings: readonly DeckFindingJson[];
 }): DeckCheckJson {
 	return {
 		deck: o.deck,
@@ -77,6 +84,7 @@ export function deckCheckJson(o: {
 		...(o.excluded && { excluded: o.excluded }),
 		stops: o.stops,
 		drawn: o.drawn,
+		clearance: o.clearance,
 		issues: merged(o.findings.toSorted(byPlace)).map(({ level, rule, message, segment, stop, path }) => {
 			const named = segment === null ? undefined : o.segments[segment];
 			return {
@@ -101,6 +109,7 @@ function nameOf(segment: DeckCheckJson['issues'][number]['segment']): string {
 
 /** 한 줄에 문제 하나다. 내용에서 온 글의 줄바꿈과 제어 문자는 빈칸으로 바꾼다 */
 export function deckCheckText(report: DeckCheckJson): string[] {
+	const uncertain = report.clearance.filter((stop) => stop.status === 'unmeasured' && stop.reason === 'uncertain-subtitle').length;
 	const count = (level: 'error' | 'warning') => report.issues.filter((issue) => issue.level === level).length;
 	return [
 		[
@@ -114,7 +123,8 @@ export function deckCheckText(report: DeckCheckJson): string[] {
 			...(issue.path === null ? [] : [issue.path]),
 			issue.message
 		].join(' · ')),
-		`오류 ${count('error')}개 · 경고 ${count('warning')}개`
+		`오류 ${count('error')}개 · 경고 ${count('warning')}개`,
+		...(uncertain ? [`부제인지 확실하지 않아 간격을 재지 않은 자리 ${uncertain}곳(자세한 내용은 --json)`] : [])
 	].map(clean);
 }
 

@@ -165,10 +165,12 @@ export const THEME_CONTRACT: readonly string[] = [
  * 테마가 정하지 않아도 되는 이름과, 정하지 않았을 때 쓰는 값. 장면은 계약 이름처럼 부른다. 세대 빌드가 테마에 없는 이름만 이 값으로 채우므로,
  * 이름을 더해도 기존 테마가 무대에서 빠지지 않는다. 값은 THEME_CONTRACT 나 이 목록의 이름만 부른다.
  *
- * 지금은 그래프 글자의 역할뿐이다. 강약은 축 이름, 눈금, 범례의 차례이고, 굵기가 아니라 크기와 색으로 가른다. 축 이름과 눈금의 크기와 색은
+ * 그래프 글자의 강약은 축 이름, 눈금, 범례의 차례이고, 굵기가 아니라 크기와 색으로 가른다. 축 이름과 눈금의 크기와 색은
  * THEME_CONTRACT 의 --chart-label-* 와 --chart-tick-* 가 정한다
  */
 export const THEME_CONTRACT_DEFAULTS: Readonly<Record<string, string>> = {
+	// 배치에는 쓰지 않는다. 부제 아래에 이만큼 자리가 남았는지 덱 검사에서 본다
+	'--layout-title-clearance': '16px',
 	'--chart-label-font-weight': 'var(--font-weight-normal)',
 	'--chart-tick-font-weight': 'var(--font-weight-normal)',
 	// 범례. 눈금보다 2px 작다. 16px 아래로는 줄이지 않고, 눈금이 그보다 작으면 눈금과 같다

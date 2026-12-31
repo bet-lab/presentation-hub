@@ -1,19 +1,21 @@
 // 덱 검사가 멈춤점을 그려 보는 길. 구간마다 그 구간만 그리는 문서를 지어, 이웃 구간의 실패가 그 구간의 것으로 세어지지 않게 한다.
 import type { TextSizesJson } from './deck-check-type.server.ts';
-import type { DeckFindingJson } from './deck-check.wire.ts';
+import type { ClearanceStopJson, DeckFindingJson } from './deck-check.wire.ts';
 import type { JsonValue } from './generation.values.ts';
 
 type Table = Record<string, unknown>;
 type SegmentJson = { id: string; scene: string; props: Table; beats: unknown[]; adjust: unknown[]; raw: Table };
 export type MissingValueJson = { segment: number | null; item: number | null; font: string | null };
 /**
- * 그려 본 자리 하나의 결과. at 은 덱 전체에서 0부터 센 자리다. body 는 본문에서 그림의 위와 아래에 남은 빈자리(px)이고 type 은 글의
- * 크기다. 둘 다 잰 자리에만 있다
+ * 그려 본 자리 하나의 결과. at 은 덱 전체에서 0부터 센 자리다. body 는 본문의 위아래 빈자리, clearance 는 부제 아래 간격이나
+ * 제외 사유, type 은 글의 크기다
  */
 export type DrawnStopJson = { at: number } & (
 	{
 		ok: true; findings: string[]; missing: MissingValueJson[]; unmigrated?: string;
-		body?: { above: number; below: number }; type?: TextSizesJson;
+		body?: { above: number; below: number };
+		clearance?: { gap: number; minimum: number } | { reason: 'no-subtitle' | 'intentional-overlap' | 'no-figure' | 'disabled' | 'uncertain-subtitle' } | null;
+		type?: TextSizesJson;
 	} | { ok: false; message: string }
 );
 
@@ -105,6 +107,52 @@ export function stopTally(
 	}
 	if (unopened > 0) notDrawn(null, `정지 자리 ${unopened}개를 그려 보지 못했습니다. 잇달아 실패한 구간을 먼저 고치고 다시 검사하세요.`);
 	return { drawn: drawn.filter((stop) => stop.ok && stop.unmigrated === undefined).length, findings };
+}
+
+/** 그리지 못한 자리도 결과에서 빠지지 않게 한다. 보고의 구간 번호는 1부터, 도착은 0부터다 */
+export function subtitleClearance(
+	stops: readonly { segment: number }[], drawn: readonly DrawnStopJson[], contentScenes: ReadonlySet<number>
+): {
+	clearance: ClearanceStopJson[]; findings: DeckFindingJson[];
+} {
+	const screens = new Map(drawn.map((screen) => [screen.at, screen]));
+	const counts = new Map<number, number>();
+	const narrow = new Map<number, { gap: number; minimum: number; stop: number; count: number }>();
+	const findings: DeckFindingJson[] = [];
+	const clearance = stops.map(({ segment }, at): ClearanceStopJson => {
+		const stop = counts.get(segment) ?? 0;
+		counts.set(segment, stop + 1);
+		const place = { segment: segment + 1, stop };
+		const screen = screens.get(at);
+		const reading = screen?.ok ? screen.clearance : null;
+		if (!reading) {
+			// 그리기 실패는 이미 오류로 알린다
+			if (screen?.ok && screen.unmigrated === undefined) findings.push({
+				level: 'warning', rule: 'subtitle-gap-unmeasured', segment, stop, path: null,
+				message: '부제와 그림 사이의 간격을 재지 못했습니다. 화면에서 확인하세요.'
+			});
+			return { ...place, status: 'unmeasured' };
+		}
+		if ('reason' in reading) {
+			const { reason } = reading;
+			return reason === 'uncertain-subtitle' ? { ...place, status: 'unmeasured', reason } : { ...place, status: 'not-applicable', reason };
+		}
+		if (reading.gap >= reading.minimum) return { ...place, status: 'pass', ...reading };
+		const previous = narrow.get(segment);
+		if (previous && previous.gap <= reading.gap) previous.count += 1;
+		else narrow.set(segment, { ...reading, stop, count: (previous?.count ?? 0) + 1 });
+		return { ...place, status: 'warning', ...reading };
+	});
+	for (const [segment, { stop, gap, minimum, count }] of narrow) {
+		findings.push({
+			level: 'warning', rule: 'subtitle-gap', segment, stop, path: null,
+			message: `부제와 그림 사이가 ${gap}px로 최소 간격 ${minimum}px보다 좁습니다.`
+				+ (count > 1 ? ` 기준보다 좁은 ${count}곳 중 가장 좁은 자리입니다.` : '')
+				+ (contentScenes.has(segment) ? ' 일부러 겹쳤다면 장면의 요소에 data-subtitle-overlap을 다세요.'
+					: ' 편집기에서 배치를 확인하세요. 일부러 겹쳤다면 그대로 두세요.')
+		});
+	}
+	return { clearance, findings };
 }
 
 /** 그림 위와 아래의 빈자리가 이만큼(px)까지 달라도 알리지 않는다. 눈으로 보고 정한 값이다 */
