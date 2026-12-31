@@ -13,6 +13,7 @@
 	import type { DeckSaveState } from './save.client.ts';
 	import { bringSlides, broughtTerms, firstPlace, notNow, spotIn } from './segment-import.client.ts';
 	import { createSource } from './segment-import.svelte.ts';
+	import { copiedSections } from './sections.client.ts';
 	import { currentDeck, placeOf, placesIn, type DeckChoice } from './segment-send.client.ts';
 	import SourceDecks from './SourceDecks.svelte';
 	import SourceSlides from './SourceSlides.svelte';
@@ -152,6 +153,7 @@
 					{#if notes}<p class="min-w-0 text-muted-foreground">{notes}</p>{/if}
 				</div>
 			{/if}
+			{#if deck && picked.length && now.sections}<p class="wrap-anywhere">{copiedSections(now, deck.segments.filter((row) => picked.includes(row.id)))}</p>{/if}
 			{#if blocked}<p class="text-warning" data-import-blocked>{blocked}</p>{/if}
 			<div class="flex flex-wrap items-center gap-2">
 				<Select.Root type="single" bind:value={place}>

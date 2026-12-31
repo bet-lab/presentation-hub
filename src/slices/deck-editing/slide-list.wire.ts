@@ -19,6 +19,7 @@ export type SlideJson = {
 	same: string;
 	whole: string;
 	kept?: number;
+	section?: string;
 	skip?: true;
 };
 
@@ -42,6 +43,7 @@ const SlideShape = v.object({
 	same: v.string(),
 	whole: v.string(),
 	kept: v.optional(Count),
+	section: v.optional(v.string()),
 	skip: v.optional(v.literal(true))
 });
 const ListShape = v.object({

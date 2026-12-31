@@ -1,0 +1,104 @@
+import { expect, it } from 'vitest';
+import { planConflict } from './conflict-plan.client.ts';
+import { mergeDecks } from './deck-merge.client.ts';
+import { applyEdit, copySegments, type EditJson } from './edit.client.ts';
+import type { DeckJson, SegmentJson } from './format.wire.ts';
+
+const scenes = { scenes: [{
+	id: 'board', name: '보드', version: 1, kind: 'continuous' as const, continuable: true,
+	fields: { title: { kind: 'text' as const, label: '제목', description: null } }, anchors: [], beats: [0.5, 1], beatDur: 700, variantOf: null
+}] };
+const deck: DeckJson = {
+	v: 1, id: 'book', title: '강의', canvas: { w: 1280, h: 720 }, theme: 'default',
+	sections: [{ id: 'one', name: '도입' }, { id: 'two', name: '결과' }],
+	runs: [{ id: 'short', name: '짧게', segments: ['b', 'a'] }],
+	segments: [...'abcd'].map((id, seed): SegmentJson => ({
+		id, scene: 'board', sceneVersion: 1, seed, props: { title: id }, beats: [{ at: 0.5 }, { at: 1 }], notes: id,
+		...(seed < 2 ? { section: 'one' } : seed === 2 ? { section: 'two', skip: true } : {})
+	}))
+};
+function change(op: EditJson, before = deck) {
+	const result = applyEdit(before, op, scenes);
+	if (!result.ok) throw new Error(JSON.stringify(result.errors));
+	const back = applyEdit(result.deck, result.inverse, scenes);
+	expect(back.ok && back.deck).toStrictEqual(before);
+	return result.deck;
+}
+const membership = (value: DeckJson) => value.segments.map(({ section }) => section);
+
+it('연속한 장만 묶고 이름을 고친 뒤 풀어도 연결과 제외, 구성은 그대로다', () => {
+	const split = change({ kind: 'split', id: 'a', newId: 'e', at: 0.5, part: 'pair' });
+	expect(membership(split)).toEqual(['one', 'one', 'one', 'two', undefined]);
+	const create = { kind: 'groupSection', ids: ['a', 'e'], id: 'new', name: '머리' } as const;
+	for (const ids of [['a', 'b'], ['a', 'a'], [], ['gone']]) expect(applyEdit(split, { ...create, ids }, scenes).ok).toBe(false);
+	const grouped = change({ ...create, ids: ['a', 'e'] }, split);
+	const named = change({ kind: 'renameSection', id: 'new', name: '서론' }, grouped);
+	expect(named.sections?.at(-1)?.name).toBe('서론');
+	const loose = change({ kind: 'ungroupSection', id: 'new' }, named);
+	expect(loose).toEqual({ ...split, segments: split.segments.map((row, i) => i < 2 ? { ...row, section: undefined } : row) });
+});
+
+it('마지막 장을 빼는 편집에서만 구역을 없애고 한 번에 복구한다', () => {
+	const before = { ...deck, sections: [...deck.sections ?? [], { id: 'empty', name: '남겨 둔 이름' }] };
+	const after = change({ kind: 'remove', ids: ['c'] }, before);
+	expect(change({ kind: 'restoreSegment', deck: before, id: 'c' }, after).sections).toContainEqual({ id: 'two', name: '결과' });
+	expect(after.sections?.map(({ id }) => id)).toEqual(['one', 'empty']);
+	expect(change({ kind: 'remove', ids: ['a', 'b', 'c'] }).sections).toBeUndefined();
+	const merged = change({ kind: 'mergeTakes', id: 'a', ids: ['a', 'c'], made: '2026-12-30', commit: null });
+	expect(merged.sections).toEqual(deck.sections?.slice(0, 1));
+	expect(merged.segments[0].section).toBe('one');
+	expect(merged.segments[0].takes?.every((take) => !('section' in take))).toBe(true);
+});
+
+it('새 장과 일부 이동은 바로 앞 구역에 넣고 구역 단위 이동은 이름과 내부 순서를 지킨다', () => {
+	const add = { kind: 'insert', id: 'e', scene: 'board', seed: 1, props: { title: '새 장' } } as const;
+	expect(change({ ...add, index: 2 }).segments[2].section).toBe('one');
+	expect(change({ ...add, index: 0 }).segments[0].section).toBeUndefined();
+	expect(membership(change({ kind: 'move', ids: ['b'], index: 2 }))).toEqual(['one', 'two', 'two', undefined]);
+	const moved = change({ kind: 'move', ids: ['b', 'a'], index: 1 });
+	expect(moved.segments.map(({ id }) => id)).toEqual(['c', 'a', 'b', 'd']);
+	expect(membership(moved)).toEqual(['two', 'one', 'one', undefined]);
+});
+
+it('같은 덱은 복사한 소속, 다른 덱은 받는 곳에 정의된 구역만 잇는다', () => {
+	const copied = copySegments(deck, ['a', 'c']);
+	if (!copied.ok) throw new Error('복사 실패');
+	const op = { kind: 'duplicate' as const, ids: ['e', 'f'], index: 4, parts: [], clip: copied.clip };
+	expect(membership(change(op)).slice(4)).toEqual(['one', 'two']);
+	const other = { ...deck, id: 'else', sections: deck.sections?.slice(0, 1) };
+	expect(membership(change(op, other)).slice(4)).toEqual(['one', undefined]);
+});
+
+it('한 장의 소속 변경과 다른 쪽의 노트는 합치고 서로 다른 소속은 충돌로 둔다', () => {
+	const mine = change({ kind: 'move', ids: ['b'], index: 2 });
+	const notes = change({ kind: 'setNotes', id: 'b', notes: '발표' });
+	expect(mergeDecks(deck, mine, notes)?.segments[2]).toMatchObject({ id: 'b', section: 'two', notes: '발표' });
+	const other = change({ kind: 'move', ids: ['b'], index: 3 });
+	expect(mergeDecks(deck, mine, other)).toBeNull();
+});
+
+it('따로 한 장씩 지워서 합친 뒤 비는 구역도 정리한다', () => {
+	const mine = change({ kind: 'remove', ids: ['a'] });
+	const other = change({ kind: 'remove', ids: ['b'] });
+	expect(mergeDecks(deck, mine, other)?.sections).toEqual(deck.sections?.slice(1));
+});
+
+it('없앤 구역에 다른 쪽이 장을 더하면 자동으로 이름을 잃지 않는다', () => {
+	const mine = change({ kind: 'ungroupSection', id: 'one' });
+	const other = change({ kind: 'insert', id: 'e', scene: 'board', seed: 1, props: { title: '새 장' }, index: 2 });
+	expect(mergeDecks(deck, mine, other)).toBeNull();
+	const conflict = planConflict(deck, mine, other, { commit: null, sceneOf: ({ scene }) => scene });
+	expect(conflict.resolve(new Map())).toBeNull();
+});
+
+it('다른 쪽이 같은 장의 소속을 다르게 고르면 자동으로 덮어쓰지 않는다', () => {
+	const mine = change({ kind: 'groupSection', ids: ['a'], id: 'new', name: '첫 장' });
+	const other = change({ kind: 'ungroupSection', id: 'one' });
+	expect(mergeDecks(deck, mine, other)).toBeNull();
+});
+
+it('모르는 소속은 이동해도 그대로 남기고 그 뒤에 새로 넣는 장에는 물려주지 않는다', () => {
+	const before = { ...deck, segments: deck.segments.map((row) => row.id === 'd' ? { ...row, section: 'lost' } : row) };
+	expect(change({ kind: 'move', ids: ['d'], index: 1 }, before).segments[1].section).toBe('lost');
+	expect(change({ kind: 'insert', id: 'f', scene: 'board', seed: 0, props: { title: '끝' }, index: 4 }, before).segments[4].section).toBeUndefined();
+});

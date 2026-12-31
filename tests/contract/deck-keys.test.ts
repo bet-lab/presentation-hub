@@ -73,6 +73,9 @@ it('두 판독기와 쓰는 쪽의 덱·구간·버전 열쇠가 같다', () => 
 	const plain: SegmentJson = { id: one.id, scene: one.scene, sceneVersion: 1, seed: 4, props: one.props, beats: one.beats };
 	const base: DeckJson = { v: 1, id: deck.id, title: deck.title, canvas: deck.canvas, theme: deck.theme, segments: [plain] };
 	const play = (value: DeckJson) => expandDeck(JSON.parse(formatDeck(value)), scenes);
+	const grouped = edit(base, { kind: 'groupSection', id: 'part', name: '도입', ids: [plain.id] });
+	expect(play(grouped)).toEqual(play(base));
+	expect(play(edit(grouped, { kind: 'ungroupSection', id: 'part' }))).toEqual(play(base));
 	expect(play({ ...base, language: 'ko', firstPage: 2, segments: [{ ...plain, marks: look.marks, links: look.links }] })).toEqual(play(base));
 });
 

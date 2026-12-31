@@ -12,6 +12,7 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import * as ToggleGroup from '$hub-ui/ui/toggle-group/index.ts';
 	import Choice from './Choice.svelte';
+	import { copiedSections } from './sections.client.ts';
 	import { ratioName } from './deck-ratio.client.ts';
 	import { partlyChosen } from './editor-clipboard.client.ts';
 	import type { EditorPart } from './editor.client.ts';
@@ -277,6 +278,7 @@
 				<div class="[@media(hover:none)]:[&_[data-slot=select-trigger]]:h-11!" data-send-place>
 					<InspectorChoice label="넣을 위치" disabled={busy || !receiver} options={receiver ? places : [{ value: 'last', label: '맨 뒤' }]}
 						value={place} fallback="위치를 고르세요" choose={(next) => { place = next; issue = ''; return ''; }} />
+					{#if receiver?.deck.sections}<p class="mt-1 text-xs wrap-anywhere">{copiedSections(receiver.deck, now.segments.filter((row) => ids.includes(row.id)))}</p>{/if}
 				</div>
 			{/if}
 			{#if target && reshaped}

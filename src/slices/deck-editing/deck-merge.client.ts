@@ -4,6 +4,7 @@
  */
 import { deckDifference, settingNames } from './deck-difference.wire.ts';
 import { historyOf, inverseOf, stacksOf, type EditHistory, type HistoryStack, type InverseJson } from './edit.client.ts';
+import { tidySections } from './sections.client.ts';
 import { canonical } from './edit.values.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 
@@ -123,14 +124,17 @@ export function compareDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
 	return { was, here, there, groups, overlaps, canvas, fonts, moved: new Set(moved), gone, order, arrange };
 }
 
-/** 자동 합치기와 충돌 창 모두 같은 제외 상태에서 내용과 묶음을 비교한다. */
+/** 자동 합치기와 충돌 창 모두 같은 소속과 제외 상태에서 내용과 묶음을 비교한다. */
 export function compareForMerge(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
-	// 제외 여부는 모습과 독립이다. 세 판 모두에 남은 구간만 먼저 같은 값으로 맞춘다.
+	// 소속과 제외 여부는 모습과 독립이다. 세 판 모두에 남은 구간만 먼저 같은 값으로 맞춘다.
 	const [before, local, outside] = [base, mine, theirs].map(rowsOf);
 	const align = (deck: DeckJson) => ({ ...deck, segments: deck.segments.map((row) => {
 		const a = before.get(row.id), b = local.get(row.id), c = outside.get(row.id);
-		if (!a || !b || !c || (a.skip === b.skip && b.skip === c.skip)) return row;
-		return { ...row, skip: pick(a.skip, b.skip, c.skip)?.value };
+		if (!a || !b || !c) return row;
+		const section = pick(a.section, b.section, c.section);
+		const skip = pick(a.skip, b.skip, c.skip);
+		if ((!section || section.value === row.section) && skip?.value === row.skip) return row;
+		return { ...row, section: section ? section.value : row.section, skip: skip?.value };
 	}) });
 	return compareDecks(align(base), align(mine), align(theirs));
 }
@@ -156,7 +160,16 @@ export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): De
 
 	const ids = arrange(new Set(contents.keys()));
 	const segments = ids?.map((id) => contents.get(id));
-	return segments ? JSON.parse(JSON.stringify({ ...Object.fromEntries(settings), segments })) : null;
+	if (!segments) return null;
+	return joinedSections([base, mine, theirs], JSON.parse(JSON.stringify({ ...Object.fromEntries(settings), segments })));
+}
+
+/** 고른 구역 이름과 장의 소속을 함께 확인한다. 원래 모르는 id는 보존하되 합치면서 이름이 사라져서는 안 된다. */
+export function joinedSections(decks: DeckJson[], joined: DeckJson) {
+	const known = new Set(decks.flatMap((deck) => deck.sections?.map(({ id }) => id) ?? []));
+	const kept = new Set(joined.sections?.map(({ id }) => id));
+	if (joined.segments.some(({ section }) => section && known.has(section) && !kept.has(section))) return null;
+	return tidySections(decks[0], joined);
 }
 
 /**

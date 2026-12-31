@@ -23,8 +23,10 @@
 	import { cellAfter, goToCell } from './scene-choice.client.ts';
 	import { chooseAll, liftRow, neighbor, pickRow, segmentRows, writing, type MoveLift, type MoveRequest, type Row } from './segment-list.client.ts';
 	import { showRow } from './segment-moves.client.ts';
-	import { gapStops, isSettled, markGap, nearestMark, placeText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
+	import { gapStops, isSettled, markGap, nearestMark, moveText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
 	import { searchRows } from './segment-search.client.ts';
+	import SectionName from './SectionName.svelte';
+	import { consecutive } from './sections.client.ts';
 	import SkipItems from './SkipItems.svelte';
 	import { tileGrid } from './slide-view.client.ts';
 	import { touchChoice } from './touch-choice.svelte.ts';
@@ -58,6 +60,7 @@
 		return !hidden && chosen.length === menuIds.length && chosen.every((id, index) => id === menuIds[index]);
 	};
 	let speech = $state('');
+	let naming = $state<ReturnType<typeof SectionName>>();
 	let origin: HTMLElement | null = null;
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
@@ -95,7 +98,7 @@
 	const carriedObject = $derived(carried + (carried.endsWith('장') ? '을' : '를'));
 	/** 아래 줄에 보이는 글. 옮기는 동안에는 놓을 자리다 */
 	const status = $derived.by(() => {
-		if (lifted) return gap === null ? '놓을 자리로 옮기세요.' : placeText(deck.segments, lifted.ids, gap, shown);
+		if (lifted) return gap === null ? '놓을 자리로 옮기세요.' : moveText(deck, lifted.ids, gap, shown);
 		if (view.chosen.length > 1) return `${view.chosen.length}장 선택` + (hidden === view.chosen.length ? ' · 모두 검색에 가려져 있습니다.' : hidden ? ` · ${hidden}장은 검색에 가려져 있고, 옮기면 함께 움직입니다.` : '');
 		return searching ? `${shown.length}장 찾음` : `${entries.rows.length}장 · 장면 ${entries.count}개`;
 	});
@@ -239,7 +242,7 @@
 		const now = actions.current();
 		const next = beside(now, start.ids, step);
 		if (!now.writable || !next) return;
-		if (searching) {
+		if (searching || deck.sections) {
 			lifted = start;
 			keyboard = true;
 			origin = button(start.id);
@@ -327,7 +330,7 @@
 	const [BY_KEY, BY_BUTTON] = ['Enter로 놓습니다.', '놓기 단추를 누르면 옮깁니다.'];
 	function aim(start: MoveLift, next: Mark, hint: string) {
 		mark = next;
-		speech = placeText(deck.segments, start.ids, markGap(deck.segments, next) ?? 0, shown) + ' ' + hint;
+		speech = moveText(deck, start.ids, markGap(deck.segments, next) ?? 0, shown) + ' ' + hint;
 		button(next.id)?.scrollIntoView({ block: 'nearest' });
 	}
 	/** 집은 채 방향키로 놓을 자리를 고른다. */
@@ -463,6 +466,7 @@
 					<DropdownMenu.Content align="end" class="w-56" aria-label="슬라이드 메뉴">
 						<DropdownMenu.Group>
 							<DropdownMenu.GroupHeading>슬라이드 {view.chosen.length}장</DropdownMenu.GroupHeading>
+							<DropdownMenu.Item class={touch} disabled={!view.writable || !consecutive(deck, view.chosen)} onSelect={() => { if (aimed()) naming?.open(); }}>구역으로 묶기…</DropdownMenu.Item>
 							<SkipItems {view} {actions} {aimed} />
 						</DropdownMenu.Group>
 					</DropdownMenu.Content>
@@ -477,6 +481,7 @@
 			<Button variant="outline" class={touch} title="Alt+→" disabled={!view.writable || !steps.on} onclick={() => shiftChosen(1)}>뒤로 옮기기</Button>
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>방향키로 슬라이드를 오가고 Enter로 엽니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다. 떨어진 슬라이드는 {onApple() ? '⌘' : 'Ctrl'}와 방향키로 초점만 옮긴 뒤 Shift와 스페이스로 고릅니다.{view.writable ? ' 스페이스로 집고 방향키로 놓을 자리를 고른 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
+		<SectionName {view} {actions} bind:this={naming} back={() => { if (current) focusSegment(current); }} />
 		<p class="sr-only" role="status">{speech}</p>
 	</section>
 	<DragOverlay dropAnimation={null}>

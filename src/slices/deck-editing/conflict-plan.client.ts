@@ -1,6 +1,6 @@
 /** 편집 중 갈라진 세 판에서 사람이 고를 구간과 덱 설정을 찾는다. */
 import { settingName } from './deck-difference.wire.ts';
-import { compareForMerge, connected, pick } from './deck-merge.client.ts';
+import { compareForMerge, connected, joinedSections, pick } from './deck-merge.client.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { kept, labelOf, lookOf, usedId, useTakes, type TakeCode } from './takes.client.ts';
@@ -183,7 +183,7 @@ export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, c
 				else for (const row of choice[side]) selected.set(row.id, row);
 			}
 			const segments = positions.flatMap((id) => selected.get(id) ?? []);
-			return JSON.parse(JSON.stringify({ ...Object.fromEntries(values), segments }));
+			return joinedSections(decks, JSON.parse(JSON.stringify({ ...Object.fromEntries(values), segments })));
 		}
 	};
 }

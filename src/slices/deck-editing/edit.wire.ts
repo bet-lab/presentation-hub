@@ -62,7 +62,7 @@ const action = v.variant('kind', [
 	v.strictObject({ kind: v.literal('move'), ids: targets, index: place }),
 	v.strictObject({
 		kind: v.literal('duplicate'), index: place, ids: v.array(target), parts: v.array(part),
-		clip: v.strictObject({ deckId: v.string(), canvas: v.optional(required), segments: v.array(required) }),
+		clip: v.strictObject({ deckId: v.string(), canvas: v.optional(required), sections: v.optional(v.array(required)), segments: v.array(required) }),
 		redraw: v.optional(v.literal(true))
 	}),
 	v.strictObject({ kind: v.literal('remove'), ids: targets }),
@@ -102,7 +102,7 @@ const action = v.variant('kind', [
 export function readEdit(
 	input: unknown,
 	scenes: SceneMetas,
-	readClip: (clip: { deckId: string; canvas?: unknown; segments: unknown[] }) => Revision | Errors,
+	readClip: (clip: { deckId: string; canvas?: unknown; sections?: unknown[]; segments: unknown[] }) => Revision | Errors,
 	readVersion: (deck: unknown) => Revision | Errors,
 	matches: (expected: string) => boolean
 ): Edit | Restore | Errors {

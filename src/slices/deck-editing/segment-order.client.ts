@@ -2,6 +2,7 @@
  * 구간을 옮겨 놓을 틈. 슬라이드 목록과 전체 보기의 격자가 함께 쓴다. 틈은 덱의 차례로 센 0부터 구간 수까지의 번호이고, 옮기는 구간을 빼기 전에 센다.
  */
 import type { DeckJson, SegmentJson } from './format.wire.ts';
+import { membershipAt } from './sections.client.ts';
 import type { SceneMetaListJson } from './ports.ts';
 
 type Row = { id: string; part?: string };
@@ -143,4 +144,24 @@ export function linkedMove(deck: Links, scenes: Scenes, ids: readonly string[], 
 		more = cut(all, gap).flat().filter((id) => !all.includes(id));
 		if (!more.length) return { ...plan, wide: { ids: all, gap } };
 	}
+}
+
+/** 앞뒤 구역을 한 번에 넘긴다. 떨어져 있던 같은 구역도 전체 선택과 같은 순서로 모은다. */
+export function sectionGap(deck: DeckJson, ids: readonly string[], step: -1 | 1) {
+	const { segments } = deck;
+	const moving = (row: SegmentJson) => ids.includes(row.id);
+	let at = step < 0 ? segments.findIndex(moving) - 1 : segments.findLastIndex(moving) + 1;
+	const neighbor = segments[at];
+	if (!neighbor) return null;
+	if (neighbor.section && deck.sections?.some(({ id }) => id === neighbor.section)) {
+		while (segments[at + step]?.section === neighbor.section) at += step;
+	}
+	return step < 0 ? at : at + 1;
+}
+
+/** 목록과 전체 보기, 낭독에서 쓰는 놓을 자리와 소속. */
+export function moveText(deck: DeckJson, ids: readonly string[], gap: number, shown: Rows) {
+	const place = placeText(deck.segments, ids, gap, shown);
+	const { text } = membershipAt(deck, ids, restIndex(deck.segments, ids, gap));
+	return text ? place + ' ' + text : place;
 }

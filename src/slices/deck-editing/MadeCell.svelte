@@ -7,12 +7,13 @@
 	import SlidePicture from './SlidePicture.svelte';
 	import type { Shot } from './take-view.client.ts';
 
-	let { found, shot, query, here, class: extra, ...rest }: HTMLButtonAttributes & {
+	let { found, shot, query, here, section, class: extra, ...rest }: HTMLButtonAttributes & {
 		found: FoundSlide;
 		shot: Shot | null;
 		query: string;
 		/** 내용이 같은 슬라이드가 지금 덱에 있다 */
 		here: boolean;
+		section?: string;
 	} = $props();
 	const slide = $derived(found.slide);
 </script>
@@ -26,5 +27,6 @@
 			<span class="line-clamp-1 min-h-[1lh] text-2xs break-all text-muted-foreground"><MarkedText parts={excerptLine(found)} /></span>
 		{/if}
 		<span class="block truncate text-2xs text-muted-foreground tabular-nums">{here ? '이 덱에 있음 · ' : ''}{slide.index + 1}번 · {slide.deck.title}</span>
+		{#if section}<span class="block truncate text-2xs text-muted-foreground" title={section}>{section}</span>{/if}
 	</span>
 </button>

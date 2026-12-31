@@ -18,7 +18,11 @@
 	import type { DeckJson } from './format.wire.ts';
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
-	import { readLook } from './list-look.client.ts';
+	import SectionHeader from './SectionHeader.svelte';
+	import SectionName from './SectionName.svelte';
+	import { membershipAt, sectionBlocks, slideSection, type SectionBlock } from './sections.client.ts';
+	import { moveText, sectionGap } from './segment-order.client.ts';
+	import { foldedSections, keepSections, readLook } from './list-look.client.ts';
 	import {
 		chooseAll, destination, drop, dropMark, duplicateSelection, entrance, gapOver, landing, liftRow, neighbor, nextStep, pickRow, segmentRows,
 		type Lift, type MadeLift, type MoveLift, type MoveRequest, type Row
@@ -126,7 +130,45 @@
 	const searching = $derived(!!filter.trim());
 	const fields = $derived(new Map(generation.sceneMetas.scenes.map((meta) => [meta.id, meta.fields])));
 	const found = $derived(searchRows(entries.rows, filter, (scene) => fields.get(scene)));
-	const shown = $derived(found.map(({ row }) => row));
+	const blocks = $derived(sectionBlocks(deck));
+	const storageKey = $derived('deck-folded:' + JSON.stringify([view.workspace, deck.id]));
+	let folded = $state.raw<string[]>([]);
+	let naming = $state<ReturnType<typeof SectionName>>();
+	let namedFrom: HTMLElement | null = null;
+	$effect(() => { folded = foldedSections(storageKey); });
+	const hidden = (id: string) => !searching && folded.includes(blocks.get(id)?.id ?? '');
+	const shown = $derived(found.flatMap(({ row }) => hidden(row.id) ? [] : [row]));
+	const placement = $derived.by(() => {
+		if (!deck.sections || !lifted || position === null) return '';
+		if (lifted.kind === 'reuse') return slideSection(deck, lifted.slide);
+		if (lifted.kind === 'insert') return membershipAt(deck, [], position).text;
+		const gap = gapOver(view, lifted, position);
+		return gap === null ? '' : moveText(deck, lifted.ids, gap, searching ? shown : deck.segments);
+	});
+
+	function unfold(id: string) {
+		const block = blocks.get(id);
+		if (!block || !folded.includes(block.id)) return;
+		folded = folded.filter((item) => item !== block.id);
+		keepSections(storageKey, folded);
+	}
+	function toggleBlock(block: SectionBlock) {
+		if (folded.includes(block.id)) return unfold(block.ids[0]);
+		if (selection.length > 1 && selection.some((id) => blocks.get(id)?.id === block.id)) leaveChoice();
+		folded = [...folded, block.id];
+		keepSections(storageKey, folded);
+	}
+	const members = (block: SectionBlock) => deck.segments.flatMap((row) => row.section === block.id ? [row.id] : []);
+	function shiftBlock(block: SectionBlock, step: -1 | 1) {
+		const ids = members(block);
+		move({
+			lift: { kind: 'move', id: block.ids[0], ids, revision: view.revision },
+			gapOf: (moving, now) => sectionGap(now.deck, moving, step),
+			done: (moved) => { if (moved) speech = block.name + ' 구역을 옮겼습니다.'; },
+			back: () => focusSegment(block.ids[0])
+		});
+	}
+
 	const current = $derived(view.segment?.id);
 	const selection = $derived(view.chosen);
 	const movable = $derived(current && shown.some((row) => row.id === current) && view.writable && !lifted);
@@ -146,6 +188,18 @@
 	}
 	/** 집지 않고 한 칸 옮긴다. 함께 옮길 구간이 늘면 그 묶음 전체의 바깥 줄을 넘는다 */
 	function stepLift(now: typeof view, lift: MoveLift, step: number, moved?: (lift: MoveLift) => void) {
+		if (deck.sections) {
+			const at = neighbor(now, lift.ids, step, shown);
+			if (at < 0) return;
+			lifted = lift;
+			keyboard = true;
+			origin = button(lift.id) ?? null;
+			position = at;
+			speech = placement + ' 스페이스로 놓습니다.';
+			origin?.focus({ preventScroll: true });
+			button(deck.segments[at].id)?.scrollIntoView({ block: 'nearest' });
+			return;
+		}
 		move({
 			lift, gapOf: (ids, then) => gapOver(then, { ...lift, ids }, neighbor(then, ids, step, shown)),
 			done: (ids) => { if (ids) moved?.(lift); }, back: () => focusSegment(lift.id)
@@ -161,6 +215,7 @@
 
 	function choose(row: Row, by: Parameters<typeof pickRow>[4], focus = true) {
 		const now = actions.current();
+		unfold(row.id);
 		const next = pickRow(now, shown, row.id, anchor, by);
 		anchor = next.anchor;
 		// 지금 구간이 그대로면 보던 멈춤점을 둔다
@@ -201,6 +256,7 @@
 		if (marked(event, row)) return;
 		const toggled = event.metaKey || (event.ctrlKey && !onApple());
 		if (toggled || event.shiftKey) return choose(row, toggled ? 'toggle' : 'range');
+		unfold(row.id);
 		anchor = row.id;
 		if (beat !== undefined) return visit({ segment: row.id, beat });
 		actions.choose([row.id], { segment: row.id, beat: 0 }, !showStage(panel, row.id));
@@ -213,6 +269,7 @@
 
 	/** 단계나 전환의 단추를 눌러 그 자리로 간다. */
 	function visit(target: PreviewTargetJson) {
+		unfold(target.segment);
 		showStage(panel, target.segment);
 		actions.select(target);
 	}
@@ -276,6 +333,7 @@
 	export function focusSegment(id: string) {
 		if (replacing && panel.contains(document.activeElement)) return;
 		replacing = false;
+		unfold(id);
 		if (!shown.some((item) => item.id === id)) filter = '';
 		void tick().then(() => {
 			const current = actions.current();
@@ -289,6 +347,7 @@
 
 	/** 전체 보기에서 연 구간의 편집으로 온다. 쌓인 편집기에서는 무대부터 보인다. */
 	export function arrive(id: string) {
+		unfold(id);
 		if (!stacked) return focusSegment(id);
 		button(id)?.focus({ preventScroll: true });
 		panel.closest('[data-deck-editor]')?.scrollIntoView({ block: 'start', behavior: 'instant' });
@@ -303,6 +362,13 @@
 	// 검색을 시작할 때는 맨 위의 결과부터 보인다.
 	const commit = $derived(view.peek?.commit);
 	let searched = false;
+	// 전체 보기와 찾아 바꾸기에서도 실제로 다른 장으로 갔을 때만 접힘을 푼다.
+	let previous = untrack(() => current);
+	$effect(() => {
+		const id = current;
+		if (id && id !== previous) untrack(() => unfold(id));
+		previous = id;
+	});
 	$effect(() => {
 		void [commit, look];
 		const [id, began] = [current, searching && !searched];
@@ -458,7 +524,7 @@
 			const next = entries.rows[nextStep(view, lifted, position, step, shown) ?? -1];
 			if (next) {
 				position = next.index;
-				speech = ((landing(view, lifted, position) ?? position) + 1) + '번째 자리';
+				speech = placement || ((landing(view, lifted, position) ?? position) + 1) + '번째 자리';
 				button(next.id)?.scrollIntoView({ block: 'nearest' });
 			}
 		} else {
@@ -532,9 +598,19 @@
 			{:else}
 				<ol aria-label="덱 순서">
 					{#each found as { row, excerpt } (row.id)}
-						<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
-							stop={row.id === stop} placement={lifted && dropMark(lifted, position, row, shown, entries.rows)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {enter} {cite} menu={openMenu}
-							menuOpen={menuOpen && menuFrom?.row === row.id} />
+						{@const block = blocks.get(row.id)}
+						{#if !searching && block && block.first === row.index}
+							<SectionHeader {view} {actions} {block} folded={folded.includes(block.id)} toggle={() => toggleBlock(block)}
+								rename={(from) => { namedFrom = from; naming?.open(block.id); }} select={() => { unfold(row.id); chooseAll(actions, members(block)); }} shift={(step) => shiftBlock(block, step)} />
+						{/if}
+						{#if !searching && !block && row.index > 0 && blocks.has(deck.segments[row.index - 1].id)}
+							<li class="bg-muted px-3 py-2 font-medium text-muted-foreground">구역 없음</li>
+						{/if}
+						{#if !hidden(row.id)}
+							<SegmentItem {view} {row} {excerpt} small={look === 'small'} instruction={uid + '-keys'} moving={lifted?.kind === 'move' && lifted.ids.includes(row.id)}
+								stop={row.id === stop} placement={lifted && dropMark(lifted, position, row, shown, entries.rows)} {onkey} chosen={view.chosen.includes(row.id)} {pick} {enter} {cite} menu={openMenu}
+								menuOpen={menuOpen && menuFrom?.row === row.id} />
+						{/if}
 					{:else}
 						<li class="p-3 text-muted-foreground" class:bg-accent={position === 0}>
 							{entries.count ? '검색에 맞는 슬라이드가 없습니다.' : '아직 슬라이드가 없습니다.'}
@@ -544,6 +620,15 @@
 			{/if}
 		</div>
 		<div class="foot" hidden={replacing}>
+			{#if placement}
+				<div class="flex items-center gap-1 border-t bg-muted px-3 py-1.5">
+					<p class="min-w-0 grow text-xs wrap-anywhere" data-section-placement>{placement}</p>
+					{#if keyboard}
+						<Button class={touch} variant="ghost" onclick={() => finish(null)}>취소</Button>
+						<Button class={touch} onclick={() => finish(position)}>놓기</Button>
+					{/if}
+				</div>
+			{/if}
 			{#if fingers.active(view)}<ChosenBar {view} {actions} class={touch} keep={keepSeen} clear={() => { leaveChoice(); focusSegment(current ?? ''); }} />{/if}
 			<div class="flex flex-wrap items-center gap-1 border-t bg-background p-2" role="group" aria-label="슬라이드 목록 편집">
 				<Button variant="secondary" class={touch} bind:ref={opener} disabled={!view.writable} aria-expanded={inserting}
@@ -560,7 +645,12 @@
 		</div>
 		<p hidden={replacing} class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 장면을 오갑니다. 첫 장면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
-		<SegmentMenu {view} {actions} bind:open={menuOpen} from={menuFrom?.deck} at={menuAt} {aimed} restore={leaveMenu} {send} />
+		<SegmentMenu {view} {actions} bind:open={menuOpen} from={menuFrom?.deck} at={menuAt} {aimed} restore={leaveMenu} {send} group={() => naming?.open()} />
+		<SectionName {view} {actions} bind:this={naming} back={() => {
+			if (namedFrom?.isConnected) namedFrom.focus();
+			else if (current) focusSegment(current);
+			namedFrom = null;
+		}} />
 	</section>
 	<DragOverlay dropAnimation={null}>
 		{#snippet children(item)}

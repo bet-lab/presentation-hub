@@ -24,6 +24,7 @@
 	import MadeCell from './MadeCell.svelte';
 	import { cellAfter, goToCell, sceneShot, templatesIn } from './scene-choice.client.ts';
 	import SceneCell from './SceneCell.svelte';
+	import { membershipAt, slideSection } from './sections.client.ts';
 	import { afterSelection, insertScene, matchesSearch, watchInsert } from './segment-list.client.ts';
 	import { findSlides, slidesOf, type Slide } from './slide-find.client.ts';
 	import { insertsDone, insertSlide } from './slide-insert.client.ts';
@@ -161,6 +162,9 @@
 	{#if tab === 'made'}
 		<Button variant="secondary" class="mt-2 w-full shrink-0 [@media(hover:none)]:h-11" {disabled} onclick={(event) => several(event.currentTarget)}>여러 장 고르기</Button>
 	{/if}
+	{#if view.deck.sections && tab === 'template'}
+		<p class="mt-2 shrink-0 text-xs wrap-anywhere text-muted-foreground" data-insert-section>{membershipAt(view.deck, [], afterSelection(view)).text}</p>
+	{/if}
 	{#if view.readOnly}
 		<p class="py-2 text-muted-foreground">읽기 전용 덱입니다.</p>
 	{/if}
@@ -175,7 +179,7 @@
 		{:else}
 			{#each made as found, at (found.slide.key)}
 				{#snippet button(held: HTMLButtonAttributes)}
-					<MadeCell {found} shot={slideShot(found.slide, view.workspace, 384)} query={filter} here={found.places.some(({ deck }) => deck.id === view.deck.id)}
+					<MadeCell {found} section={view.deck.sections && slideSection(view.deck, found.slide)} shot={slideShot(found.slide, view.workspace, 384)} query={filter} here={found.places.some(({ deck }) => deck.id === view.deck.id)}
 						aria-busy={adding.includes(found.slide.key) || undefined} {...held} {...cell(found.slide.key, at)} />
 				{/snippet}
 				{@render place('slide:' + found.slide.key, button)}

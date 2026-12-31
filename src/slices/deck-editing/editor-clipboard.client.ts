@@ -140,11 +140,11 @@ export function pastedEdit(text: string, view: EditorView, freshId: () => string
 	}
 	if (!isJsonObject(value) || typeof value.deckId !== 'string') return '복사한 덱을 알 수 없습니다.';
 	const { deck, generation } = view;
-	const read = validateDeck({ ...deck, id: value.deckId, canvas: value.canvas ?? deck.canvas, segments: value.segments }, {
+	const read = validateDeck({ ...deck, id: value.deckId, canvas: value.canvas ?? deck.canvas, segments: value.segments, ...(value.sections !== undefined && { sections: value.sections }) }, {
 		id: value.deckId, scenes: generation.sceneMetas
 	});
 	if (!read.ok) return read.errors[0]?.message ?? '붙여넣을 수 없는 슬라이드입니다.';
 	const { segments, canvas, id: deckId } = withoutTakes(read.deck);
 	if (!segments.length) return '복사한 슬라이드가 없습니다.';
-	return placeClip(deck, { deckId, canvas, segments }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
+	return placeClip(deck, { deckId, canvas, segments, ...(value.sections && deckId === deck.id ? { sections: read.deck.sections } : {}) }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
 }
