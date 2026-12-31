@@ -1,5 +1,5 @@
 // 슬라이드 쇼는 누른 순간의 편집본을, 발표 준비는 고른 판을 새 탭에서 연다.
-import { ALL_SKIPPED, outputDeck } from './output.client.ts';
+import { ALL_SKIPPED, originalStops, outputDeck } from './output.client.ts';
 import { resolve } from '$app/paths';
 import type { EditorActions, EditorView } from './editor.client.ts';
 import type { DeckJson } from './format.wire.ts';
@@ -110,12 +110,12 @@ export async function openPresent(
 	const source = saved?.deck ?? deck;
 	const output = outputDeck(source);
 	if (!output.segments.length) return notify(ALL_SKIPPED);
-	const marker = output === source ? '' : '&shown=1';
 	if (prepared?.source === 'working' && savedTag) return notify('편집본이 저장됐습니다. 저장본을 다시 확인하세요.');
-	const at = from === 'start' ? 0 : saved ? presentPlace(view, saved.deck)?.at : stopAt(view);
-	if (at === undefined) return notify(MISSING_PLACE);
+	const shown = from === 'start' ? 0 : saved ? presentPlace(view, saved.deck)?.at : stopAt(view);
+	if (shown === undefined) return notify(MISSING_PLACE);
+	const at = output === source ? shown : originalStops(source)[shown];
 	if (!prepared && savedTag) {
-		open(presentUrl(deck.id, view.workspace, at) + marker, '_blank', 'noopener');
+		open(presentUrl(deck.id, view.workspace, at), '_blank', 'noopener');
 		return true;
 	}
 	const tab = open('', '_blank');
@@ -138,7 +138,7 @@ export async function openPresent(
 				cancel();
 				return notify(issue);
 			}
-			tab.location.replace(presentUrl(deck.id, view.workspace, at, saved) + marker);
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, saved));
 		} else {
 			const limit = AbortSignal.timeout(WAIT_MS);
 			const result = await presentCopy(prepared ? AbortSignal.any([limit, prepared.signal]) : limit);
@@ -147,7 +147,7 @@ export async function openPresent(
 				cancel();
 				return notify(result.message);
 			}
-			tab.location.replace(presentUrl(deck.id, view.workspace, at, result) + marker);
+			tab.location.replace(presentUrl(deck.id, view.workspace, at, result));
 			releaseCopy(tab, result.copy, () => current().savedTag !== null);
 		}
 		return true;

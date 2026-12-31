@@ -29,6 +29,7 @@ export function outputDeck(deck: DeckJson): DeckJson {
 		if (row.part) next.part = parts.get(row.part) ?? row.part;
 		const restart = row.part && broken.delete(row.part);
 		if ((restart || deck.segments[index - 1]?.skip) && row.enter?.kind === 'continue') delete next.enter;
+		if (index > 0 && !segments.length && row.enter?.kind === 'morph') delete next.enter;
 		if (row.links) next.links = row.links.map((link) => {
 			const { to, ...off } = link;
 			return to && 'segment' in to && skipped.has(to.segment) ? off : link;
@@ -59,7 +60,7 @@ export function previewDeckFor(deck: DeckJson, id: string): DeckJson {
 	delete single.skip;
 	delete single.enter;
 	delete single.part;
-	return { ...deck, segments: [single] };
+	return { ...deck, ...(deck.pageFrame && { pageFrame: false }), segments: [single] };
 }
 
 /** 원본의 진단 위치도 함께 옮긴다. 제외한 장의 경고는 편집기에만 남는다. */
@@ -76,11 +77,16 @@ export function forOutput(opened: OpenDeckJson): OpenDeckJson {
 		return at === undefined ? [] : [{ ...issue, path: '/segments/' + at + issue.path.slice(place[0].length) }];
 	});
 	const sourceIndices = opened.deck.segments.flatMap(({ id }, index) => positions.has(id) ? [index] : []);
+	const sourceStops = originalStops(opened.deck);
+	return { ok: true, deck, warnings, sourceIndices, sourceStops };
+}
+
+/** 발표 순서에서 파일에 적힌 정지 자리로 돌아가는 표 */
+export function originalStops(deck: DeckJson): number[] {
 	let first = 0;
-	const sourceStops = opened.deck.segments.flatMap(({ id, beats }) => {
+	return deck.segments.flatMap(({ skip, beats }) => {
 		const start = first;
 		first += beats.length + 1;
-		return positions.has(id) ? Array.from({ length: beats.length + 1 }, (_, offset) => start + offset) : [];
+		return !skip ? Array.from({ length: beats.length + 1 }, (_, offset) => start + offset) : [];
 	});
-	return { ok: true, deck, warnings, sourceIndices, sourceStops };
 }

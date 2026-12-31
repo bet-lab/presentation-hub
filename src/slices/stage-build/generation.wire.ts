@@ -816,7 +816,7 @@ export type DeckIssueJson = { rule: string; path: string; message: string };
  * 이 슬라이스가 뜯어보지 않고 플레이어에 그대로 넘긴다
  */
 export type OpenedDeckJson =
-	| { ok: true; deck: { title: string; theme: string; [key: string]: unknown }; warnings: DeckIssueJson[]; sourceStops?: number[] }
+	| { ok: true; deck: { title: string; theme: string; [key: string]: unknown }; warnings: DeckIssueJson[]; sourceIndices?: number[]; sourceStops?: number[] }
 	| { ok: false; errors: DeckIssueJson[] };
 
 /**

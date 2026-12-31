@@ -353,7 +353,7 @@ test('발표에서 제외한 둘째 장을 건너뛴 뒤 고친 노트와 요청
 	await expect(view.locator('.ph-presenter-place-now')).toHaveText('1');
 	await view.keyboard.press('ArrowRight');
 	await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
-	await expect(page).toHaveURL(/&at=1&shown=1$/);
+	await expect(page).toHaveURL(new RegExp('&at=' + (2 + first.beats.length + board.beats.length) + '$'));
 	await button(view, '노트 편집').click();
 	const note = '셋째 장의 노트입니다.';
 	await slide(view).fill(note);
@@ -383,6 +383,11 @@ test('발표에서 제외한 장만 남아도 원문은 저장하고 발표와 �
 		expect(offline.status()).toBe(409);
 		expect(await offline.text()).toContain('모든 슬라이드가 제외');
 	}
+	const pdf = await page.request.post(site.url + '/decks/demo/export', {
+		headers: { origin: site.url }, data: { format: 'pdf', pages: 'slide' }
+	});
+	expect(pdf.status()).toBe(409);
+	expect(await pdf.text()).toContain('모든 슬라이드가 제외');
 	const stage = await page.request.get(site.url + '/decks/demo/present');
 	const body = await stage.text();
 	expect(body).toContain('모든 슬라이드가 제외');

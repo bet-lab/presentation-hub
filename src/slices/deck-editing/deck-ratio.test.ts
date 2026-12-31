@@ -283,3 +283,14 @@ describe('구간마다 맞춤', () => {
 		expect(unread.tell).toHaveBeenCalledExactlyOnceWith('그림을 다 확인하지 못해 맞춤을 바꾸지 않았습니다.');
 	});
 });
+
+it('비율을 바꾸거나 슬라이드마다 맞출 때 그림을 확인하지 않는 장수를 알린다', async () => {
+	const t = open({ segments: [row('a', { skip: true }), row('b')] });
+	t.ratio.change('16:10');
+	t.found(['b']);
+	await vi.waitFor(() => expect(t.commit).toHaveBeenCalledOnce());
+	expect(t.tell).toHaveBeenCalledWith(expect.stringContaining('제외한 슬라이드 1장'));
+	t.ratio.fit('each');
+	expect(t.tell).toHaveBeenCalledTimes(2);
+	expect(t.find).toHaveBeenCalledOnce();
+});

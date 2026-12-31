@@ -12,7 +12,7 @@ import { readLiveSource } from './source-check.server.ts';
 import type { WatchMode } from './tree-watch.server.ts';
 import { rememberGeneration } from './generation-use.server.ts';
 import { withPreparedGeneration } from './validated-generation.server.ts';
-import { deckFile, plainText } from './serve.server.ts';
+import { deckFile, NO_SLIDES_TO_EXPORT, plainText } from './serve.server.ts';
 import { createGenerationWatch } from './watch.server.ts';
 import { htmlWithoutNotes, zipWithoutNotes } from './zip-without-notes.server.ts';
 
@@ -586,7 +586,7 @@ export function createLiveBakes(o: Options) {
 		async offline(id: string, { notes = true, zip = false }: { notes?: boolean; zip?: boolean } = {}): Promise<Response> {
 			const format = zip ? 'zip' : 'html';
 			const found = (await decks()).decks.find((deck) => deck.id === id);
-			if (found?.excluded && !found.segmentCount) return plainText(409, '모든 슬라이드가 제외되어 내보낼 수 없습니다.');
+			if (found?.excluded && !found.segmentCount) return plainText(409, NO_SLIDES_TO_EXPORT);
 			const bake = found?.bake;
 			if (!bake) return plainText(404, '덱을 찾을 수 없습니다.');
 			const publication = entries.get(id)?.publication;

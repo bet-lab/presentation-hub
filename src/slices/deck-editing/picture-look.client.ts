@@ -59,11 +59,12 @@ const linkedBefore = ({ segments }: DeckJson, { part }: SegmentJson, index: numb
 
 /** 구간의 멈춘 그림들의 이름. 같으면 덱을 고쳐 저장했어도 같은 그림이다 */
 export function lookName({ deck, generation }: Pictured, { segment, index }: Placed): string {
-	const excluded = deck.segments.slice(0, index + 1).flatMap((row, i) => row.skip ? [i] : []);
+	const page = numbered(deck, segment) && !deck.segments[index]?.skip;
+	const before = deck.segments[index]?.skip ? [] : linkedBefore(deck, segment, index);
+	const start = before.findLastIndex((row) => row.skip) + 1;
 	return print([
-		generation.id, deck.theme, deck.canvas, deck.type ?? null, numbered(deck, segment) ? index : null,
-		...(excluded.length ? [excluded] : []),
-		linkedBefore(deck, segment, index).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
+		generation.id, deck.theme, deck.canvas, deck.type ?? null, page ? deck.segments.slice(0, index).filter((row) => !row.skip).length : null,
+		before.slice(start).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)
 	]);
 }
 

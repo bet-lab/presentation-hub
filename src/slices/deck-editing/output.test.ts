@@ -53,3 +53,11 @@ it('한쪽이 제외하고 다른 쪽이 같은 장의 노트를 바꾸면 둘 �
 		expect(merged?.segments[1]).toMatchObject({ skip: true, notes: '고친 노트' });
 	}
 });
+
+it('제외 때문에 첫 장이 된 모핑만 풀고 제외한 장의 한 장 미리보기는 쪽 번호를 끈다', () => {
+	const morph = { ...segment('c'), enter: { kind: 'morph' } };
+	const deck = { ...abc, pageFrame: true, segments: [abc.segments[1], morph] };
+	expect.soft(outputDeck(deck).segments[0].enter).toBeUndefined();
+	expect.soft(previewDeckFor(deck, 'b').pageFrame).toBeFalsy();
+	expect(outputDeck({ ...deck, segments: [morph, abc.segments[1]] }).segments[0].enter).toEqual(morph.enter);
+});

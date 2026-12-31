@@ -144,16 +144,18 @@ function themeErrors(built: BuiltGenerationJson, theme: string): DeckFindingJson
 }
 
 /** 이 덱이 적은 묶은 장면 가운데 지금 허브에서 짓지 못한 것. 쓰지 않는 버전의 것은 발표에 나가지 않으므로 경고다 */
-function pinFindings({ manifest }: BuiltGenerationJson, pins: readonly PinUseJson[]): DeckFindingJson[] {
+function pinFindings({ manifest }: BuiltGenerationJson, pins: readonly PinUseJson[], segments: ReturnType<typeof segmentsOf>): DeckFindingJson[] {
 	const failed = new Map(manifest.failedPins?.map(({ name, message }) => [name, message]));
 	return pins.flatMap(({ name, path }): DeckFindingJson[] => {
 		const why = failed.get(name);
 		if (why === undefined) return [];
 		const place = placeOf(path);
 		const kept = place.path?.startsWith('/takes/');
+		const excluded = place.segment !== null && segments[place.segment]?.raw.skip === true;
+		const label = excluded ? '제외한 슬라이드의 장면' : kept ? '쓰지 않는 버전의 장면' : '장면';
 		return [{
-			level: kept ? 'warning' : 'error', rule: 'pinned-scene', stop: null, ...place,
-			message: `${kept ? '쓰지 않는 버전의 장면' : '장면'} ${name} 을 그릴 수 없습니다. ${why}`
+			level: kept || excluded ? 'warning' : 'error', rule: 'pinned-scene', stop: null, ...place,
+			message: `${label} ${name} 을 그릴 수 없습니다. ${why}`
 		}];
 	});
 }
@@ -208,7 +210,7 @@ type Checked = { segments: ReturnType<typeof segmentsOf>; scenes: SceneMetaListJ
 /** 연 덱의 값, 테마, 매체와 전환을 보고 멈춤점마다 그려 본다 */
 async function checkOpened(
 	roots: Roots, built: BuiltGenerationJson, scenes: SceneMetaListJson,
-	opened: Extract<OpenedDeckJson, { ok: true }>, derived: DerivedMediaJson, pins: readonly PinUseJson[], read: Args, ports: DeckCheckPorts
+	opened: Extract<OpenedDeckJson, { ok: true }>, derived: DerivedMediaJson, read: Args, ports: DeckCheckPorts
 ): Promise<Checked> {
 	const { deck, warnings } = opened;
 	const segments = segmentsOf(deck);
@@ -219,10 +221,7 @@ async function checkOpened(
 	const theme = themeErrors(built, deck.theme);
 	const media = await mediaErrors(roots, read.deck, segments, ports);
 	const skipped = new Set(media.undrawable);
-	const unbuilt = pinFindings(built, pins);
-	/** 장면을 적은 구간이나 버전의 자리. 묶은 장면은 scene 이나 at 에 적혀 있다 */
-	const lookPlace = (path: string | null) => path?.replace(/\/(?:scene|at)$/, '');
-	const findings: DeckFindingJson[] = [...theme, ...media.errors, ...unbuilt];
+	const findings: DeckFindingJson[] = [...theme, ...media.errors];
 	if (segments.length === 0) {
 		findings.push({
 			level: 'error', rule: 'no-segments', segment: null, stop: null, path: '/segments',
@@ -234,8 +233,6 @@ async function checkOpened(
 		// 쓰지 않는 버전은 발표에 나가지 않으므로 그 장면을 그릴 수 없어도 경고다
 		const unplayable = UNPLAYABLE.has(rule) && !place.path?.startsWith('/takes/');
 		if (unplayable && place.segment !== null) skipped.add(place.segment);
-		// 짓지 못한 묶은 장면은 까닭과 함께 이미 알렸다
-		if (rule === 'unknown-scene' && unbuilt.some(({ segment, path }) => segment === place.segment && lookPlace(path) === lookPlace(place.path))) continue;
 		findings.push({ level: unplayable ? 'error' : 'warning', rule, message, stop: null, ...place });
 	}
 	for (const [segment, { warnings: texts }] of plan.segments.entries()) {
@@ -296,19 +293,31 @@ async function check(roots: Roots, read: Args, dir: string, ports: DeckCheckPort
 	const open = (scenes: SceneMetaListJson) => ports.openDeck({ ...roots, id: read.deck, scenes });
 	const rejected = (issues: readonly DeckIssueJson[], text: Buffer | null, scenes: SceneMetaListJson): Checked => {
 		const segments = segmentsOf(parsed(text));
-		return { segments, scenes, stops: writtenStops(segments), drawn: 0, findings: errorsOf(issues) };
+		return { segments, scenes, stops: writtenStops(segments.filter(({ raw }) => raw.skip !== true)), drawn: 0, findings: errorsOf(issues) };
 	};
 	const examine = async (before: Buffer | null): Promise<Checked | string> => {
 		// 덱 전체가 틀려 구간을 볼 수 없으면 장면을 빌드하지 않고 답한다
 		const none = { scenes: [] };
 		const { opened: first } = await open(none);
 		if (!first.ok && first.errors.every(({ path }) => placeOf(path).segment === null)) return rejected(first.errors, before, none);
-		const pins = deckPins(parsed(before));
+		const original = parsed(before);
+		const pins = deckPins(original);
 		const built = await build(roots, dir, pins, ports);
 		if (typeof built === 'string') return built;
 		const scenes = sceneMetasOf({ generation: built, lastBuild: null });
 		const { opened, derived } = await open(scenes);
-		return opened.ok ? checkOpened(roots, built, scenes, opened, derived, pins, read, ports) : rejected(opened.errors, before, scenes);
+		if (!opened.ok) return rejected(opened.errors, before, scenes);
+		const checked = await checkOpened(roots, built, scenes, opened, derived, read, ports);
+		// 그림과 진단은 발표 순서다. 파일에서 읽은 묶은 장면과 대조하기 전에 파일의 자리로 돌린다.
+		const segments = opened.sourceIndices ? segmentsOf(original) : checked.segments;
+		const unbuilt = pinFindings(built, pins, segments);
+		const look = (path: string | null) => path?.replace(/\/(?:scene|at)$/, '');
+		const findings = checked.findings.map((issue) => {
+			const segment = issue.segment === null ? null : opened.sourceIndices?.[issue.segment] ?? issue.segment;
+			return { ...issue, segment };
+		}).filter((issue) => issue.rule !== 'unknown-scene' || !unbuilt.some(({ segment, path }) =>
+			segment === issue.segment && look(path) === look(issue.path)));
+		return { ...checked, segments, findings: [...findings, ...unbuilt] };
 	};
 
 	const before = await bytes();
@@ -320,7 +329,7 @@ async function check(roots: Roots, read: Args, dir: string, ports: DeckCheckPort
 
 	const metas = new Map(scenes.scenes.map((meta) => [meta.id, meta]));
 	const report = deckCheckJson({
-		deck: read.deck, stops, drawn, findings,
+		deck: read.deck, stops, drawn, findings, excluded: segments.filter(({ raw }) => raw.skip === true).length,
 		segments: segments.map((segment) => ({
 			id: segment.id, scene: segment.scene, title: ports.segmentTitle(segment, metas.get(segment.scene))
 		}))

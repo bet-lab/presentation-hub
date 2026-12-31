@@ -303,3 +303,12 @@ it.each([
 	if (at === null) expect(place).toBeNull();
 	else expect(place).toMatchObject({ at, slide, slides: 3 - String(ids).length, scene: 1 });
 });
+
+it('편집기에서 여는 주소도 제외된 구간의 멈춤점을 원본대로 센다', async () => {
+	const { view, actions, open } = setup({ segment: 'c', beat: 0 });
+	view.savedTag = '"tag"';
+	view.deck = structuredClone(talk);
+	view.deck.segments[1].skip = true;
+	await openPresent(actions, 'here', open);
+	expect(open).toHaveBeenCalledWith(here(4), '_blank', 'noopener');
+});

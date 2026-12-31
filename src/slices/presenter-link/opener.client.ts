@@ -153,11 +153,12 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	if (role instanceof PresenterRole && presenter === null) return INERT_STAGE;
 	if (presenter !== null) enteredSavedPage(win);
 	let token = role instanceof StageRole ? role.token : SessionToken.random();
-	// 예전 주소는 원본의 멈춤 번호다. 제외한 자리면 뒤에 남은 첫 장, 없으면 처음으로 간다.
+	// 발표자 창에서 다시 열 때만 발표 순번을 받는다. 주소에는 파일의 정지 자리를 남긴다.
 	const marker = o.sourceStops ? '&shown=1' : '';
 	const address = (at: number) => {
 		if (!o.sourceStops || win.location.hash.split('&').includes('shown=1')) return at;
-		return Math.max(0, o.sourceStops.findIndex((stop) => stop >= at));
+		const next = o.sourceStops.findIndex((stop) => stop >= at);
+		return next < 0 ? Math.max(0, o.sourceStops.length - 1) : next;
 	};
 	const initialAt = role instanceof StageRole ? address(role.at.value) : null;
 	const opened = input === null ? null : DeckInput.parse(input);
@@ -196,7 +197,9 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 	// 복원할 것은 첫 상태를 보내기 전에도 있어야 한다. 막히면(Safari 의 횟수 제한 등) 그냥 둔다.
 	// 주소는 문서 주소를 앞에 붙인 절대 주소로 넘긴다. 조각만 넘기면 <base> 기준으로 풀려 경로가 바뀐다.
 	const writeHash = (at: StopIndex): void => {
-		const next = stageHash(token, at) + marker;
+		const original = StopIndex.parse(o.sourceStops?.[at.value] ?? at.value);
+		if (original instanceof InvalidNumber) return;
+		const next = stageHash(token, original);
 		if (next === shownHash) return;
 		try {
 			win.history.replaceState(null, '', withoutHash(win.location.href) + next);
