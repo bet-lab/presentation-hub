@@ -30,6 +30,7 @@
 	import { insertsDone, insertSlide } from './slide-insert.client.ts';
 	import { createSlideSource } from './slide-source.svelte.ts';
 	import { slideShot } from './slide-view.client.ts';
+	import { showLanguage, themeLanguages } from './theme-languages.svelte.ts';
 
 	let { view, actions, close, inserted, several }: EditorPart & {
 		close?(): void;
@@ -39,6 +40,7 @@
 	} = $props();
 	const heading = $props.id();
 	const { openEvents } = editorPins();
+	const languages = themeLanguages();
 	const source = createSlideSource(() => {
 		const { workspace: name } = view;
 		return name === undefined ? { list: resolve('/slides.json'), events: resolve('/events'), openEvents } :
@@ -92,6 +94,7 @@
 			return null;
 		}
 		if (done.ratio) showReshaped(actions, done.ratio.ids, done.ratio.canvas);
+		if (slide.deck.id !== view.deck.id) void showLanguage(languages, actions, slide.deck.language);
 		// 읽는 사이 이 목록에서 다른 것을 찾기 시작했으면 닫지 않는다. 그사이 닫혔으면(panel이 없다) 다시 연 목록은 이 목록이 아니다
 		if (panel && !since.searching()) inserted?.();
 		return done.index;

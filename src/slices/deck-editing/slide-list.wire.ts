@@ -24,7 +24,7 @@ export type SlideJson = {
 };
 
 /** 덱 하나와 그 차례의 슬라이드. derivedFrom 은 복제한 덱의 원본, since 는 이 이름의 덱이 생긴 커밋이다. 둘 다 id 를 이어 쓴 다른 덱을 가리는 데 쓴다. edited 는 덱을 마지막으로 고친 때(1970년부터의 ms)다. 모르면 없다 */
-export type SlideDeckJson = { id: string; title: string; theme: string; canvas: { w: 1280; h: 720 | 800 }; derivedFrom?: string; since?: string; edited?: number; slides: SlideJson[] };
+export type SlideDeckJson = { id: string; title: string; theme: string; language?: 'ko' | 'en' | 'mixed'; canvas: { w: 1280; h: 720 | 800 }; derivedFrom?: string; since?: string; edited?: number; slides: SlideJson[] };
 
 /** generation 이 null 이면 아직 성공한 빌드가 없어 그림을 청할 수 없다. 읽지 못한 덱은 unreadable 에 있다 */
 export type SlideListJson = { generation: string | null; decks: SlideDeckJson[]; unreadable: { id: string }[] };
@@ -52,6 +52,7 @@ const ListShape = v.object({
 		id: v.string(),
 		title: v.string(),
 		theme: v.string(),
+		language: v.exactOptional(v.picklist(['ko', 'en', 'mixed'])),
 		canvas: v.object({ w: v.literal(1280), h: v.picklist([720, 800]) }),
 		derivedFrom: v.optional(v.string()),
 		since: v.optional(v.string()),

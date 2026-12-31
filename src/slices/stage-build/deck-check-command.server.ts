@@ -56,6 +56,8 @@ export type DeckCheckPorts = {
 		segment: { scene: string; props: Record<string, unknown> }, meta: { name: string; fields: Record<string, FieldJson> } | undefined
 	) => string;
 	drawStops: DrawDeckStops;
+	/** 덱의 언어를 테마가 다 지원하지 않는다는 안내. 지원하거나 어느 한쪽의 언어를 모르면 빈 글이다 */
+	themeWarning(deck: { theme: string; language?: unknown }, file: { path: string; text: string }): string;
 };
 
 type Args = { deck: string; json: boolean; draw: boolean; content: string | null };
@@ -223,8 +225,13 @@ async function checkOpened(
 
 	const theme = themeErrors(built, deck.theme);
 	const media = await mediaErrors(roots, read.deck, segments, ports);
+	const themeFile = `themes/${deck.theme}/theme.json`;
+	const language = theme.length ? '' : ports.themeWarning(deck, {
+		path: themeFile, text: await readFile(join(roots.contentRoot, themeFile), 'utf8').catch(() => '')
+	});
 	const skipped = new Set(media.undrawable);
 	const findings: DeckFindingJson[] = [...theme, ...media.errors];
+	if (language) findings.push({ level: 'warning', rule: 'theme-language', message: language, segment: null, stop: null, path: '/theme' });
 	if (segments.length === 0) {
 		findings.push({
 			level: 'error', rule: 'no-segments', segment: null, stop: null, path: '/segments',

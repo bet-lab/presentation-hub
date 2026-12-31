@@ -1,6 +1,7 @@
 import { DeckFileProblem, type PlayerFault } from './deck.model.ts';
 import { issuesText } from './error-screen.client.ts';
 import type { MissingValueJson } from './message.wire.ts';
+import type { ObjectStage } from './object.client.ts';
 import { SETTLE_TIMEOUT_MS } from './ready.client.ts';
 import { SettleFailed, type SettleTimedOut } from './ready.model.ts';
 
@@ -34,6 +35,8 @@ export type DeckWindow = {
 
 /** 재생 구동이 지금 덱과 그 이동에 생긴 일을 알리는 곳. 알림은 늘 지금 덱과 가장 새 이동의 것이다 */
 export type DeckWatch = {
+	/** 창이나 요청 목록의 크기가 바뀌어 무대를 다시 놓았다 */
+	fitted?(): void;
 	/** 덱을 열었다. 곧 첫 이동이 시작한다 */
 	opened(): void;
 	/** 발표 화면만 첫 그림에서 안내한다. 캡처와 편집기에는 그리지 않는다. */
@@ -45,7 +48,7 @@ export type DeckWatch = {
 	/** 청중이 보는 자리가 바뀌었다: 가는 자리의 그림이 나오기 시작했다(닿기 전이다) */
 	appeared(): void;
 	/** 가장 새 이동이 at 에 닿았다(허브에는 stop 으로 답한다) */
-	arrived(at: number): void;
+	arrived(at: number, stage?: ObjectStage | null): void;
 	/** 가장 새 이동이 at 에서 준비되지 못했다(허브에는 stop-failed 로 답한다) */
 	failed(at: number, outcome: SettleTimedOut | SettleFailed): void;
 	/**

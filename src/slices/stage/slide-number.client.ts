@@ -14,7 +14,8 @@ export type SlideNumber = {
 	press(code: string): number | null;
 };
 
-export function createSlideNumber(now: () => number): SlideNumber {
+export function createSlideNumber(now: () => number, extended = false): SlideNumber {
+	const limit = extended ? String(Number.MAX_SAFE_INTEGER).length : LONGEST;
 	let digits = '';
 	let typedAt = 0;
 	const typing = (): boolean => digits !== '' && now() - typedAt < TYPING_MS;
@@ -23,7 +24,7 @@ export function createSlideNumber(now: () => number): SlideNumber {
 		press: (code) => {
 			const before = typing() ? digits : '';
 			const digit = DIGIT.exec(code)?.[1];
-			digits = digit === undefined ? '' : (before + digit).slice(-LONGEST);
+			digits = digit === undefined ? '' : (before + digit).slice(-limit);
 			typedAt = now();
 			return ENTER.has(code) && before !== '' ? Number(before) : null;
 		}

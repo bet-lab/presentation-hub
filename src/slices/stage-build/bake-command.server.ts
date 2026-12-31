@@ -46,6 +46,7 @@ type Opened = Extract<OpenedDeckJson, { ok: false }> | {
 	ok: true;
 	sourceIndices?: number[];
 	deck: {
+		firstPage?: number;
 		theme: string;
 		segments: { id: string; scene: string; sceneVersion: number; enter?: { kind: string } }[];
 		[key: string]: unknown;
@@ -132,7 +133,7 @@ export async function buildDeck<T>(
 			if (!scene) return rejected('scene-missing', `장면을 찾지 못했다: ${segment.scene}`);
 			// 장면 판을 바꾸는 migrate 는 브라우저에서만 돈다. 칸이 바뀌면 굽기 전에 고른 매체가 빠질 수 있다.
 			if (segment.sceneVersion !== scene.version) {
-				const title = `${index + 1}번 슬라이드(${segment.id})`;
+				const title = `${index + (deck.firstPage ?? 1)}번 슬라이드(${segment.id})`;
 				return rejected('scene-version', segment.sceneVersion < scene.version
 					? `${title}는 이전 판의 ${scene.id} 장면을 씁니다. 편집기의 ‘내용’에서 ‘새 판으로 옮기기’를 누른 뒤 다시 내보내세요.`
 					: `${title}는 현재 허브가 지원하는 ${scene.id} 장면보다 새 판을 씁니다.`);

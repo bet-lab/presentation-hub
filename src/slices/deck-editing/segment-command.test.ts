@@ -83,6 +83,17 @@ describe('명령의 구간 연산', () => {
 			.toMatchObject({ ok: true, left: null });
 	});
 
+	it('다른 덱으로 슬라이드만 보내고 두 덱의 발표 구성은 그대로 둔다', () => {
+		const from = { ...talk(), runs: [{ id: 'r', name: '발표', segments: ['d', 'a'] }] };
+		const to = { ...other(), runs: [{ id: 'r', name: '발표', segments: ['y'] }] };
+		for (const move of [true, false]) {
+			const result = passSegments(file(from), file(to), ['d'], { place: 'last', redraw: false, move }, scenes, counter());
+			if (!result.ok) throw new Error('복사');
+			expect(JSON.parse(result.text).runs).toEqual(to.runs);
+			expect(result.left && JSON.parse(result.left).runs).toEqual(move ? from.runs : null);
+		}
+	});
+
 	it('없는 구간, 남지 않는 덱, 함께 옮기는 자리는 까닭을 적는다', () => {
 		const messages = [
 			run(['gone', 'a', 'lost'], { kind: 'dup' }),

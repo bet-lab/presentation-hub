@@ -34,7 +34,7 @@
 	} = $props();
 
 	let setup: ReturnType<typeof PresentSetup>;
-	export function fromHere() { setup.fromHere(); }
+	export function fromHere(current?: boolean) { setup.fromHere(current); }
 	const Keeper = editorFinals();
 	let width = $state(0);
 	/** 머리줄의 높이. 폭에 따라 여러 줄이 된다 */

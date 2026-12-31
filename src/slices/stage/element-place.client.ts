@@ -3,11 +3,26 @@ import type { PlaceJson } from './element-tool.wire.ts';
 import {
 	createFinder, leavesOf, listStep, mentions, valueAt, type Leaf, type Pointer, type ScreenReading, type Seen
 } from './overlay-find.client.ts';
+import type { SegmentPlanJson } from './ports.ts';
 import { ElementText } from './overlay.values.ts';
 import { keyOf } from './same-text.values.ts';
 import { InvalidValue, type SceneProps } from './scene-input.values.ts';
 
 // 화면의 요소에서 덱에 적을 자리를 만든다. 값을 걸 때 쓰는 찾기로 되짚어, 그 요소 하나만 나오는 자리만 쓴다.
+
+/** 장면이 같은 자리에 다른 글을 그릴 수 있어 편집과 발표에서 같은 찾기로 한 요소만 고른다. */
+export function linkedElements(links: SegmentPlanJson['links'], props: SceneProps, screen: ScreenReading) {
+	if (!links?.length) return [];
+	const items = links.flatMap((item, index) => {
+		const place = readPlace(item);
+		return place instanceof InvalidValue ? [] : [{ place, index, to: item.to }];
+	});
+	const found = createFinder(items, props)(screen);
+	return items.flatMap(({ index, to }, i) => {
+		const [one, more] = found[i] ?? [];
+		return one && !more ? [{ element: one.element, index, to }] : [];
+	});
+}
 
 /** 요소의 자리. 글 목록의 항목이면 그 목록의 자리와, 지금 그 목록의 다른 항목을 보이는 요소도 낸다 */
 export type PlacedElement = {

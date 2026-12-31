@@ -7,8 +7,9 @@ import { openDeckToCheck } from '../decks.server.ts';
 import { openDeckWithMedia } from '../open-deck.server.ts';
 import { captureMedia } from '../../platform/capture-server.server.ts';
 import { openMediaShelf } from '../../slices/media/index.server.ts';
-import { measureBody, overflowsInPage, textSizes } from '../../slices/scene-check/index.server.ts';
-import type { CapturePdf, DrawDeckStops, OpenPrintDeck } from '../../slices/stage-build/index.server.ts';
+import { bodyInPage, measureBody, overflowsInPage, textSizes } from '../../slices/scene-check/index.server.ts';
+import type { CapturePdf, DeckCheckPorts, DrawDeckStops, OpenPrintDeck } from '../../slices/stage-build/index.server.ts';
+import { deckThemeWarning } from '../../slices/themes/index.server.ts';
 import { readCheckout } from '../../slices/workspaces/index.server.ts';
 
 export const openPrintDeck: OpenPrintDeck = (o) =>
@@ -24,5 +25,7 @@ export const printDeck: CapturePdf = (o) => {
 
 export const drawDeckStops: DrawDeckStops = (o) => {
 	const shelf = openMediaShelf({ contentRoot: o.contentRoot, hubRoot: o.hubRoot }, { readCheckout });
-	return captureDeckStops(o, { serveMedia: captureMedia(shelf.serve), inspect: overflowsInPage, body: measureBody, type: textSizes([...THEME_CONTRACT, ...Object.keys(THEME_CONTRACT_DEFAULTS)]) });
+	return captureDeckStops(o, { serveMedia: captureMedia(shelf.serve), inspect: overflowsInPage, body: { find: bodyInPage, measure: measureBody }, type: textSizes([...THEME_CONTRACT, ...Object.keys(THEME_CONTRACT_DEFAULTS)]) });
 };
+
+export const checkedThemeWarning: DeckCheckPorts['themeWarning'] = (deck, file) => deckThemeWarning([file], deck);

@@ -172,6 +172,7 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 	const page = { contentRoot: content.root, generations: current, id, shelf, base: '/decks/' + id };
 	const ports: ComparisonPorts = {
 		open: () => mediaOpeners.openDeckWithMedia(folder, shelf),
+		inspection: () => mediaOpeners.openInspectionWithMedia(folder, shelf),
 		openVersion: (_, commit) => versionOpeners.openVersionWithMedia({ ...folder, checkout: content.root, commit }, shelf),
 		expand: (deck) => expandDeck(deck, scenes)
 	};
@@ -196,6 +197,7 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 		},
 		card: () => text(card(page)),
 		capture: () => compared('capture'),
+		inspection: () => compared('capture', 'inspect=all&applied=1'),
 		stops: () => compared('stops'),
 		thumbnail: () => picture(),
 		'version-capture': () => compared('capture', past),
@@ -215,6 +217,12 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 			const baked = await buildDeck({ ...roots, cacheDir: cache.dir }, id, bakePorts, async ({ sceneIds, media, data }) => ({ ok: true as const, sceneIds, media, data }));
 			if (!baked.ok) throw new Error(JSON.stringify(baked.errors));
 			return JSON.stringify(baked);
+		},
+		png: async () => {
+			const source = await readFile(join(content.root, 'decks', id, 'deck.json'), 'utf8');
+			const copy = await mediaOpeners.openPdfDeck({ ...folder, text: source }, shelf);
+			if (current.generation === null) throw new Error('세대가 없다');
+			return playerDocument({ generation: current.generation, mode: 'capture', ...copy });
 		},
 		pdf: async () => {
 			const opened = await printOpeners.openPrintDeck({ ...roots, id, scenes });
@@ -268,7 +276,11 @@ describe('쓰지 않는 버전', () => {
 		const answer = await openExit(ID)[exit]();
 		expect(answer).toContain(SEEN);
 		if (exit === 'stops' || exit === 'version-stops') expect(JSON.parse(answer).sourceStops).toEqual([0, 4]);
-		if (exit !== 'slides' && exit !== 'review') {
+		if (exit === 'inspection') {
+			expect(answer).toContain(excluded.props.title);
+			expect(answer).not.toContain(excluded.notes);
+			expect(answer).not.toContain('private-beat');
+		} else if (exit !== 'slides' && exit !== 'review') {
 			for (const value of [excluded.id, excluded.props.title, excluded.notes, 'private-beat', 'e1'.repeat(32)]) {
 				expect(answer.includes(value), value).toBe(false);
 			}

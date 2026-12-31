@@ -4,16 +4,18 @@
 	import { Check, ChevronDown, Keyboard, MonitorPlay, Play, RotateCw } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
 	import type { EditorActions } from './editor.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
-	import { ALL_SKIPPED } from './output.client.ts';
+	import { ALL_SKIPPED, EMPTY_RUN, MISSING_RUN, outputDeck, runCount, runWarning } from './output.client.ts';
 	import { CHANGED_SOURCE, MISSING_PLACE, openPresent, presentationCount, presentPlace, readSavedSource, type SavedSource } from './present-link.client.ts';
 
 	let { snapshot, actions, pause }: { snapshot: EditorSnapshot; actions: EditorActions; pause(): void } = $props();
 	const uid = $props.id();
 	let open = $state(false);
 	let source = $state<'saved' | 'working'>('saved');
+	let run = $state('');
 	let here = $state(false);
 	let help = $state(false);
 	let saved = $state.raw<SavedSource | null>(null);
@@ -31,11 +33,15 @@
 	const working = $derived(edited && source === 'working');
 	const blocked = $derived(view?.peek ? '이력을 보고 있습니다. 지금 덱으로 돌아온 뒤 발표하세요.' :
 		!view || (!edited && !view.deck.segments.length) ? '슬라이드가 없어 발표할 수 없습니다.' : '');
-	const place = $derived(here && view && (working || saved) ? presentPlace(view, working ? undefined : saved?.deck) : null);
+	const place = $derived(here && view && (working || saved) ? presentPlace(view, working ? undefined : saved?.deck, run) : null);
 	const deck = $derived(view?.deck);
 	const count = $derived(deck && presentationCount(deck));
 	const savedCount = $derived(saved ? presentationCount(saved.deck) : failure === ALL_SKIPPED && !edited ? count : '');
-	const none = $derived(working ? !!count && deck?.segments.every((row) => row.skip) : failure === ALL_SKIPPED);
+	const selected = $derived(working || (!edited && failure === ALL_SKIPPED) ? deck : saved?.deck);
+	const missing = $derived(!!run && !!selected && !selected.runs?.some(row => row.id === run));
+	const empty = $derived(!!run && !!selected && !outputDeck(selected, run).segments.length);
+	const tooLong = $derived(selected && runWarning(selected, run));
+	const none = $derived(empty || (working ? !!count && deck?.segments.every((row) => row.skip) : failure === ALL_SKIPPED));
 	const retry = $derived(!working && !!failure && !none);
 	const option = 'flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border p-3 has-checked:border-selected has-checked:bg-selected/5 has-focus-visible:ring-2 has-focus-visible:ring-ring';
 	const toggle = 'aria-pressed:bg-background aria-pressed:font-semibold aria-pressed:shadow-xs';
@@ -77,14 +83,15 @@
 		pause();
 		lifetime = new AbortController();
 		source = 'saved';
+		run = '';
 		saved = null;
 		here = help = checking = starting = false;
 		notice = failure = '';
 		void check();
 	}
-	export function fromHere() {
+	export function fromHere(current = true) {
 		change(true);
-		here = true;
+		here = current;
 		if (edited) source = 'working';
 	}
 	onDestroy(() => lifetime?.abort());
@@ -92,14 +99,14 @@
 	async function start() {
 		const signal = lifetime?.signal;
 		const chosen = working ? 'working' : saved;
-		if (!signal || !chosen || blocked || none || starting || (here && !place)) return;
+		if (!signal || !chosen || blocked || none || tooLong || starting || (here && !place)) return;
 		starting = true;
 		notice = '';
 		const { current, presentCopy } = actions;
 		const opened = await openPresent({ current, presentCopy, notify(message) {
 			if (chosen === 'working') notice = message;
 			else failure = message;
-		} }, here ? 'here' : 'start', undefined, { source: chosen, signal });
+		} }, here ? 'here' : 'start', undefined, { source: chosen, signal, run: selected?.runs ? run : undefined });
 		if (signal.aborted) return;
 		starting = false;
 		if (opened) change(false);
@@ -121,7 +128,7 @@
 				<legend class="mb-2 font-semibold">발표할 내용</legend>
 				<label class={option}>
 					<input type="radio" name={uid + '-source'} class="mt-0.5 size-4 shrink-0 accent-selected" checked={!working}
-						onchange={() => { source = 'saved'; notice = ''; }} />
+						onchange={() => { source = 'saved'; run = ''; notice = ''; }} />
 					<span class="grid min-w-0 grow gap-1">
 						<span class="flex flex-wrap items-center justify-between gap-1">
 							<strong class={{ 'text-selected': !working }}>마지막 저장본</strong>
@@ -130,13 +137,13 @@
 							{/if}
 						</span>
 						<span class="wrap-anywhere text-2xs text-muted-foreground" role="status">{checking ? '저장본 확인 중…' : failure === ALL_SKIPPED ? '발표할 슬라이드 없음' : saved?.deck.title ?? '확인 불가'}</span>
-						{#if savedCount}<span class="text-2xs tabular-nums">{savedCount}</span>{/if}
+						{#if savedCount && !run && !selected?.runs?.length}<span class="text-2xs tabular-nums">{savedCount}</span>{/if}
 					</span>
 				</label>
 				{#if edited}
 					<label class={option}>
 						<input type="radio" name={uid + '-source'} class="mt-0.5 size-4 shrink-0 accent-selected" checked={working} disabled={!view?.deck.segments.length}
-							onchange={() => { source = 'working'; notice = ''; }} />
+							onchange={() => { source = 'working'; run = ''; notice = ''; }} />
 						<span class="grid min-w-0 grow gap-1">
 							<span class="flex flex-wrap items-center justify-between gap-1">
 								<strong class={{ 'text-selected': working }}>현재 편집본</strong>
@@ -144,13 +151,27 @@
 									'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning']}>{status}</span>
 							</span>
 							<span class="wrap-anywhere text-2xs text-muted-foreground">{view?.deck.segments.length ? view.deck.title : '슬라이드 없음'}</span>
-							{#if count}<span class="text-2xs tabular-nums">{count}</span>{/if}
+							{#if count && !run && !selected?.runs?.length}<span class="text-2xs tabular-nums">{count}</span>{/if}
 						</span>
 					</label>
 				{/if}
 			</fieldset>
+			{#if selected && (selected.runs?.length || missing)}
+				<div class="grid min-w-0 gap-2" data-run-picker>
+					<label class="grid min-w-0 gap-2 font-semibold">발표 구성
+						<NativeSelect bind:value={run} disabled={starting}>
+							<option value="">전체 슬라이드</option>
+							{#if missing}<option value={run} disabled>삭제된 구성</option>{/if}
+							{#each selected.runs ?? [] as item (item.id)}<option value={item.id}>{item.name}</option>{/each}
+						</NativeSelect>
+					</label>
+					{#if !missing}<p class="tabular-nums" role="status">{runCount(selected, run)}</p>{/if}
+				</div>
+			{/if}
 			{#if none}
-				<p role="alert" class="text-warning">{ALL_SKIPPED}</p>
+				<p role="alert" class="text-warning">{missing ? MISSING_RUN : empty ? EMPTY_RUN : ALL_SKIPPED}</p>
+			{:else if tooLong}
+				<p role="alert" class="text-warning break-keep">{tooLong}</p>
 			{:else if working}
 				<p role="status" class="rounded-md bg-warning/10 p-2 text-warning">저장하지 않은 수정 사항도 청중에게 보입니다.</p>
 			{:else if failure}
@@ -168,7 +189,9 @@
 				{#if place}
 					{#if place.guidance}<p role="status" class="wrap-anywhere break-keep">{place.guidance}</p>{/if}
 					<p role="status" class="text-right text-2xs tabular-nums text-muted-foreground">슬라이드 {place.slide} / {place.slides} · 장면 {place.scene} / {place.scenes}</p>
-				{:else if here && !working && saved && !failure}
+				{:else if here && run && selected && !none}
+					<p role="status" class="text-warning">현재 슬라이드나 장면이 이 구성에 없습니다. 처음부터 시작하세요.</p>
+				{:else if here && !working && saved && !failure && !none}
 					<p role="status" class="text-warning">{MISSING_PLACE}</p>
 				{/if}
 			</div>
@@ -180,7 +203,7 @@
 			{#if retry && !blocked}
 				<Button onclick={() => void check()} disabled={starting || checking}><RotateCw aria-hidden="true" />저장본 다시 확인</Button>
 			{:else}
-				<Button class="gap-1.5" disabled={!!blocked || none || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
+				<Button class="gap-1.5" disabled={!!blocked || none || !!tooLong || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
 					<Play class="fill-current" aria-hidden="true" />{starting ? '발표 여는 중…' : working ? '편집본으로 발표' : '저장본으로 발표'}
 				</Button>
 			{/if}

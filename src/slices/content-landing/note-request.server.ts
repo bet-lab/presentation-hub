@@ -24,7 +24,7 @@ type Site = { writer: WriterCheckout; head: string; tx: Pick<WriteTransaction, '
 type Target = { id: string; name?: string };
 /** 파일 읽기와 승인 모두 저장 때 쓰는 공개 판독기를 통한다. */
 type Ports = {
-	idIssue?: DeckSavePorts['idIssue']; deck?: ReviewPorts['deck']; scenes?: DeckSavePorts['noteScenes'];
+	idIssue?: DeckSavePorts['idIssue']; deck?: ReviewPorts['presentation']; scenes?: DeckSavePorts['noteScenes'];
 	settings?: NoteSettings; separate(): boolean;
 };
 
@@ -92,7 +92,8 @@ export function createNoteRequests(access: ResourceAccess, ports: Ports) {
 			if (!bytes) return refused(404, '덱을 찾지 못했습니다.');
 			if (bytes.length > 512 * 1024) return refused(413, '덱 크기가 저장 한도를 넘었습니다.');
 			const text = decode(bytes);
-			const value = text && uniqueLibraryFields(text) && deck(text, id);
+			const params = new URL(request.url).searchParams;
+			const value = text && uniqueLibraryFields(text) && deck(text, id, params.get('run') ?? undefined, params.get('order') ?? undefined);
 			if (!value) return invalid();
 			const scenes = ports.scenes ? await (name ? ports.scenes.workspace(name) : ports.scenes.live()) : undefined;
 			const current = { deck: value, tag: fileTag(bytes), screens: value.segments.map((row) => screenAt(row, scenes)) };

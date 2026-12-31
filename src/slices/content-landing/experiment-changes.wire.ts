@@ -6,12 +6,12 @@ type Json = string | number | boolean | null | readonly Json[] | { [key: string]
 /** 편집 슬라이스의 덱을 그대로 받는다. 견주는 데 이름으로 읽는 칸만 적는다. */
 type Take = { id: string; name: string; use?: true };
 type Segment = {
-	id: string; scene: string; props: { [key: string]: Json }; beats: readonly { at: number; dur?: number }[]; part?: string; takes?: readonly Take[];
+	id: string; scene: string; pageFrame?: boolean; skip?: boolean; props: { [key: string]: Json }; beats: readonly { at: number; dur?: number }[]; part?: string; takes?: readonly Take[];
 };
 /** 구간이 커밋에 묶어 쓴 장면(`<장면>@<커밋>`)도 원래 장면의 이름으로 센다. */
 export const sourceScene = (scene: string): string => scene.split('@', 1)[0] ?? scene;
 type Canvas = { w: number; h: number };
-type Deck = { title: string; canvas: Canvas; theme: string; segments: readonly Segment[] };
+type Deck = { pageFrame?: boolean; firstPage?: number; footer?: { text?: string; date?: string }; title: string; canvas: Canvas; theme: string; segments: readonly Segment[] };
 
 /** takes는 「버전」이다. 까닭이 takes 하나뿐이면 쓰지 않는 버전만 달라졌고 보이는 모습은 그대로다. */
 export type ChangeCause =
@@ -180,6 +180,15 @@ export function deckChange(
 	const strayed = stray.size && base && next ? difference(base, next).moved : [];
 	const [recolored, lacking] = [touched.themes.now, touched.themes.next].map((themes) => !!next && !!after && themes.has(after.theme));
 	const settled = (key: string) => known || !now ? read(after, key) : expected(read(base, key), read(now, key), read(next, key));
+	const trialDeck = next;
+	const frameChanged = (side: ChangeSide, kept: Segment) => {
+		if (!trialDeck || !trialDeck.pageFrame || kept.pageFrame === false) return false;
+		// 바닥글도 첫 쪽 번호도 없는 덱은 라이브에서 장 수가 달라져 번호만 밀린 것을 뒤처졌다고 하지 않는다
+		if (merged && ![trialDeck, merged].some((deck) => deck.footer || deck.firstPage)) return false;
+		if (merged) return !same(frameOf(trialDeck, side.number - 1), frameOf(merged, merged.segments.indexOf(kept)));
+		return !same(trialDeck.footer, settled('footer')) ||
+			(!kept.skip && (trialDeck.firstPage ?? 1) !== (settled('firstPage') ?? 1));
+	};
 	const redrawn = lacking || DRAWN.some((key) => !same(read(next, key), settled(key)));
 
 	const [old, live, trial, result] = [base, now, next, merged ?? null].map(sidesOf);
@@ -219,7 +228,7 @@ export function deckChange(
 		const kept = sure || edited || !now ? to : now.segment;
 		return [{
 			id: key, kind: added ? 'added' : causes.length || !moved ? 'changed' : 'moved', moved, causes, both,
-			behind: !both && (redrawn || stale || !same(next.segment, kept)), now, next
+			behind: !both && (redrawn || stale || !same(next.segment, kept) || frameChanged(next, kept)), now, next
 		}];
 	});
 	// 지운 구간은 라이브에서 있던 자리 바로 앞에 둔다.
@@ -296,13 +305,21 @@ export function elapsedBefore(deck: Deck, index: number) {
 	if (duration || defaults.size) return { duration, defaults: Object.fromEntries(defaults) };
 }
 
-/** 그림의 비교와 화면용 식별자에 같은 원문을 쓴다. 쪽 틀은 자기 쪽 번호와 출처만 그린다. */
+/** 새 설정이 없으면 저장된 요청과 같은 바이트를 낸다. 제외한 장은 미리보기에 번호를 그리지 않는다. */
+function frameOf(deck: Deck, index: number) {
+	const row = deck.segments[index];
+	if (!deck.pageFrame || !row || row.pageFrame === false) return {};
+	if (!deck.firstPage && !deck.footer) return { page: index + 1 };
+	const page = (deck.firstPage ?? 1) + deck.segments.slice(0, index).filter(item => !item.skip).length;
+	return { page: row.skip ? undefined : page, footer: deck.footer };
+}
+
+/** 그림의 비교와 화면용 식별자에 같은 원문을 쓴다. */
 export function reviewPicture(deck: Deck, index: number): string | null {
 	const segment = deck.segments[index];
 	if (!segment) return null;
-	const numbered = read(deck, 'pageFrame') && Reflect.get(segment, 'pageFrame') !== false;
 	return canonical({
-		id: segment.id, page: numbered ? index + 1 : undefined, elapsed: elapsedBefore(deck, index),
+		id: segment.id, ...frameOf(deck, index), elapsed: elapsedBefore(deck, index),
 		settings: Object.fromEntries(DRAWN.map((key) => [key, read(deck, key)])),
 		content: Object.fromEntries(visible.map((key) => [key, field(segment, key)]))
 	});

@@ -16,6 +16,7 @@ export function themeInspection() {
 	/** of 는 잰 그림이다. 다른 그림을 보고 있으면 앞 값을 지금 값처럼 보이지 않는다 */
 	let reading = $state.raw<{ of: string; value: Inspection }>();
 	let failed = $state(false);
+	let initial: number | undefined;
 	let chosen: { at: number; name: string; text: string } | null = null;
 	let ask: ((pick: Pick | null) => void) | undefined;
 	/** 마지막으로 물은 것. 답을 받지 못하면 그대로 다시 묻는다 */
@@ -78,7 +79,8 @@ export function themeInspection() {
 		});
 		observer.observe(frame);
 		addEventListener('message', receive);
-		send(chosen && { at: chosen.at });
+		send(initial === undefined ? chosen && { at: chosen.at } : { at: initial });
+		initial = undefined;
 		return () => {
 			observer.disconnect();
 			clearTimeout(resized);
@@ -91,6 +93,7 @@ export function themeInspection() {
 	return {
 		of: (key: string) => reading?.of === key ? reading.value : undefined,
 		get failed() { return failed; },
+		select(at?: number) { initial = at; chosen = null; reading = undefined; },
 		connect,
 		/** 요소를 고른다. null 이면 고른 것을 거두고 안내선만 다시 잰다 */
 		pick(at: Pick | null) { ask?.(at); },

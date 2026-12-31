@@ -317,11 +317,11 @@ export function cssForStyle(css: string): string | UnsafeStyle {
 
 // ---------- HTML ----------
 
-/** 구운 HTML. 셸과 장면의 CSS, ph-data, 실행 코드 전체를 담은 모듈 스크립트 하나다. ph-data 와 실행 코드는 가린 글을, CSS 는 </style 이 없다고 확인한 글을 그대로 받는다 */
-export function htmlDocument(parts: { style: string; phData: string; script: string; theme?: { tokens: Record<string, string>; fontNotices: string[] } }): string {
+/** 구운 HTML. 셸과 장면의 CSS, ph-data, 실행 코드 전체를 담은 모듈 스크립트 하나다. ph-data 와 실행 코드는 가린 글을, CSS 는 </style 이 없다고 확인한 글을 그대로 받는다. lang 은 덱의 글의 언어다 */
+export function htmlDocument(parts: { lang?: 'ko' | 'en'; style: string; phData: string; script: string; theme?: { tokens: Record<string, string>; fontNotices: string[] } }): string {
 	return [
 		'<!doctype html>',
-		'<html lang="ko">',
+		`<html lang="${parts.lang ?? 'ko'}">`,
 		'<head>',
 		'<meta charset="utf-8">',
 		'<meta name="viewport" content="width=device-width, initial-scale=1">',

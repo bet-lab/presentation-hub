@@ -1,3 +1,4 @@
+import { runQuery } from './run-query.client.ts';
 /** 쓰기 가능한 발표자 문서에서만 전용 요청 API를 연다. 두 창 사이에는 원래의 자리 이동만 보낸다. */
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import { readPresenterInput } from './input.wire.ts';
@@ -16,6 +17,7 @@ export type { NoteAccepted, NoteDraft, NoteRequest, NoteTarget } from './note-ag
 export type NotePanelApi = {
 	box: HTMLElement;
 	path?: string;
+	firstPage?: number;
 	fields?(segment: number): Record<string, string> | undefined;
 	hasStop?(segmentId: string, progress: number): boolean;
 	current(): { segment: number; beat: number; segmentId?: string; progress?: number; notes: string; beatNotes: string; title: string; tag?: string };
@@ -122,6 +124,7 @@ function reloadPair(win: Window, at: number): boolean {
 			[...audience.document.querySelectorAll('textarea')].some((area) => area.getClientRects().length)) return false;
 		stage.searchParams.delete('copy');
 		state.set('at', String(at));
+		if (here.searchParams.has('run')) state.set('shown', '1');
 		stage.hash = state.toString();
 		audience.history.replaceState(audience.history.state, '', stage.href);
 		audience.location.reload();
@@ -138,7 +141,8 @@ export function connectNoteAgent(
 	win: Window, deck: PresenterDeck, store: PresenterStore, view: AgentView, mount: (api: NotePanelApi) => () => void
 ) {
 	const { notes } = view;
-	const path = store.path + '/note-requests';
+	const query = runQuery(new URL(win.location.href));
+	const path = store.path + '/note-requests' + query;
 	const lifetime = new AbortController();
 	const { signal } = lifetime;
 	const listeners = new Set<() => void>();
@@ -336,7 +340,7 @@ export function connectNoteAgent(
 			return;
 		}
 		try {
-			const response = await win.fetch(win.location.pathname, {
+			const response = await win.fetch(win.location.pathname + query, {
 				...options, method: 'HEAD', signal: AbortSignal.any([signal, AbortSignal.timeout(5000)])
 			});
 			const version = response.ok && readPresenterInput(response.headers, !store.workspace);
@@ -348,7 +352,7 @@ export function connectNoteAgent(
 	}
 
 	const api: NotePanelApi = {
-		box: notes.element, path: store.path, fields: segment => fields[segment],
+		box: notes.element, path: store.path, firstPage: deck.stops[0]?.page?.value ?? 1, fields: segment => fields[segment],
 		hasStop: (id, progress) => deck.stops.some(stop => stop.anchor?.id === id && stop.anchor.progress === progress),
 		/** 현재 발표 위치와 실제로 편집 가능한 노트를 같은 판에서 읽는다. */
 		current() {

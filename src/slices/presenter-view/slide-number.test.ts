@@ -7,6 +7,21 @@ import { openView } from './view-harness.client.ts';
 const status = '.ph-presenter-status';
 
 describe('번호로 가기', () => {
+	it('표시 번호의 첫 숫자만 입력해도 다음 숫자를 이어 받으며 진행률은 순번이다', () => {
+		const v = openView({}, 11);
+		v.state({ at: 0 });
+		v.key('Digit1');
+		v.key('Enter');
+		expect(v.sent).toEqual([]);
+		v.key('Digit1');
+		v.key('Digit2');
+		expect(v.text(status)).toContain('12번 슬라이드로');
+		v.key('Enter');
+		expect(v.sent).toEqual([['goto', 3]]);
+		v.state({ at: 3 });
+		expect(v.q('[aria-label="슬라이드 3장 가운데 2번째"]')).toBeTruthy();
+	});
+
 	it('숫자를 누르는 동안 갈 곳을 알리고, Enter 를 누르면 그 슬라이드의 도착 화면으로 간다', () => {
 		const v = openView();
 		v.state({ at: 0 });

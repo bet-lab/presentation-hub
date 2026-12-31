@@ -17,6 +17,8 @@
 	import { currentDeck, placeOf, placesIn, type DeckChoice } from './segment-send.client.ts';
 	import SourceDecks from './SourceDecks.svelte';
 	import SourceSlides from './SourceSlides.svelte';
+	import { themedShot } from './take-view.client.ts';
+	import ThemedSlides from './ThemedSlides.svelte';
 
 	let { view, actions, save, toSlide }: EditorPart & {
 		save: DeckSaveState;
@@ -154,6 +156,12 @@
 				</div>
 			{/if}
 			{#if deck && picked.length && now.sections}<p class="wrap-anywhere">{copiedSections(now, deck.segments.filter((row) => picked.includes(row.id)))}</p>{/if}
+			{#if deck && picked.length}
+				<ThemedSlides theme={now.theme} language={now.language} workspace={view.workspace} slides={deck.segments.filter(({ id }) => picked.includes(id)).map((segment) => ({
+					key: segment.id, theme: deck.theme, language: deck.language, canvas: deck.canvas,
+					shot: (theme, lang) => themedShot({ deck, generation: view.generation, stored: { deck }, workspace: view.workspace }, segment, theme, lang)
+				}))} />
+			{/if}
 			{#if blocked}<p class="text-warning" data-import-blocked>{blocked}</p>{/if}
 			<div class="flex flex-wrap items-center gap-2">
 				<Select.Root type="single" bind:value={place}>

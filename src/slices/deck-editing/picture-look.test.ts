@@ -1,7 +1,7 @@
 /** 그림의 이름이 보이는 것이 달라질 때만 바뀌고, 서버가 그 이름의 그림만 그리는지 본다. */
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson } from './format.wire.ts';
-import { lookName, openLook, pictureDeck, pictureUrl, readPictureWant, shownTake, type PictureWant } from './picture-look.client.ts';
+import { documentLanguage, lookName, openLook, pictureDeck, pictureUrl, readPictureWant, shownTake, type PictureWant } from './picture-look.client.ts';
 import { useTakes } from './takes.client.ts';
 
 const generation = { id: 'a'.repeat(16) };
@@ -31,6 +31,12 @@ describe('구간의 이름', () => {
 		// 이 구간에서 쪽 번호를 껐으면 차례가 바뀌어도 같은 그림이다
 		const plain = { pageFrame: false, part: undefined } as const;
 		expect(look(plain, { pageFrame: true }, 1)).toBe(look(plain, { pageFrame: true }, 0));
+	});
+
+	it('문서의 언어가 달라지는 영어 덱만 이름이 다르다', () => {
+		expect(look({}, { language: 'ko' })).toBe(look());
+		expect(look({}, { language: 'mixed' })).toBe(look());
+		expect(look({}, { language: 'en' })).not.toBe(look());
 	});
 
 	it('열쇠의 차례만 다른 덱은 같은 이름이다', () => {
@@ -102,6 +108,27 @@ describe('버전의 이름과 그릴 덱', () => {
 		expect(JSON.stringify(used)).not.toMatch(/takes|앞/);
 	});
 
+	it('다른 테마로 청하면 저장된 모습을 확인한 뒤 테마만 바꾸고, 앞 테마의 글꼴을 가리킬 수 있는 덱 전체 글자는 뺀다', () => {
+		const typed: DeckJson = { ...deck, type: { scale: 1.2 } };
+		const wanted = { ...want('own', 1, undefined, typed), theme: 'other' };
+		expect(readPictureWant(new URL('http://hub' + pictureUrl({ id: 'demo' }, wanted)).searchParams)).toEqual(wanted);
+		const drawn = pictureDeck({ deck: typed, generation }, wanted, sceneOf);
+		expect(drawn).toMatchObject({ stop: 1, deck: { theme: 'other', segments: [{ id: 'own', props: { title: '지금' } }] } });
+		expect(drawn).not.toHaveProperty('deck.type');
+		expect(pictureDeck({ deck: typed, generation }, { ...wanted, theme: typed.theme }, sceneOf)).toMatchObject({ deck: { type: { scale: 1.2 } } });
+		expect(pictureDeck({ deck: typed, generation }, { ...wanted, look: 'f'.repeat(16) }, sceneOf)).toBe('changed');
+	});
+
+	it('받는 덱의 문서 언어로 청하면 원본 덱의 언어를 그것으로 바꾸고, 모습은 저장된 덱의 언어로 확인한다', () => {
+		const english: DeckJson = { ...deck, language: 'en' };
+		const wanted = { ...want('own', 1, undefined, english), theme: 'other', lang: 'ko' as const };
+		expect(readPictureWant(new URL('http://hub' + pictureUrl({ id: 'demo' }, wanted)).searchParams)).toEqual(wanted);
+		expect(pictureDeck({ deck: english, generation }, wanted, sceneOf)).toMatchObject({ deck: { theme: 'other', language: 'ko' } });
+		expect(pictureDeck({ deck: english, generation }, want('own', 1, undefined, english), sceneOf)).toMatchObject({ deck: { language: 'en' } });
+		const languages: DeckJson['language'][] = ['ko', 'en', 'mixed', undefined];
+		expect(languages.map(documentLanguage)).toEqual(['ko', 'en', 'ko', 'ko']);
+	});
+
 	it('이어진 구간은 앞의 것과 함께, 쪽 번호를 그리는 구간은 앞의 모두와 함께 둔다', () => {
 		const three = pictureDeck({ deck, generation }, want('three', 1), sceneOf);
 		expect(three).toMatchObject({ stop: 7, deck: { segments: [{ id: 'one' }, { id: 'two' }, { id: 'three' }] } });
@@ -140,7 +167,7 @@ describe('그림 주소', () => {
 		const good = `segment=a&beat=0&look=${look}`;
 		expect(readPictureWant(new URLSearchParams(good))).not.toBeNull();
 		for (const bad of [
-			'', 'segment=a&beat=0', `beat=0&look=${look}`, `segment=a&look=${look}`, good + '&segment=b', good + '&take=a&take=b', good + '&at=a&at=b',
+			'', 'segment=a&beat=0', `beat=0&look=${look}`, `segment=a&look=${look}`, good + '&segment=b', good + '&take=a&take=b', good + '&at=a&at=b', good + '&lang=ko&lang=en', good + '&lang=mixed',
 			good.replace('beat=0', 'beat=-1'), good.replace('beat=0', 'beat=01'), good.replace('beat=0', 'beat=1.5'), good.replace(look, 'x')
 		]) expect(readPictureWant(new URLSearchParams(bad)), bad).toBeNull();
 	});

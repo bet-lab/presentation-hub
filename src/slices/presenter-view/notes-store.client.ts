@@ -1,3 +1,4 @@
+import { runQuery } from './run-query.client.ts';
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import { NoteSource } from './boot.values.ts';
 import { readPresenterInput, type DeckInput } from './input.wire.ts';
@@ -44,12 +45,14 @@ const failed = '저장을 확인하지 못했습니다. 연결을 확인하고 �
 const deckPath = /^(?:\/w\/[a-z0-9]+(?:-[a-z0-9]+)*)?\/decks\/([a-z0-9]+(?:-[a-z0-9]+)*)\/presenter$/;
 
 /** 같은 출처에서 연 최상위 덱의 저장 주소와 해당 작업 공간에만 쓰는 노트 저장소다. */
-export type PresenterStore = NoteStore & { readonly path: string; readonly id: string; readonly workspace: string };
+export type PresenterStore = NoteStore & { readonly path: string; readonly id: string; readonly workspace: string; readonly runStops?: readonly StopNotes[] };
 
 /** 원문은 저장 API에서만 받는다. 구운 문서와 최종본, 다른 사본의 카드를 여는 문서에는 연결하지 않는다. */
 export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | undefined {
 	const source = deck.source;
 	const page = new URL(win.location.href);
+	const run = page.searchParams.get('run');
+	const runStops = run ? deck.stops : undefined;
 	const card = new URL(deck.frame.href);
 	const id = deckPath.exec(page.pathname)?.[1];
 	const base = page.pathname.slice(0, -'/presenter'.length);
@@ -132,7 +135,7 @@ export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | un
 		const verifying = savedTag;
 		const readingSession = session();
 		try {
-			const response = await win.fetch(page.pathname, {
+			const response = await win.fetch(page.pathname + runQuery(page), {
 				method: 'HEAD', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000)
 			});
 			if (!response.ok || verifying !== savedTag) return;
@@ -146,7 +149,7 @@ export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | un
 	};
 
 	return {
-		path, id, workspace,
+		path, id, workspace, runStops,
 		start(ready) {
 			available = ready;
 			const abort = new AbortController();
@@ -172,6 +175,7 @@ export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | un
 					}
 					if (response.headers.get('x-deck-writable') === '1' && !response.headers.has('x-deck-held') && current === tag) {
 						events?.close();
+						if (copy && run && page.searchParams.has('order')) win.history.replaceState(win.history.state, '', withoutCopy());
 						writable = true;
 						ready(true);
 					}
@@ -216,7 +220,7 @@ export function noteStore(win: Window, deck: PresenterDeck): PresenterStore | un
 				if (!original.ok) return failed;
 				if (original.headers.get('etag') !== tag) return refuse();
 				if (original.headers.get('x-deck-writable') !== '1' || original.headers.has('x-deck-held')) return '지금은 덱을 저장할 수 없습니다. 쓰기 권한을 확인하세요.';
-				const file = readNoteFile(await original.json(), id);
+				const file = readNoteFile(await original.json(), id, runStops);
 				const next = file && changeNotes(file, target, change);
 				if (!file || !next) return refuse();
 				if (guard && !guard.begin(file)) return '표시나 원문이 바뀌었거나 저장 기록을 남길 수 없습니다.';

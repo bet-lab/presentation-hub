@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { deckBoot, flush, start, themeRoot, type Harness } from './deck-player-harness.client.ts';
+import { PLAN, deckBoot, flush, start, themeRoot, type Harness } from './deck-player-harness.client.ts';
 import { TYPING_MS } from './slide-number.client.ts';
 
 // 발표 화면에서 숫자를 누르고 Enter 를 누르면 그 번호의 슬라이드로 간다. 정지 자리 0·1 은 1번, 2 는 2번 슬라이드다.
@@ -55,4 +55,14 @@ describe('발표 화면에서 번호로 가기', () => {
 		await press('Digit2', 'ArrowRight', 'Enter');
 		expect(at(h)).toBe(1);
 	});
+});
+
+it('쪽 틀을 숨겨도 표시 번호로 첫 멈춤점을 찾는다', async () => {
+	const h = start({ boot: deckBoot('present'), expandDeck: () => ({ ...PLAN, firstPage: 11 }) });
+	h.begin(0);
+	await flush();
+	await press('Digit2', 'Enter');
+	expect(at(h)).toBe(0);
+	await press('Digit1', 'Digit2', 'Enter');
+	expect(at(h)).toBe(2);
 });

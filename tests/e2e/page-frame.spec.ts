@@ -359,12 +359,61 @@ test.describe('구간의 순서와 긴 출처 줄', () => {
 		cleanup = content.cleanup;
 		await mkdir(join(content.root, 'decks', 'shuffled'), { recursive: true });
 		await writeFile(join(content.root, 'decks', 'shuffled', 'deck.json'), `${JSON.stringify(SHUFFLED, null, 2)}\n`);
+		const footer = {
+			...SHUFFLED, id: 'footer', firstPage: 11, footer: { text: '겨울 강의', date: '12월 31일' },
+			segments: [SHUFFLED.segments[2], { ...SHUFFLED.segments[0], skip: true }, SHUFFLED.segments[3], { ...SHUFFLED.segments[1], source: '책' }]
+		};
+		await mkdir(join(content.root, 'decks', 'footer'), { recursive: true });
+		await writeFile(join(content.root, 'decks', 'footer', 'deck.json'), JSON.stringify(footer));
 		hub = await startHub({ content: content.root });
 	});
 
 	test.afterAll(async () => {
 		await hub?.close();
 		await cleanup?.();
+	});
+
+	test('표시 번호로 두 창에서 이동하고, 긴 바닥글과 출처는 번호 자리를 남긴다', async ({ page }) => {
+		await open(page, 0, hub.url, 'footer');
+		const live = page.locator('.ph-stage:not([inert])');
+		await expect(live.locator('.ph-page-frame')).toHaveCount(0);
+		const [view] = await Promise.all([page.waitForEvent('popup'), page.keyboard.press('p')]);
+		try {
+			await expect(view.locator('main.ph-presenter')).toHaveAttribute('data-link', 'linked', { timeout: 30_000 });
+			await view.keyboard.type('12');
+			await view.keyboard.press('Enter');
+			await expect(live.locator('.ph-page-number')).toHaveText('12');
+			await expect(view.locator('.ph-presenter-place-now')).toHaveText('2');
+			await expect(live.locator('.ph-page-footer')).toHaveText('겨울 강의 · 12월 31일');
+			await expect(live.locator('.ph-page-source')).toHaveText(LONG);
+			const [line, source, number] = await Promise.all(['footer', 'source', 'number'].map((name) =>
+				live.locator('.ph-page-' + name).evaluate((el) => {
+					const range = document.createRange();
+					range.selectNodeContents(el);
+					return range.getBoundingClientRect().toJSON();
+				})));
+			expect(line.bottom).toBeLessThanOrEqual(source.top + 1);
+			expect(Math.max(line.right, source.right)).toBeLessThan(number.left);
+			await page.keyboard.type('13');
+			await page.keyboard.press('Enter');
+			await expect(live.locator('.ph-page-number')).toHaveText('13');
+			const [short, credit, last] = await Promise.all(['footer', 'source', 'number'].map((name) =>
+				live.locator('.ph-page-' + name).evaluate((el) => {
+					const range = document.createRange();
+					range.selectNodeContents(el);
+					return range.getBoundingClientRect().toJSON();
+				})));
+			expect(credit.y).toBeCloseTo(short.y, 0);
+			expect(credit.left).toBeCloseTo(source.left, 0);
+			expect(credit.bottom).toBeCloseTo(source.bottom, 0);
+			expect(short.left - credit.right).toBeGreaterThanOrEqual(24 * (await live.evaluate(el => el.getBoundingClientRect().width)) / 1280);
+			expect(last.left).toBeCloseTo(number.left, 0);
+			await page.keyboard.type('11');
+			await press(page, 'Enter', 0);
+			await expect(live.locator('.ph-page-frame')).toHaveCount(0);
+		} finally {
+			await view.close();
+		}
 	});
 
 	test('구간의 순서를 바꾸면 쪽 번호가 따라 바뀌고, 쪽 틀을 끈 구간도 번호를 차지한다', async ({ page }) => {

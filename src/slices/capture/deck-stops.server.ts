@@ -17,7 +17,7 @@ export type DeckStopsInputJson = {
 	documents: { document: string; indices: number[]; settled: number | null }[];
 };
 
-const missingInPage = (): MissingJson[] => {
+export const missingInPage = (): MissingJson[] => {
 	const deck: { missing(): readonly MissingJson[] } = Reflect.get(window, '__deck');
 	return deck.missing().map(({ segment, item, font }) => ({ segment, item, font }));
 };
@@ -59,7 +59,7 @@ export async function captureDeckStops(
 					takeStops(page, urls[document] ?? '', { stops: o.stops, indices }, async (at) => {
 						const unmigrated = await page.evaluate(unmigratedInPage);
 						if (unmigrated !== null) {
-							drawn.push({ at, ok: true, findings: [], missing: [], unmigrated });
+							drawn.push({ at, ok: true, findings: [], missing: [], unmigrated: unmigrated.text });
 							return;
 						}
 						const findings = await page.evaluate(ports.inspect, { ...o.canvas, quote: true });

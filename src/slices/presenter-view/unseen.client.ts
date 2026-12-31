@@ -1,4 +1,5 @@
 import type { PresenterDeck, StopNotes } from './boot.model.ts';
+import { slideNumber } from './parts.client.ts';
 
 // 청중 화면에 그림이 나오지 않은 자리를 발표자에게 알리는 글. 무엇이 일어났는지와 다음에 누를 것을 한 줄로 적는다.
 
@@ -7,14 +8,14 @@ export type UnseenState = { at: number; failed: boolean; next: number | null; bl
 
 /** 자리의 이름과 거기에 붙일 조사. 한 슬라이드의 멈춤점이면 그 안의 몇째 장면인지까지 적는다 */
 const named = (stop: StopNotes, object: boolean): string => {
-	const slide = `${stop.segment.value + 1}번 슬라이드`;
+	const slide = `${slideNumber(stop)}번 슬라이드`;
 	if (stop.beat.value === 0) return `${slide}${object ? '를' : '로'}`;
 	return `${slide}의 ${stop.beat.value + 1}번째 장면${object ? '을' : '으로'}`;
 };
 
 export function unreadText({ stops }: Pick<PresenterDeck, 'stops'>, seen: number): string {
 	const stop = stops[seen];
-	return stop ? `${stop.segment.value + 1}번 슬라이드의 그림이나 영상을 불러오지 못했습니다. 청중에게는 빈자리로 보입니다.` : '';
+	return stop ? `${slideNumber(stop)}번 슬라이드의 그림이나 영상을 불러오지 못했습니다. 청중에게는 빈자리로 보입니다.` : '';
 }
 
 /** seen 은 청중이 보는 자리다. 덱 밖의 자리면 빈 글이다 */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
-import { addSlides, deckOfSlides, openTarget, removeSlides, restoreDecks } from './slide-change.client.ts';
+import { addSlides, deckOfSlides, openTarget, removeSlides, restoreDecks, sharedLanguage } from './slide-change.client.ts';
 import { slidesOf, type Slide } from './slide-find.client.ts';
 import { slideList } from './slide-list.client.ts';
 
@@ -161,6 +161,16 @@ describe('새 덱의 내용', () => {
 		const tie = await deckOfSlides(pick(all, 'one/a', 'two/y'), never, server.space);
 		expect(tie).toMatchObject({ ok: true, deck: { theme: 'default' } });
 		expect(server.sent).toEqual([]);
+	});
+
+	it('원본 덱이 모두 언어를 적었을 때만 언어를 채우고, 서로 다르면 혼합이다', () => {
+		const decks = [
+			deckOf('ko', [row('a'), row('b')], { language: 'ko' }), deckOf('en', [row('a')], { language: 'en' }),
+			deckOf('both', [row('a')], { language: 'mixed' }), deckOf('none', [row('a')])
+		];
+		const shared = (...keys: string[]) => sharedLanguage(pick(decks, ...keys));
+		expect([shared('ko/a', 'ko/b'), shared('en/a'), shared('ko/a', 'en/a'), shared('ko/a', 'both/a')]).toEqual(['ko', 'en', 'mixed', 'mixed']);
+		expect([shared('none/a'), shared('ko/a', 'none/a'), shared('none/a', 'en/a')]).toEqual([undefined, undefined, undefined]);
 	});
 });
 

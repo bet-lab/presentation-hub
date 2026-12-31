@@ -6,9 +6,10 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { DeckOfSlides } from '../../../../slices/deck-catalog/index.ts';
-	import { createDeckFile, deckIdIssue, SlideList } from '../../../../slices/deck-editing/index.ts';
+	import { createDeckFile, deckIdIssue, provideThemeLanguages, SlideList } from '../../../../slices/deck-editing/index.ts';
 	import { createSlideView } from '../../../../slices/hub-shell/index.ts';
 	import { openEvents } from '../../../../slices/references/index.ts';
+	import { themeLanguages } from '../../../../slices/themes/index.ts';
 	import { UnusedScenes } from '../../../../slices/scene-catalog/index.ts';
 
 	/** 새 덱 만들기는 화면을 떠나도 잇는다. 서버가 후보를 검사하는 시간까지 기다린다. */
@@ -16,6 +17,7 @@
 	const view = createSlideView((search, options) => goto(resolve(`/(hub)/(live)/slides${search}`), options));
 	/** 위의 화면이 모든 덱을 보이는 중이다. 덱에 없는 슬라이드는 그때만 보인다. */
 	let whole = $state(false);
+	provideThemeLanguages(themeLanguages);
 </script>
 
 <svelte:head>
@@ -33,6 +35,7 @@
 		Dialog: DeckOfSlides,
 		themesUrl: resolve('/api/themes'),
 		ports: {
+			languages: themeLanguages,
 			deckIdIssue,
 			createDeckFile: (input) => createDeckFile({ ...input, signal: AbortSignal.timeout(CHECK_MS) }),
 			openEditor: (id) => goto(resolve('/(hub)/(live)/decks/[id]/edit', { id })),

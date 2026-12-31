@@ -14,9 +14,11 @@ import type { SessionToken, WindowId } from './session.values.ts';
 
 /** 배치나 정지 자리는 바뀌어도 같은 발표다. 저장본의 입장 조건은 입장 뒤의 주소와 같은 짝이다. */
 export function seekKey({ pathname, searchParams }: URL): string {
+	const run = searchParams.get('run');
+	const suffix = run ? '&' + new URLSearchParams({ run, order: searchParams.get('order') ?? '' }) : '';
 	const copy = searchParams.get('copy');
-	if (copy !== null) return pathname + '?copy=' + encodeURIComponent(copy);
-	return searchParams.has('saved') || searchParams.get('source') === 'saved' ? pathname + '?source=saved' : pathname;
+	if (copy !== null) return pathname + '?copy=' + encodeURIComponent(copy) + suffix;
+	return searchParams.has('saved') || searchParams.get('source') === 'saved' ? pathname + '?source=saved' + suffix : pathname + suffix;
 }
 
 /** 짝을 잃고 이만큼 지나면 찾기 시작한다(ms). 다시 불러오는 발표 화면은 이 안에 제 토큰으로 돌아온다 */

@@ -280,3 +280,23 @@ it.each([version(original, screen, second), version(written, screen, second, fir
 		v.stop();
 	}
 );
+
+it('발표 구성에서 순번이 바뀐 원본의 멈춤점만 고치고 순번과 id가 맞지 않으면 거절한다', () => {
+	const deck = readPresenterBoot(JSON.stringify({
+		mode: 'presenter', title: '제목', canvas: { w: 1280, h: 720 }, tag: original, screen,
+		stops: [
+			{ segment: 0, beat: 0, notes: '다른 장', beatNotes: null, anchor: { id: 'other', progress: 0 } },
+			{ segment: 1, beat: 0, notes: '본문', beatNotes: null, anchor: { id: 'opening', progress: 0 } },
+			{ segment: 1, beat: 1, notes: '본문', beatNotes: '멈춤점', anchor: { id: 'opening', progress: 0.7 } }
+		], frame: path + '/card?run=short&input=' + first
+	}), window.location.href);
+	if (!(deck instanceof PresenterDeck)) throw new Error('발표 구성');
+	const plain = readNoteFile(file, 'one');
+	const run = readNoteFile(file, 'one', deck.stops);
+	if (!run || !plain) throw new Error('원문');
+	const change = { beatNotes: '수정' };
+	expect(changeNotes(plain, deck.stops[2], change)).toBeNull();
+	const next = changeNotes(run, deck.stops[2], change);
+	expect(next?.segments).toEqual([{ ...active, beats: [{ ...active.beats[0], notes: '수정' }, { at: 1 }] }, file.segments[1]]);
+	expect(JSON.stringify(run)).toEqual(JSON.stringify(file));
+});

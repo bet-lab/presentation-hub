@@ -38,7 +38,7 @@ import {
 	type SegmentFrame,
 	type WrittenMove
 } from './plan.model.ts';
-import { Millis, PageNumber, Position } from './progress.values.ts';
+import { Millis, type PageNumber, Position } from './progress.values.ts';
 import { EaseName, TransitionName } from './segment.values.ts';
 
 /** 장면 메타에 없는 장면의 멈춤점 이동 시간(설계 6.3절의 예) */
@@ -82,12 +82,15 @@ const beatDurOf = (scene: SceneLookup): Millis => {
  * 그 자리 구간의 쪽 틀. 덱이 쪽 틀을 켰고 구간이 끄지 않았을 때만 있다. 쪽 번호는 구간 차례라, 앞 구간이 쪽 틀을 껐어도
  * 건너뛰어 세지 않는다(구간 하나를 꺼도 뒤 구간의 번호가 바뀌지 않는다)
  */
-const pageFrameOf = (deck: DeckFrame, segment: SegmentFrame, at: Position): PageFrame | NoPageFrame => {
+const pageFrameOf = (deck: DeckFrame, segment: SegmentFrame, page: PageNumber): PageFrame | NoPageFrame => {
 	if (deck instanceof FrameOff) return new NoPageFrame();
 	if (deck instanceof FrameOn) {
 		if (segment instanceof HidesFrame) return new NoPageFrame();
-		if (segment instanceof SourceOnly) return new PageFrame(new Unset(), segment.source);
-		if (segment instanceof FollowsDeckFrame) return new PageFrame(PageNumber.of(at), segment.source);
+		if (segment instanceof SourceOnly) {
+			if (segment.source instanceof Unset && deck.footer instanceof Unset) return new NoPageFrame();
+			return new PageFrame(new Unset(), segment.source, deck.footer);
+		}
+		if (segment instanceof FollowsDeckFrame) return new PageFrame(page, segment.source, deck.footer);
 		const unreachable: never = segment;
 		return unreachable;
 	}
@@ -105,7 +108,7 @@ export function expandDeck(deck: Deck, scenes: SceneMetas): Timeline {
 		const body = bodyOf(segment);
 		const scene = scenes.find(body.scene);
 		const enter = plannedEnter(body.enter);
-		const pageFrame = pageFrameOf(deck.frame, body.frame, at);
+		const pageFrame = pageFrameOf(deck.frame, body.frame, deck.firstPage.at(at));
 		const part = segment instanceof PartSegment ? segment.part.text : null;
 		let total = (part === null ? undefined : partElapsed.get(part)) ?? Millis.zero();
 		stops.push(new Stop(at, body.range.start, total, enter.move, new Unset(), pageFrame));

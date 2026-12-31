@@ -91,7 +91,7 @@ export type DeckJson = {
 	canvas: { w: 1280; h: 720 | 800 };
 	theme: string;
 	derivedFrom?: string;
-	/** 쪽 틀. true 면 구간마다 쪽 번호(구간 차례)와 출처 줄을 그린다. 적지 않으면 그리지 않는다 */
+	/** 쪽 틀. true 면 구간마다 쪽 번호와 출처, 공통 바닥글을 그린다. 적지 않으면 그리지 않는다 */
 	pageFrame?: boolean;
 	type?: DeckTypeJson;
 	language?: 'ko' | 'en' | 'mixed';

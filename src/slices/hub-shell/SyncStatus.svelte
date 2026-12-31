@@ -3,7 +3,9 @@
 	import { resolve } from '$app/paths';
 	import { Tabs } from 'bits-ui';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
+	import CircleQuestionMarkIcon from '@lucide/svelte/icons/circle-question-mark';
 	import ClockIcon from '@lucide/svelte/icons/clock';
+	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
@@ -213,8 +215,10 @@
 			<Button bind:ref={syncTrigger} variant="outline"
 				class="touch-target shrink-0 max-[359px]:px-1.5 {!readFailed && warning ? 'border-warning/30 bg-warning/5 text-warning hover:text-warning' : ''}"
 				aria-label={`${header}, 동기화 상태`} aria-haspopup="dialog" onclick={(event) => show('sync', event)}>
-				{#if warning && !readFailed}<TriangleAlertIcon aria-hidden="true" />
-				{:else if readFailed || sync.pending || running || !report}<ClockIcon aria-hidden="true" />
+				{#if readFailed || sync.pending === null}<CircleQuestionMarkIcon aria-hidden="true" />
+				{:else if warning}<TriangleAlertIcon aria-hidden="true" />
+				{:else if running}<LoaderCircleIcon class="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+				{:else if sync.pending || !report}<ClockIcon aria-hidden="true" />
 				{:else}<CircleCheckIcon aria-hidden="true" />{/if}
 				<!-- 360px보다 좁으면 경로와 겹친다. 이름은 aria-label에 있고 아이콘의 색과 모양으로 멈춤을 가린다 -->
 				<span class="max-[359px]:sr-only">{header}</span>
@@ -233,6 +237,7 @@
 			<p>이 기기에 저장한 변경 중 아직 원격에 보내지 않은 내용이 있습니다.</p>
 		{/if}
 		{#if checks}
+			{#if checks.decks.length}<p>원격에서 받은 변경이 덱 검사를 통과하지 못했습니다.</p>{/if}
 			<ul class="divide-y rounded-md border px-3">
 				{#each checks.decks as issue (issue.deck)}
 					<li class="space-y-1 py-2">
@@ -282,7 +287,7 @@
 		onOpenAutoFocus={(event) => { event.preventDefault(); title?.focus(); }}
 		onCloseAutoFocus={restoreFocus}>
 		<Dialog.Header>
-			<Dialog.Title bind:ref={title} tabindex={-1} class="focus-visible:outline-ring">{name}</Dialog.Title>
+			<Dialog.Title bind:ref={title} tabindex={-1} class="outline-none">{name}</Dialog.Title>
 			<Dialog.Description class={sync ? 'sr-only' : ''}>{sync ? cleanup ? '원격 동기화 상태와 이 기기의 정리 기록을 확인합니다.' : '원격 동기화 상태를 확인합니다.' : CLEANUP}</Dialog.Description>
 		</Dialog.Header>
 

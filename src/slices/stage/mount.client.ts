@@ -34,6 +34,9 @@ export function mountSceneModule(
 	return module.mount(root, input);
 }
 
+/** 앱의 주석 도구가 켜진 동안 html 에 붙는 이름. 도구 자신의 속성은 허브에서만 읽고, 구운 파일에도 드는 코드와 CSS 는 이 이름만 본다 */
+export const ANNOTATING = 'data-ph-annotating';
+
 /** 무대를 놓는 창의 크기와 기기 픽셀 비율. 실제 Window 가 그대로 들어간다. zoom 은 발표 화면이 확대한 영역이고, 없으면 캔버스 전체를 맞춘다 */
 export type ViewSource = {
 	readonly innerWidth: number; readonly innerHeight: number; readonly devicePixelRatio: number;

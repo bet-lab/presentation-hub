@@ -47,12 +47,13 @@ export type EditJson =
 	| { kind: 'setEnters'; items: { id: string; enter: TransitionJson | null }[] }
 	| { kind: 'setNotes'; id: string; notes: string | null }
 	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
+	| { kind: 'setLinks'; id: string; links: NonNullable<SegmentJson['links']> }
 	| { kind: 'setAdjust'; id: string; adjust: AdjustJson[] | null }
 	/** 요소마다의 값을 차례로 적는다. values가 null이면 그 요소의 값을 지운다 */
 	| { kind: 'spreadAdjust'; id: string; ids: string[]; items: { place: AdjustPlace; values: AdjustValues | null }[] }
 	| { kind: 'setCanvas'; canvas: DeckJson['canvas']; redraw: string[] }
 	| { kind: 'setFit'; keep: string[]; redraw: string[] }
-	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null }
+	| { kind: 'setDeck'; runs?: DeckJson['runs'] | null; title?: string; theme?: string; pageFrame?: boolean | null; footer?: DeckJson['footer'] | null; firstPage?: number | null; type?: DeckTypeJson | null; language?: DeckJson['language'] | null }
 	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
 	| { kind: 'restoreDeck'; deck: DeckJson }
 	| { kind: 'restoreSegment'; deck: DeckJson; id: string }

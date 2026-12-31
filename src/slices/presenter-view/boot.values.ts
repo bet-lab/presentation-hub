@@ -34,6 +34,16 @@ export class CanvasShape {
 
 const wholeNumber = (raw: unknown): raw is number => typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0;
 
+/** 쪽 틀을 숨긴 장에도 번호로 갈 수 있게 발표 순번과 따로 둔다. */
+export class DisplayPage {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: unknown): DisplayPage | InvalidValue {
+		return wholeNumber(raw) && raw > 0 ? new DisplayPage(raw) : new InvalidValue();
+	}
+}
+
 /** 구간 번호(0부터) */
 export class SegmentIndex {
 	declare private readonly nominal: void;

@@ -222,10 +222,10 @@ test('크기가 다른 두 창에서 고른 영역이 같고, 가림이 그 위�
 
 	await drag(presenter, at(0.25, 0.35), at(0.5, 0.6));
 	await expect.poll(async () => (await boxOf(frame)).x).toBeGreaterThan(first.x + layer.width * 0.2);
-	await page.waitForTimeout(150);
-	await shown();
+	// 청중 화면이 새 영역과 크기를 발표자 창에 알릴 때까지 기다린다
+	await expect(shown).toPass(TIME);
 	await page.setViewportSize({ width: 1600, height: 700 });
-	await shown();
+	await expect(shown).toPass(TIME);
 
 	const kept = await boxOf(frame);
 	const before = await placed(page);
@@ -333,7 +333,7 @@ test('휴대폰에서는 단추로 고르고 쓸어서 옮긴다. 쓸기가 슬�
 		await expect.poll(async () => (await placed(page)).x).toBe(near.x - 140);
 		await stop(page, 1);
 		await back(page).tap();
-		expect(await placed(page)).toEqual(whole);
+		await expect.poll(() => placed(page)).toEqual(whole);
 		await stop(page, 1);
 	} finally {
 		await context.close();
@@ -476,6 +476,7 @@ test('발표자 창의 안내는 슬라이드 밖에 있고, 휴대폰의 확대
 			for (const size of [PHONE, { width: 320, height: 700 }, DESK]) {
 				await presenter.setViewportSize(size);
 				const phone = size !== DESK;
+				await expect(presenter.locator('main[data-wide]')).toHaveCount(phone ? 0 : 1);
 				if (phone) expect(await reach(), `${layout} ${size.width}`).toBeGreaterThanOrEqual(44);
 				await button.click();
 				await expect(tip).toHaveText('확대할 곳을 누르거나 끌어서 고르세요');

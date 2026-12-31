@@ -381,3 +381,41 @@ test('쪽 번호가 바뀌어도 복제본은 저장을 기다리는 동안 원�
 		await expect(tab.locator('[data-segment-id]').nth(1).locator('[data-picture="drawn"] img')).toBeVisible({ timeout: 45_000 });
 	});
 });
+
+test('덱 설정에서 바닥글과 날짜를 고치고 지워도 개별 출처는 남고 새 탭에 첫 쪽 번호가 보인다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.pageFrame = true;
+		deck.segments[0].source = deck.segments[3].source = '개별 출처';
+	});
+	await page.locator('[data-inspector]').getByText('덱 설정', { exact: true }).click();
+	const write = (label: string, value: string) => async () => {
+		const field = page.getByRole('textbox', { name: label, exact: true });
+		await field.fill(value);
+		await field.press('Enter');
+	};
+	await controls.save('setDeck', write('공통 바닥글', '겨울 강의'), async (tab) => {
+		await expect(stage(tab).locator('.ph-page-footer')).toHaveText('겨울 강의');
+	});
+	await controls.save('setDeck', write('날짜', '12월 31일'), async (tab) => {
+		await expect(stage(tab).locator('.ph-page-footer')).toHaveText('겨울 강의 · 12월 31일');
+	});
+	const first = page.getByRole('textbox', { name: '첫 쪽 번호', exact: true });
+	await first.fill('10000');
+	await expect(page.getByText('9999 이하로 입력하세요.')).toBeVisible();
+	await first.press('Escape');
+	await controls.save('setDeck', write('첫 쪽 번호', '11'), async (tab) => {
+		await expect(stage(tab).locator('.ph-page-number')).toHaveText('11');
+	});
+	const field = page.getByRole('textbox', { name: '공통 바닥글' });
+	await field.fill('발표 안내 '.repeat(600));
+	await expect(page.getByText(/바닥글이 화면을 벗어납니다/)).toBeVisible();
+	await field.press('Escape');
+	await controls.save('setDeck', write('공통 바닥글', ''), async (tab) => {
+		await expect(stage(tab).locator('.ph-page-footer')).toHaveText('12월 31일');
+	});
+	await controls.save('setDeck', write('날짜', ''), async (tab, deck) => {
+		expect(deck.footer).toBeUndefined();
+		await expect(stage(tab).locator('.ph-page-footer')).toHaveCount(0);
+		await expect(stage(tab).locator('.ph-page-source')).toHaveText('개별 출처');
+	});
+});

@@ -175,6 +175,14 @@ describe('편집 연산', () => {
 		return done.deck;
 	};
 
+	it('합친 장은 남은 장의 자리 하나로 이어지고 버전을 꺼낼 때 새로 넣지 않는다', () => {
+		const runs = [['b', 'c'], ['b', 'c', 'a']].map((segments, index) => ({ id: String(index), name: '발표', segments }));
+		const deck = { ...deckOf([plain('a'), plain('b'), plain('c')]), runs };
+		const merged = apply(deck, { kind: 'mergeTakes', id: 'a', ids: ['a', 'b'], made: TODAY, commit: null });
+		expect(merged.runs?.map(run => run.segments)).toEqual([['a', 'c'], ['c', 'a']]);
+		expect(apply(merged, { kind: 'splitTake', id: 'a', take: 'b', newId: 'b', drawn: { title: 'title' } }).runs).toEqual(merged.runs);
+	});
+
 	it('합치기와 꺼내기가 한 번씩 되돌아가고, 꺼내면 합치기 앞의 구간이 돌아온다', () => {
 		// b는 모습이 가질 수 있는 칸을 모두 갖는다
 		const deck = deckOf([plain('a'), plain('b', {
