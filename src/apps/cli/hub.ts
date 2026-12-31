@@ -17,7 +17,7 @@ import { copyScene, deckCheckMain, pdfMain, sceneCode } from '../../slices/stage
 import { drawnScene, expandDeck } from '../../slices/timeline/index.ts';
 import { requestApi } from '../requests.server.ts';
 import { checkMedia } from './check-media.ts';
-import { drawDeckStops, openCheckedDeck, openPrintDeck, printDeck } from './print-deck.ts';
+import { checkedThemeWarning, drawDeckStops, openCheckedDeck, openPrintDeck, printDeck } from './print-deck.ts';
 
 const hubRoot = hubRootFrom(fileURLToPath(import.meta.url));
 
@@ -45,7 +45,8 @@ process.exitCode = await hubMain(process.argv.slice(2), process.env, process.cwd
 		checkMedia,
 		expandDeck,
 		segmentTitle,
-		drawStops: drawDeckStops
+		drawStops: drawDeckStops,
+		themeWarning: checkedThemeWarning
 	}),
 	segments: { editSegments, passSegments },
 	takes: {

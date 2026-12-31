@@ -17,7 +17,7 @@ function screen() {
 	const answer = Promise.withResolvers<{ ok: true; etag: string }>();
 	const createDeckFile = vi.fn<(input: { id: string }) => typeof answer.promise>(() => new Promise(() => {})).mockReturnValueOnce(answer.promise);
 	const shown = showCreateDeck({
-		ports: { deckIdIssue: () => null, createDeckFile, openEditor: () => new Promise(() => {}), openList: async () => {} },
+		ports: { languages: { choices: [], rank: () => 0, note: () => '', refusal: () => '', warning: () => '' }, deckIdIssue: () => null, createDeckFile, openEditor: () => new Promise(() => {}), openList: async () => {} },
 		writable: true, taken: () => false, retry: () => {}
 	});
 	onTestFinished(shown.close);

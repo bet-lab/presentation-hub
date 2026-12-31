@@ -2,24 +2,19 @@
 import * as v from 'valibot';
 
 /** 상태는 새 덱에서 고를 수 있는지에만 쓴다. 모르는 상태도 이름은 보인다 */
-const listing = v.object({ themes: v.array(v.object({ id: v.string(), name: v.string(), status: v.string() })) });
+const listing = v.object({ themes: v.array(v.object({
+	id: v.string(), name: v.string(), status: v.string(), languages: v.optional(v.array(v.picklist(['ko', 'en'])))
+})) });
 
-export type ListedTheme = { id: string; name: string; status: string };
-
-/** 새 덱에서 고를 테마. 후보는 뒤에 두고, 은퇴한 테마는 빼되 지금 고른 것은 남긴다. */
-export function themeOptions(themes: readonly ListedTheme[], chosen: string): { id: string; name: string }[] {
-	const usable = (['adopted', 'candidate'] as const).flatMap((status) => themes.filter((theme) => theme.status === status)
-		.map(({ id, name }) => ({ id, name: status === 'candidate' ? name + ' · 후보' : name })));
-	return usable.some(({ id }) => id === chosen) ? usable : [{ id: chosen, name: themes.find(({ id }) => id === chosen)?.name ?? chosen }, ...usable];
-}
+export type ListedTheme = { id: string; name: string; status: string; languages?: ('ko' | 'en')[] | undefined };
 
 /** 꼴이 틀리면 null 이다. 이름이 비면 id 로 부르고, 이름이 겹치는 테마에는 id 를 함께 적는다 */
 export function readThemes(raw: unknown): ListedTheme[] | null {
 	const read = v.safeParse(listing, raw);
 	if (!read.success) return null;
-	const themes = read.output.themes.map(({ id, name, status }) => ({ id, name: name.trim() || id, status }));
-	return themes.map(({ id, name, status }) => ({
-		id, status, name: themes.some((other) => other.id !== id && other.name === name) ? `${name} (${id})` : name
+	const themes = read.output.themes.map((theme) => ({ ...theme, name: theme.name.trim() || theme.id }));
+	return themes.map(({ id, name, ...rest }) => ({
+		id, ...rest, name: themes.some((other) => other.id !== id && other.name === name) ? `${name} (${id})` : name
 	}));
 }
 

@@ -4,16 +4,23 @@
 	찾는 말(?q=)과 볼 덱(?from=), 차례(?sort=)는 주소의 보기 상태다. 목록은 다른 화면에 다녀와도 앞서 받은 것부터 그린다.
 -->
 <script lang="ts" module>
+	import type { Snippet } from 'svelte';
 	import type { createDeckFile } from './save.client.ts';
 	import type { deckIdIssue } from './deck.wire.ts';
+	import type { DeckLanguage, ThemeLanguages } from './ports.ts';
 
 	/** 새 덱 창에 넘기는 슬라이드. 내용은 창이 뜬 뒤에 읽는다 */
-	export type ChosenSlides = { count: number; theme: string; read(signal: AbortSignal): ReturnType<typeof deckOfSlides> };
+	export type ChosenSlides = {
+		count: number; theme: string; language?: DeckLanguage | undefined; read(signal: AbortSignal): ReturnType<typeof deckOfSlides>;
+		/** 고른 테마로 바꿔 그린 모습. quiet면 언어가 맞지 않는 까닭을 창이 따로 적었다 */
+		preview: Snippet<[theme: string, language: DeckLanguage | undefined, quiet: boolean]>;
+	};
 
 	/** 새 덱 창이 받는 것. ports와 themesUrl은 배선이 정하고 나머지는 이 화면이 안다 */
 	export type NewDeckProps = {
 		ports: {
 			workspace?: string;
+			languages: ThemeLanguages;
 			deckIdIssue: typeof deckIdIssue;
 			createDeckFile(input: Omit<Parameters<typeof createDeckFile>[0], 'signal'>): ReturnType<typeof createDeckFile>;
 			openEditor(id: string): Promise<void>;
@@ -39,17 +46,18 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Skeleton } from '$hub-ui/ui/skeleton/index.ts';
 	import { copyReference } from './editor-tab.svelte.ts';
-	import { deckOfSlides, mostChosen } from './slide-change.client.ts';
+	import { deckOfSlides, mostChosen, sharedLanguage } from './slide-change.client.ts';
 	import { deckRows, decksOf, findSlides, slideOrder, slidesOf, stillPicked, type FoundSlide, type Slide } from './slide-find.client.ts';
 	import { createSlideSource, type OpenEvents } from './slide-source.svelte.ts';
 	import { shelf } from './picture-shelf.svelte.ts';
 	import SlideRow from './SlideRow.svelte';
-	import { slideShot, slidesReference, tileGrid } from './slide-view.client.ts';
+	import { slideShot, slidesReference, themedSlides, tileGrid } from './slide-view.client.ts';
 	import { attachSlides, isGone } from './slide-work.svelte.ts';
 	import SlideAdd from './SlideAdd.svelte';
 	import SlideRemove from './SlideRemove.svelte';
 	import SlideTile from './SlideTile.svelte';
 	import SlideViewer from './SlideViewer.svelte';
+	import ThemedSlides from './ThemedSlides.svelte';
 
 	let { workspace: name, listUrl, eventsUrl, accessUrl, openEvents, view: address, newDeck, whole = $bindable(false) }: {
 		/** 없으면 라이브다 */
@@ -83,6 +91,8 @@
 	let adder: SlideAdd;
 	let remover: SlideRemove;
 	let creator = $state<ReturnType<typeof NewDeck>>();
+	/** 새 덱 창을 열 때 고른 슬라이드 */
+	let gathered = $state.raw<readonly Slide[]>([]);
 
 	const slides = $derived(source.list ? slidesOf(source.list).filter((slide) => !isGone(slide, workspace)) : []);
 	/** 넣을 수 있는 덱과 이미 쓴 id. 슬라이드가 없는 덱도 든다 */
@@ -191,8 +201,11 @@
 	const copy = (list: readonly Slide[]) => copyReference(slidesReference(list, (id) => location.origin + editUrl(id), workspace));
 
 	function create(button: HTMLElement) {
-		const slides = chosen;
-		creator?.show({ count: slides.length, theme: mostChosen(slides).theme, read: (signal) => deckOfSlides(slides, signal, space) }, button);
+		const slides = gathered = chosen;
+		creator?.show({
+			count: slides.length, theme: mostChosen(slides).theme, language: sharedLanguage(slides), preview: themed,
+			read: (signal) => deckOfSlides(slides, signal, space)
+		}, button);
 	}
 
 	const positions = new Map<string, number>();
@@ -306,6 +319,9 @@
 <SlideViewer bind:this={viewer} {workspace} {writable} editUrl={({ deck, id }) => editUrl(deck.id, id)} picked={({ key }) => isChosen(key)} closed={leaveViewer}
 	pick={pickViewed} copy={(slide) => copy([slide])}
 	add={(slide) => { viewer.hide(); adder.show([slide], null); }} remove={(item) => { viewer.hide(); remover.show([item], null); }} />
+{#snippet themed(theme: string, language: DeckLanguage | undefined, quiet: boolean)}
+	<ThemedSlides {theme} {language} {quiet} {workspace} slides={themedSlides(gathered, workspace)} />
+{/snippet}
 <SlideAdd bind:this={adder} {decks} {space} added={clear} />
 <SlideRemove bind:this={remover} {space} removing={clear} />
 <NewDeck {...making} bind:this={creator} {writable} taken={(id) => decks.some((deck) => deck.id === id) || !!source.list?.unreadable.some((deck) => deck.id === id)}

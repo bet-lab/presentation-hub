@@ -4,7 +4,7 @@ import { stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, CaptureMode, EmbedMode, PresentMode, type Boot, type PlayerMode } from './boot.model.ts';
 import { readBakedBoot, readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
-import { FontTimeout } from './deck.values.ts';
+import { FontTimeout, type DeckSource } from './deck.values.ts';
 import type { LoadSeq, Progress, UpdateRevision } from './scene-input.values.ts';
 import {
 	DeckMessage,
@@ -495,9 +495,16 @@ export function createPlayer(o: PlayerOptions): Player {
 		}
 	};
 
+	/** 문서의 lang 을 받은 덱의 언어로 맞춘다. 발표 문서와 구운 파일은 처음부터 적혀 있다 */
+	const speak = ({ deck }: DeckSource): void => {
+		const english = typeof deck === 'object' && deck !== null && 'language' in deck && deck.language === 'en';
+		doc.documentElement.lang = english ? 'en' : 'ko';
+	};
+
 	const onDeck = (message: DeckMessage): void => {
 		if (latest !== null && !message.seq.isAfter(latest)) return;
 		latest = message.seq;
+		speak(message.source);
 		decks.open(message);
 	};
 
@@ -605,7 +612,10 @@ export function createPlayer(o: PlayerOptions): Player {
 			if (!read.input && load !== read.load.value) return;
 			latest = read.seq;
 			load = read.load.value;
-			if (read.input) unsaved?.replace(read.files);
+			if (read.input) {
+				unsaved?.replace(read.files);
+				speak(read.input.source);
+			}
 			decks.preview(read);
 		} else if (read instanceof PreviewPlay) {
 			if (read.document.text !== editor || (latest && !read.seq.isAfter(latest)) || load !== read.load.value) return;

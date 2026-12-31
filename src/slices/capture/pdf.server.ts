@@ -84,11 +84,18 @@ async function capturePages(o: CapturePdfInputJson, ports: Ports, take: (page: P
  * 찍던 쪽을 닫고 그 까닭을 던진다
  */
 export async function capturePdf(o: CapturePdfInputJson, ports: Ports): Promise<CapturePdfJson> {
-	const result = await capturePages(o, ports, (page) => shoot(page, o));
+	let lang = '';
+	const result = await capturePages(o, ports, async (page) => {
+		const shot = await shoot(page, o);
+		// 언어는 찍은 문서가 실제로 쓴 값을 따른다. HTML 과 PDF 가 달라지지 않는다.
+		lang = await page.evaluate(() => document.documentElement.lang);
+		return shot;
+	});
 	ports.signal?.throwIfAborted();
 	if (!result.ok) return result;
 	const { shots } = result;
-	const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, o.title) : await joinPages(shots, o.title);
+	const about = { title: o.title, lang };
+	const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, about) : await joinPages(shots, about);
 	return { ok: true, pdf, pages: shots.length };
 }
 
