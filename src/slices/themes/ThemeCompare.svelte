@@ -555,8 +555,8 @@
 {#snippet requestPreview(overlay: Snippet<[HTMLIFrameElement]>)}
 	{#if selected && info}
 		<!-- 요청 기록에는 기준이 없다. 표시한 자리가 다른 그림에 놓이지 않게 늘 같은 그림을 쓴다. -->
-		{#if info.withoutType && applying}<p class="mb-2 text-xs text-muted-foreground" data-without-type>요청의 그림에는 덱 전체 글자 설정을 반영하지 않습니다.</p>{/if}
 		<ThemeStage src={url(selected, 'capture')} name={selected.name} {stop} {ratio} {check} {overlay} onshow={(value) => pointing = value} />
+		{#if info.withoutType && applying}<p class="mt-2 text-xs text-muted-foreground" data-without-type>요청의 그림에는 덱 전체 글자 설정을 반영하지 않습니다.</p>{/if}
 	{/if}
 {/snippet}
 

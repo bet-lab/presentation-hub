@@ -72,6 +72,8 @@ export function createZoomView(preview: HTMLElement, canvas: Canvas, o: {
 		hint.textContent = picking ? '확대할 곳을 누르거나 끌어서 고르세요' : '';
 		control.disabled = !usable();
 		control.setAttribute('aria-pressed', String(picking || zoom !== undefined));
+		// 좁은 창에서는 아이콘만 보인다. 배율과 되돌리는 말은 늘 글로 적는다
+		control.title = picking || zoom ? '' : '확대할 곳 고르기 (Z)';
 		control.textContent = picking ? '확대 취소' : zoom ? `${Math.round(canvas.w / zoom.w * 100)}% 원래 크기` : '확대';
 		if (press?.area == null) place(zoom ?? null);
 	};

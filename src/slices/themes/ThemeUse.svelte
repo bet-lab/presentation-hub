@@ -69,5 +69,5 @@
 {/if}
 {#if refused || warning}
 	<p id={noteId} data-apply-refused={refused ? '' : undefined} data-language-warning={refused ? undefined : ''}
-		class={['min-w-0 text-pretty text-2xs sm:ml-1.5 @max-md:order-last @max-md:ml-0 @max-md:basis-full', refused ? 'text-muted-foreground' : 'text-warning']}>{refused || warning}</p>
+		class={['min-w-0 text-pretty text-2xs sm:ml-1.5 @max-md:order-last @max-md:mt-1 @max-md:ml-0 @max-md:basis-full', refused ? 'text-muted-foreground' : 'text-warning']}>{refused || warning}</p>
 {/if}
