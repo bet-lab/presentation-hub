@@ -61,7 +61,8 @@ function saves(page: Page, site: Site, id: string) {
 		await page.keyboard.press('Escape');
 		await expect(guide).toBeHidden();
 		await expect(opener).toBeFocused();
-		expect(await opener.evaluate((node: HTMLElement) => Math.min(node.offsetWidth, node.offsetHeight))).toBeGreaterThanOrEqual(44);
+		// 바깥 판을 다시 읽으면 알림이 새로 그려지므로, 그 순간 떼어 낸 단추를 재지 않게 다시 잰다.
+		await expect.poll(() => opener.evaluate((node: HTMLElement) => Math.min(node.offsetWidth, node.offsetHeight))).toBeGreaterThanOrEqual(44);
 		const center = (node: Element) => {
 			const { top, height } = node.getBoundingClientRect();
 			return top + height / 2;
