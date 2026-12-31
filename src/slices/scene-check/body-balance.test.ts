@@ -64,30 +64,48 @@ describe('부제 아래 빈자리', () => {
 		);
 		const result = await measureBody.measure(png, {
 			x: 0, y: 0, width: W, height: H, scale: 1, balance: null,
-			clearance: { minimum: 16, left: 4, right: 15, origin: 1, first: 1 }
+			clearance: { minimum: 16, left: 4, right: 15, origin: 1, before: 0, first: 1 }
 		});
 		expect(result.clearance).toEqual({ gap: 59, minimum: 16 });
+	});
+
+	it('부제 위부터 색이 그대로인 바탕과 부제 뒤에서 시작한 그림을 가른다', async () => {
+		const png = await body({ top: 0, height: H, left: 0, width: 4 }, { top: 8, height: 100 });
+		const result = await measureBody.measure(png, {
+			x: 0, y: 0, width: W, height: H, scale: 1, balance: 10,
+			clearance: { minimum: 16, left: 0, right: W, origin: 10, before: 0, first: 10 }
+		});
+		expect(result.clearance).toEqual({ gap: 0, minimum: 16 });
+	});
+
+	it('쏠림을 재려고 제목 띠가 끝나기 전부터 찍어도 띠 아래의 바탕부터 비교한다', async () => {
+		const png = await body({ top: 0, height: 12, left: 0, width: W }, { top: 77, height: 60 });
+		const result = await measureBody.measure(png, {
+			x: 0, y: 0, width: W, height: H, scale: 1, balance: 0,
+			clearance: { minimum: 16, left: 0, right: W, origin: 0, before: 12, first: 13 }
+		});
+		expect(result.clearance).toEqual({ gap: 77, minimum: 16 });
 	});
 
 	it('표본에 부제의 끝 획이 남아도 그 아래가 비었으면 그림으로 세지 않는다', async () => {
 		const png = await body({ top: 0, height: 1, width: 3 }, { top: 17, height: 40 });
 		const result = await measureBody.measure(png, {
 			x: 0, y: 0, width: W, height: H, scale: 1, balance: null,
-			clearance: { minimum: 16, left: 0, right: W, origin: 1, first: 1 }
+			clearance: { minimum: 16, left: 0, right: W, origin: 1, before: 0, first: 1 }
 		});
 		expect(result.clearance).toEqual({ gap: 16, minimum: 16 });
 	});
 
 	it.each([0, 1, 3, 5, 15, 16, 17])('위아래가 모두 %ipx여도 간격을 잰다', async (gap) => {
 		const png = await body({ top: gap + 1, height: H - 1 - 2 * gap });
-		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: 1, clearance: { minimum: 16, left: 0, right: W, origin: 1, first: 1 } });
+		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: 1, clearance: { minimum: 16, left: 0, right: W, origin: 1, before: 0, first: 1 } });
 		expect(result.clearance).toEqual({ gap, minimum: 16 });
 		if (gap < 6) expect(result.body).toBeUndefined();
 	});
 
 	it.each([0, 1, 2])('폭을 채운 그림의 위쪽 %ipx도 바탕과 구별한다', async (gap) => {
 		const png = await body({ top: gap + 1, height: 100, left: 0, width: W });
-		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: null, clearance: { minimum: 16, left: 0, right: W, origin: 1, first: 1 } });
+		const result = await measureBody.measure(png, { x: 0, y: 0, width: W, height: H, scale: 1, balance: null, clearance: { minimum: 16, left: 0, right: W, origin: 1, before: 0, first: 1 } });
 		expect(result.clearance).toEqual({ gap, minimum: 16 });
 	});
 });

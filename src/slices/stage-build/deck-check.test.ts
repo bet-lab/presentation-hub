@@ -306,6 +306,13 @@ describe('그래프 글자의 강약', () => {
 });
 
 describe('부제와 그림 사이', () => {
+	it('부제인지 불확실한 자리 수는 경고에 더하지 않고 끝에 한 번 적는다', () => {
+		const clearance = [0, 1, 2].map((stop) => ({ segment: 1, stop, status: 'unmeasured', reason: 'uncertain-subtitle' }));
+		const lines = deckCheckText(report([], { clearance: [...clearance, { segment: 2, stop: 0, status: 'unmeasured' }] }));
+		expect(lines.slice(1)).toEqual(['오류 0개 · 경고 0개', '부제인지 확실하지 않아 간격을 재지 않은 자리 3곳(자세한 내용은 --json)']);
+		expect(deckCheckText(report([]))).toHaveLength(2);
+	});
+
 	it('측정 실패만 경고하고 부제 후보와 빈 본문은 사유를 남긴다', () => {
 		const readings = [null, { reason: 'uncertain-subtitle' }, { reason: 'no-figure' }] as const;
 		const drawn = readings.map((clearance, at) => ({ at, ok: true as const, findings: [], missing: [], clearance }));

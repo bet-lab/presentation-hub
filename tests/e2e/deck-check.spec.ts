@@ -220,7 +220,7 @@ const SPACING = {
 	const show = $derived(String(props.show));
 </script>
 
-<section class={show} data-off-center>
+<section class={show} data-off-center={show !== 'band'}>
 	<div class="heading">
 		<h1>제목</h1>
 		{#if show === 'legend'}
@@ -264,6 +264,62 @@ const SPACING = {
 `
 };
 
+/** 부제에 닿은 그림과, 그림을 가리도록 부제를 나중에 그린 경우. */
+const TOUCHING = {
+	...SPACING,
+	'scene.ts': SPACING['scene.ts'].replace("id: 'spacing-case'", "id: 'touching'"),
+	'Scene.svelte': `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+	let { props }: SceneInput = $props();
+	const show = $derived(String(props.show));
+</script>
+
+<section data-off-center>
+	{#if show.startsWith('frame')}
+		<div style="--centered-body: 1; position: absolute; inset: 56px 80px 60px">
+			<header>
+				<h1>제목</h1><p style:margin-top="8px">부제 한 줄</p>
+				{#if show === 'frame-rule'}<div class="rule"></div>{/if}
+			</header>
+			<div class="box" style:margin-top={show === 'frame-negative' ? '-6px' : '0px'}></div>
+		</div>
+	{:else}
+		<h1 class="placed">제목</h1>
+		{#if show === 'bars'}
+			<svg width="600" height="300" style="position:absolute; left:90px; top:138px">
+				{#each [0, 50, 100] as x (x)}<rect {x} width="30" height="300" fill="#c44" />{/each}
+			</svg>
+		{:else if show === 'grid'}
+			{#each [149, 229, 309, 389] as y (y)}<div class="placed rule" style:top={y+'px'}></div>{/each}
+		{:else if show === 'wide'}
+			<div class="placed box" style="left:0; top:135px; width:100%"></div>
+		{:else if show === 'paragraphs'}
+			<div class="placed box" style="left:300px; top:146px"></div>
+		{:else}
+			<div class="placed box" style:top={(Number(show) || 147)+'px'}></div>
+		{/if}
+		{#if show === 'paragraphs'}
+			<p class="placed">그림의 왼쪽 끝보다 길게 이어지는 부제의 첫 문단</p>
+			<p class="placed" style:top="146px">둘째</p>
+		{:else}
+			<svelte:element this={show === 'h2' || show === 'h3' ? show : 'p'} class="placed sub">부제 한 줄</svelte:element>
+		{/if}
+	{/if}
+</section>
+
+<style>
+	section { position: relative; width: 1280px; height: 720px; }
+	.placed { position: absolute; left: 80px; top: 112px; }
+	h1 { margin: 0; font-size: 40px; line-height: 1.2; }
+	h1.placed { top: 56px; }
+	p, .sub { margin: 0; font-size: 24px; line-height: 1.4; }
+	.box { width: 800px; height: 300px; background: #c44; }
+	.rule { width: 1000px; height: 2px; background: #888; }
+	header .rule { margin-top: 8px; }
+</style>
+`
+};
+
 const text = (value: string, over: object = {}) =>
 	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
 const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: 1, seed: 1, props, beats: [], ...over });
@@ -280,7 +336,7 @@ const places = (report: DeckCheckJson) => report.issues.map(({ level, rule, segm
 test.beforeAll(async ({ browserName }, info) => {
 	test.skip(info.project.name !== 'chrome', `덱 검사는 Chrome으로 그린다(${browserName} 프로젝트에서는 돌리지 않는다)`);
 	content = await copyExampleContent();
-	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE], ['placed', PLACED], ['spacing-case', SPACING], ['labelled', LABELLED], ['letters', LETTERS]] as const) {
+	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE], ['placed', PLACED], ['spacing-case', SPACING], ['touching', TOUCHING], ['labelled', LABELLED], ['letters', LETTERS]] as const) {
 		const scene = join(content.root, 'scenes', id);
 		await mkdir(scene, { recursive: true });
 		for (const [name, source] of Object.entries(files)) await writeFile(join(scene, name), source);
@@ -394,7 +450,7 @@ test('부제와 그림 사이가 좁은 중간 멈춤도 재고 일부러 겹친
 	expect(report.issues.find(({ segment: at }) => at?.number === 6)?.message).toContain('3곳');
 });
 
-test('부제 아래만 재고 제목 장식과 범례를 구별하며 부제인지 불확실하면 JSON에만 적는다', async () => {
+test('부제 아래만 재고 제목 장식과 범례를 구별하며 부제 후보를 구별한다', async () => {
 	const cases = ['side', 'stripe', 'gradient', 'band', 'rule', '15', '16', '17', 'legend', 'small', 'offset', 'distant', 'right', 'low', 'center'];
 	await put(content!.root, 'clearance', [
 		...cases.map((show) => segment('case-' + show, 'spacing-case', { show })),
@@ -424,6 +480,19 @@ test('부제 아래만 재고 제목 장식과 범례를 구별하며 부제인�
 	expect(warnings[0]?.message).toContain('data-subtitle-overlap');
 	expect(warnings[1]?.message).not.toContain('data-subtitle-overlap');
 	expect(warnings[1]?.message).toContain('편집기');
+});
+
+test('부제에 겹친 단색 그림, 공용 틀에 붙은 그림과 반복되는 첫 격자선을 놓치지 않는다', async () => {
+	const cases = ['142', '130', 'bars', 'wide', 'frame', 'frame-negative', 'frame-rule', 'paragraphs', 'grid', 'h2', 'h3'];
+	await put(content!.root, 'touching', cases.map((show) => segment('case-' + show, 'touching', { show })));
+	const { code, report } = await check('touching');
+	expect(code, JSON.stringify(report.issues)).toBe(0);
+	expect(report.clearance).toMatchObject([
+		...Array(8).fill({ status: 'warning', gap: 0 }),
+		{ status: 'warning', gap: 6 },
+		...Array(2).fill({ status: 'unmeasured', reason: 'uncertain-subtitle' })
+	]);
+	expect(report.issues.filter(({ rule }) => rule.startsWith('subtitle-gap'))).toHaveLength(9);
 });
 
 test('테마가 최솟값을 0으로 두면 간격 검사를 끈다', async () => {

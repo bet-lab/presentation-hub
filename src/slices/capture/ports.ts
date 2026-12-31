@@ -10,10 +10,10 @@ export type InspectScreen = (canvas: { w: number; h: number; quote?: boolean }) 
 
 type SkippedJson = { reason: 'no-subtitle' | 'intentional-overlap' | 'no-figure' | 'disabled' | 'uncertain-subtitle' };
 type ClearanceJson = { gap: number; minimum: number } | SkippedJson | null;
-/** 간격을 잴 때는 바탕색을 읽을 한 줄을 앞에 더 찍는다. balance 는 쏠림을 잴 첫 줄이다 */
+/** 간격을 잴 때는 겹침을 확인하도록 부제 위 한 줄부터 찍는다. balance 는 쏠림을 잴 첫 줄이다 */
 type BodyClipJson = {
 	x: number; y: number; width: number; height: number; scale: number;
-	balance: number | null; clearance: { minimum: number; left: number; right: number; origin: number; first: number } | SkippedJson | null;
+	balance: number | null; clearance: { minimum: number; left: number; right: number; origin: number; before: number; first: number } | SkippedJson | null;
 };
 export type BodyResultJson = { body?: { above: number; below: number }; clearance: ClearanceJson };
 

@@ -109,6 +109,7 @@ function nameOf(segment: DeckCheckJson['issues'][number]['segment']): string {
 
 /** 한 줄에 문제 하나다. 내용에서 온 글의 줄바꿈과 제어 문자는 빈칸으로 바꾼다 */
 export function deckCheckText(report: DeckCheckJson): string[] {
+	const uncertain = report.clearance.filter((stop) => stop.status === 'unmeasured' && stop.reason === 'uncertain-subtitle').length;
 	const count = (level: 'error' | 'warning') => report.issues.filter((issue) => issue.level === level).length;
 	return [
 		[
@@ -122,7 +123,8 @@ export function deckCheckText(report: DeckCheckJson): string[] {
 			...(issue.path === null ? [] : [issue.path]),
 			issue.message
 		].join(' · ')),
-		`오류 ${count('error')}개 · 경고 ${count('warning')}개`
+		`오류 ${count('error')}개 · 경고 ${count('warning')}개`,
+		...(uncertain ? [`부제인지 확실하지 않아 간격을 재지 않은 자리 ${uncertain}곳(자세한 내용은 --json)`] : [])
 	].map(clean);
 }
 
