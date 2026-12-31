@@ -2,6 +2,7 @@ import type { Page } from 'playwright';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { imagePages, joinPages, pageCount } from './assemble.server.ts';
 import { redrawOnNetworkChange, takeStops, unmigratedInPage } from './stops.server.ts';
+import { missingInPage } from './deck-stops.server.ts';
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import type { ServeMedia } from './ports.ts';
 
@@ -38,7 +39,7 @@ export type CapturePdfJson = { ok: true; pdf: Uint8Array; pages: number } | { ok
 async function shoot(page: Page, o: CapturePdfInputJson): Promise<Uint8Array> {
 	// 무대는 옮기지 못한 구간을 실패로 치지 않는다. 그대로 찍으면 오류 안내가 든 PDF 를 다 만든 것으로 알린다
 	const unmigrated = await page.evaluate(unmigratedInPage);
-	if (unmigrated !== null) throw new Error(unmigrated);
+	if (unmigrated !== null) throw Object.assign(new Error(unmigrated.text), { segmentId: unmigrated.segmentId });
 	if (o.engine === 'webkit') return page.screenshot();
 	const pdf = await page.pdf({
 		width: `${o.canvas.w}px`,
@@ -52,35 +53,55 @@ async function shoot(page: Page, o: CapturePdfInputJson): Promise<Uint8Array> {
 	return pdf;
 }
 
-/**
- * 덱의 PDF 를 찍는다. 준비되지 않거나(한도 안에 준비 신호가 오지 않았다, 장면이 준비되지 못했다) 매체를 읽지 못한 정지 자리가
- * 있으면 그 자리에서 멈추고 그 번호와 까닭을 돌려준다. 브라우저를 띄우지 못하는 것처럼 덱과 무관한 실패는 던진다. signal 이 끊기면
- * 찍던 쪽을 닫고 그 까닭을 던진다
- */
-export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: ServeMedia; signal?: AbortSignal }): Promise<CapturePdfJson> {
+type Ports = { serveMedia: ServeMedia; signal?: AbortSignal };
+
+/** PDF와 한 장의 PNG가 같은 문서와 준비 검사, 재시도, 취소를 쓴다. 논리 캔버스는 그대로 둔다. */
+async function capturePages(o: CapturePdfInputJson, ports: Ports, take: (page: Page) => Promise<Uint8Array>, onlyAt?: number) {
 	const { signal } = ports;
 	signal?.throwIfAborted();
 	const server = await startCaptureServer({ generationDir: o.generationDir, generationId: o.generationId, serveMedia: ports.serveMedia });
 	try {
 		const url = server.add(o.document);
-		const result = await withCaptureBrowser(o.engine, (withPage) =>
+		return await withCaptureBrowser(o.engine, (withPage) =>
 			redrawOnNetworkChange(url, o.canvas, withPage, async (page) => {
 				const stop = (): void => { void page.close().catch(() => {}); };
 				signal?.addEventListener('abort', stop, { once: true });
 				try {
 					signal?.throwIfAborted();
-					return await takeStops(page, url, o.path, () => shoot(page, o));
+					return await takeStops(page, url, o.path, () => take(page), onlyAt);
 				} finally {
 					signal?.removeEventListener('abort', stop);
 				}
-			})
-		);
-		signal?.throwIfAborted();
-		if (!result.ok) return result;
-		const { shots } = result;
-		const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, o.title) : await joinPages(shots, o.title);
-		return { ok: true, pdf, pages: shots.length };
+			}), onlyAt === undefined ? 1 : 2);
 	} finally {
 		await server.close();
 	}
+}
+
+/**
+ * 덱의 PDF 를 찍는다. 준비되지 않거나(한도 안에 준비 신호가 오지 않았다, 장면이 준비되지 못했다) 매체를 읽지 못한 정지 자리가
+ * 있으면 그 자리에서 멈추고 그 번호와 까닭을 돌려준다. 브라우저를 띄우지 못하는 것처럼 덱과 무관한 실패는 던진다. signal 이 끊기면
+ * 찍던 쪽을 닫고 그 까닭을 던진다
+ */
+export async function capturePdf(o: CapturePdfInputJson, ports: Ports): Promise<CapturePdfJson> {
+	const result = await capturePages(o, ports, (page) => shoot(page, o));
+	ports.signal?.throwIfAborted();
+	if (!result.ok) return result;
+	const { shots } = result;
+	const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, o.title) : await joinPages(shots, o.title);
+	return { ok: true, pdf, pages: shots.length };
+}
+
+/** 한 장을 받을 때는 빠진 장면의 안내 상자나 대체 글꼴을 원래 화면으로 내주지 않는다. */
+export async function capturePng(o: CapturePdfInputJson, ports: Ports) {
+	if (o.path?.indices.length !== 1) throw new Error('PNG로 찍을 자리는 하나여야 합니다.');
+	const result = await capturePages(o, ports, async (page) => {
+		const failure = await page.evaluate(() => document.querySelector<HTMLElement>('[data-capture-failure]')?.dataset.captureFailure);
+		if (failure || (await page.evaluate(missingInPage)).some(({ font }) => font !== null)) throw new Error('테마나 글꼴을 읽지 못했습니다.');
+		const broken = await page.evaluate(unmigratedInPage);
+		if (broken) throw Object.assign(new Error('장면의 버전을 옮기지 못했습니다. ' + broken.text), { segmentId: broken.segmentId });
+		return page.screenshot({ type: 'png' });
+	}, o.path.indices[0]);
+	ports.signal?.throwIfAborted();
+	return result.ok ? { ok: true as const, png: result.shots[0] } : result;
 }

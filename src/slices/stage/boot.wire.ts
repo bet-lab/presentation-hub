@@ -21,7 +21,7 @@ import {
 import { DeckId, DeckInput, DeckScreen, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine, RequestPictures, SourceStops } from './boot.values.ts';
 import { MediaHash } from './canvas.values.ts';
 import { BakedScenes, SceneLibrary, ThemeFiles, ThemeLibrary } from './deck.model.ts';
-import { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
+import { DeckSource, Detail, FieldName, FontTimeout, StopIndex, ThemeName } from './deck.values.ts';
 import { SceneChunks } from './load.model.ts';
 import { ChunkUrl, InvalidValue, SceneName } from './scene-input.values.ts';
 
@@ -43,6 +43,7 @@ export type BootJson =
 	| { mode: 'embed'; fontTimeoutMs?: number }
 	| {
 			mode: 'present' | 'capture';
+			captureAt?: number;
 			fontTimeoutMs?: number;
 			deck: { [key: string]: unknown };
 			sceneMetas: unknown;
@@ -70,8 +71,6 @@ export type BootJson =
 			screen?: string;
 	  }
 	| { mode: 'presenter'; fontTimeoutMs?: number; errors: BootIssueJson[] };
-
-type DeckModeName = 'present' | 'capture';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -283,11 +282,8 @@ const keysOf = (mode: unknown, raw: Record<string, unknown>): Set<string> => {
 	if (mode === 'embed' || !MODE_NAMES.has(String(mode))) return new Set(COMMON_KEYS);
 	if ('errors' in raw) return new Set([...COMMON_KEYS, 'errors']);
 	if (mode === 'presenter') return new Set([...COMMON_KEYS, ...PRESENTER_DECK_KEYS]);
-	return new Set(mode === 'present' ? [...COMMON_KEYS, ...DECK_KEYS, PRESENTER_KEY, 'input', 'screen', REFERENCES_KEY, REQUESTS_KEY] : [...COMMON_KEYS, ...DECK_KEYS]);
+	return new Set(mode === 'present' ? [...COMMON_KEYS, ...DECK_KEYS, PRESENTER_KEY, 'input', 'screen', REFERENCES_KEY, REQUESTS_KEY] : [...COMMON_KEYS, ...DECK_KEYS, 'captureAt']);
 };
-
-const deckMode = (name: DeckModeName, deck: BootDeck | DeckUnopened): PresentMode | CaptureMode =>
-	name === 'present' ? new PresentMode(deck) : new CaptureMode(deck);
 
 /**
  * 부트 값의 글. 없으면(null) embed 와 글꼴 한도 15초다. base 는 플레이어 문서의 주소이고, present·capture 의 덱 꼴에서
@@ -313,7 +309,8 @@ export function readBoot(text: string | null, base?: string): Boot | BootRejecte
 	else if (modeName === 'presenter') mode = new PresenterMode();
 	else if (modeName === 'present' || modeName === 'capture') {
 		const deck = 'errors' in raw ? field(wrong)('errors', readUnopened(raw.errors)) : readBootDeck(wrong, raw, base);
-		mode = deck === null ? null : deckMode(modeName, deck);
+		const onlyAt = 'captureAt' in raw ? field(wrong)('captureAt', StopIndex.parse(raw.captureAt)) : null;
+		if (deck) mode = modeName === 'present' ? new PresentMode(deck) : new CaptureMode(deck, onlyAt);
 	} else wrong.push(FieldName.of('mode'));
 
 	if (mode === null || timeout instanceof InvalidValue || wrong.length > 0) return new BootRejected(wrong);

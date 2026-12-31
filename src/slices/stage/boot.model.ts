@@ -1,7 +1,7 @@
 import type { DeckId, DeckInput, DeckScreen, GenerationName, HubPath, IssuePath, IssueRule, ReferenceLine, RequestPictures, SourceStops } from './boot.values.ts';
 import type { MediaHash } from './canvas.values.ts';
 import type { BakedScenes, SceneLibrary, ThemeLibrary } from './deck.model.ts';
-import type { DeckSource, Detail, FieldName, FontTimeout, ThemeName } from './deck.values.ts';
+import type { DeckSource, Detail, FieldName, FontTimeout, StopIndex, ThemeName } from './deck.values.ts';
 
 // 플레이어 문서의 부트 값. 서버가 HTML 에 넣는 <script type="application/json" id="ph-boot"> 다.
 // 허브 화면의 iframe(embed)은 부트 값을 받지 않거나 글꼴 한도만 받고, 덱은 부모 창의 메시지로 받는다.
@@ -140,7 +140,7 @@ export class PresentMode {
 /** check:scenes 와 5단계의 캡처 화면 */
 export class CaptureMode {
 	declare private readonly nominal: void;
-	constructor(readonly deck: BootDeck | BakedDeck | DeckUnopened) {}
+	constructor(readonly deck: BootDeck | BakedDeck | DeckUnopened, readonly onlyAt: StopIndex | null = null) {}
 }
 
 /** 발표자 보기 문서. 무대는 아무것도 그리지 않는다(그 문서는 presenter-view 가 그린다) */

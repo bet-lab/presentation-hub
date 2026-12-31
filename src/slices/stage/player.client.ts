@@ -218,6 +218,10 @@ export function createPlayer(o: PlayerOptions): Player {
 	// 답은 허브 화면(부모 창)에만 보낸다. 발표·캡처 문서는 혼자 선 문서라 답할 곳이 없고, 같은 일을 watch 로 안다
 	const reply = (message: PlayerReplyJson): void => {
 		if (embedded) o.win.parent.postMessage(message, o.win.location.origin);
+		// 대체 글꼴로 그렸어도 ready는 끝난다. 촬영할 때만 이 판정을 남긴다.
+		if (o.mode instanceof CaptureMode && (message.type === 'font-unavailable' || message.type === 'theme-unavailable')) {
+			o.root.dataset.captureFailure = message.type;
+		}
 	};
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호와 이동 번호를 돌려준다 */
 	const begin = (): Job => {
@@ -318,6 +322,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,
 		sceneMode: page.sceneMode,
+		onlyVisible: o.mode instanceof CaptureMode && o.mode.onlyAt !== null,
 		advances: page.advances,
 		retries: page.retries,
 		readiness,

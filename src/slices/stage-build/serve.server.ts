@@ -87,7 +87,7 @@ function streamOf(bytes: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> 
 
 /** 덱의 파일을 내려받는 답. 파일 이름은 덱의 id 와 형식이다. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
 export const deckFile = (
-	id: string, format: 'html' | 'zip' | 'pdf', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
+	id: string, format: 'html' | 'zip' | 'pdf' | 'png', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
 ): Response =>
 	new Response(bytes instanceof Uint8Array ? bytes : streamOf(bytes), {
 		headers: {
@@ -111,6 +111,8 @@ async function keepDocument(dir: string, id: string) {
 export async function playerDocument(o: {
 	generation: BuiltGenerationJson;
 	mode: PlayerModeJson;
+	/** 이 자리에서 바로 열고, 보이지 않는 이웃은 띄우지 않는다. */
+	captureAt?: number | undefined;
 	opened: OpenedDeckJson;
 	derived: DerivedMediaJson;
 	/** 발표 문서가 발표자 보기를 여는 주소. 없으면 싣지 않는다 */
@@ -132,7 +134,9 @@ export async function playerDocument(o: {
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
 	const screen = o.mode === 'present' && o.input === undefined && opened.ok && o.presenterDeck
 		? workspaceScreen(manifest.id, opened.deck, o.presenterDeck, derived) : undefined;
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests, screen));
+	const boot = playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests, screen);
+	if (boot.mode === 'capture' && 'deck' in boot && o.captureAt !== undefined) boot.captureAt = o.captureAt;
+	return withBoot(html, manifest.id, boot);
 }
 
 /**

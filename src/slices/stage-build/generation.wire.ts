@@ -894,6 +894,7 @@ export type PlayerModeJson = 'present' | 'capture';
 export type PlayerBootJson =
 	| {
 			mode: PlayerModeJson;
+			captureAt?: number;
 			deck: { [key: string]: unknown };
 			sceneMetas: SceneMetaListJson;
 			generation: string;

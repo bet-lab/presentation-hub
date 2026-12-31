@@ -216,6 +216,12 @@ function openExit(id: string): Record<DeckExit, () => Promise<string>> {
 			if (!baked.ok) throw new Error(JSON.stringify(baked.errors));
 			return JSON.stringify(baked);
 		},
+		png: async () => {
+			const source = await readFile(join(content.root, 'decks', id, 'deck.json'), 'utf8');
+			const copy = await mediaOpeners.openPdfDeck({ ...folder, text: source }, shelf);
+			if (current.generation === null) throw new Error('세대가 없다');
+			return playerDocument({ generation: current.generation, mode: 'capture', ...copy });
+		},
 		pdf: async () => {
 			const opened = await printOpeners.openPrintDeck({ ...roots, id, scenes });
 			const download = await mediaOpeners.openPdfDeck(folder, shelf);

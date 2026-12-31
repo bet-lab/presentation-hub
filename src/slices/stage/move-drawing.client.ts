@@ -101,6 +101,7 @@ export type MoveDrawingOptions = {
 	ease: Ease;
 	/** 장면에 줄 mode. 문서의 모드가 정한다(embed 는 edit, 발표는 present, 캡처는 capture) */
 	sceneMode: Mode;
+	onlyVisible?: boolean;
 	readiness: Readiness;
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일을 돌려준다 */
 	begin(): Job;
@@ -1124,7 +1125,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			recordFailure(work, why);
 			return;
 		}
-		work.draws = draws;
+		// 한 장만 찍을 때도 전환으로 겹쳐 보이는 층은 남긴다. 숨은 이웃은 불러오기 전에 뺀다.
+		work.draws = o.onlyVisible ? draws.filter((draw) => !(draw.visibility instanceof Hidden)) : draws;
 		present(work);
 		// 한 틱에는 주 장면 하나만 센다. 모핑은 두 그림을 고정해 update가 없어도 프레임은 흐른다.
 		if (o.timing) {
