@@ -6,3 +6,4 @@ export { themePath, themeUsage, type ThemeMeta, type ThemePatch } from './theme.
 export type { ThemeIssue, ThemeReasons } from './theme.values.ts';
 export { specimenDeck, specimenPictures } from './specimen.values.ts';
 export { SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
+export { makeThemeCandidate } from './theme-candidate.server.ts';

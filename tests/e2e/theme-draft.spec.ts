@@ -150,6 +150,13 @@ test('원본 여백이 바뀌면 입력칸과 그림이 새 원본을 따르고 
 	await expect(field(page, '강조색')).toHaveValue('#446688');
 	await expect.poll(() => variable(page, '--color-accent')).toBe('#446688');
 	await expect(draft(page)).toContainText('원본이 바뀌었습니다');
+	await field(page, '후보 ID').fill('new-paper');
+	await field(page, '후보 이름').fill('바뀐 여백');
+	await expect(button(page, '새 후보로 저장')).toBeDisabled();
+	await button(page, '새 원본 확인').click();
+	await expect(button(page, '새 후보로 저장')).toBeEnabled();
+	await expect(left).toHaveValue('90');
+	await expect(field(page, '강조색')).toHaveValue('#446688');
 });
 
 test('판정 메모만 저장하면 초안에 원본 변경 알림이 뜨지 않는다', async ({ page, library }) => {
@@ -179,6 +186,7 @@ test('작업 사본에서 저장 제한을 알리고 원본 글꼴이 달라져�
 	await edit(page).click({ timeout: WAIT });
 	await readyStage(page, PAPER, 0);
 	await expect(draft(page)).toContainText('파일 편집용 작업 사본');
+	await expect(button(page, '새 후보로 저장')).toHaveCount(0);
 	await field(page, '본문 글꼴').selectOption({ label: '고정폭 · ui-monospace' });
 	await field(page, '본문 크기').fill('32');
 	await writeFile(file, (await readFile(file, 'utf8')).replace('--font-mono: ui-monospace, monospace;', '--font-mono: monospace;'));
@@ -225,12 +233,32 @@ test('테마의 글꼴 파일을 받지 못한 캡처도 편집한 값을 보존
 
 test.describe('휴대폰', () => {
 	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	test('후보의 입력칸과 단추는 미리보기 아래에 있고 44px 이상이다', async ({ page, library }) => {
+		test.setTimeout(90_000);
+		const hub = await library.start();
+		await page.goto(hub.url + '/themes?view=detail&theme=default');
+		await edit(page).tap({ timeout: WAIT });
+		await readyStage(page, 'default', 0);
+		const form = draft(page).locator('form');
+		await form.evaluate((node) => node.scrollIntoView({ block: 'start' }));
+		const stage = await page.locator('[data-stage="ready"]').boundingBox();
+		expect((await form.boundingBox())?.y).toBeGreaterThanOrEqual((stage?.y ?? 0) + (stage?.height ?? 0));
+		expect(await form.locator('input, button').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height >= 44))).toEqual([true, true, true]);
+		await field(page, '후보 ID').fill('wide');
+		await field(page, '후보 이름').fill('새 후보');
+		await field(page, '왼쪽 여백').fill('84');
+		await expect(button(page, '새 후보로 저장')).toBeEnabled();
+		await cancel(page).tap();
+		await expect(draft(page)).toHaveCount(0);
+	});
+
 	test('읽기 전용에서도 견본과 덱에 같은 초안을 열고 44px 이상으로 조작한다', async ({ page }) => {
 		test.setTimeout(120_000);
 		await page.goto('/themes?view=detail&theme=default&spec=1');
 		await edit(page).tap({ timeout: WAIT });
 		await readyStage(page, 'default', 0);
 		await expect(draft(page)).toContainText('읽기 전용');
+		await expect(button(page, '새 후보로 저장')).toHaveCount(0);
 		await field(page, '표지 제목 크기').fill('54');
 		await page.locator('#close-stage').tap();
 		await expect(page.locator('[data-spec]')).toBeVisible();
@@ -243,4 +271,49 @@ test.describe('휴대폰', () => {
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 		await cancel(page).tap();
 	});
+});
+
+test('후보 ID가 겹치거나 응답을 잃어도 입력을 남기고, 저장한 후보의 같은 장면을 다시 연다', async ({ page, library }) => {
+	test.setTimeout(150_000);
+	const hub = await library.start();
+	const { git } = library.repo;
+	const before = (await git('rev-parse', 'HEAD')).trim();
+	await page.goto(hub.url + '/themes?view=detail&theme=' + PAPER + '&stop=11');
+	await edit(page).click({ timeout: WAIT });
+	await readyStage(page, PAPER, 11);
+	await field(page, '왼쪽 여백').fill('84');
+	await field(page, '제목 글꼴').selectOption({ label: '고정폭 · ui-monospace' });
+	await field(page, '후보 ID').fill(PAPER);
+	await field(page, '후보 이름').fill('넓은 여백');
+	const save = button(page, '새 후보로 저장');
+	await save.click();
+	await expect(draft(page)).toContainText('이미 쓰는 테마 ID', { timeout: WAIT });
+	await expect(field(page, '왼쪽 여백')).toHaveValue('84');
+	await field(page, '후보 ID').fill('paper-wide');
+	await field(page, '본문 크기').fill('0');
+	await expect(save).toBeDisabled();
+	await button(page, '본문 크기 초기화').click();
+	const sent: string[] = [];
+	await page.route('**/api/themes', async (route) => {
+		if (route.request().method() !== 'POST') return route.continue();
+		sent.push(route.request().postData() ?? '');
+		if (sent.length > 1) return route.continue();
+		const response = await route.fetch({ timeout: 90_000 });
+		expect(response.status()).toBe(201);
+		await route.abort();
+	});
+	await save.click();
+	await expect(draft(page)).toContainText('저장 결과를 확인하지 못했습니다', { timeout: 100_000 });
+	await expect(field(page, '후보 이름')).toHaveValue('넓은 여백');
+	await button(page, '다시 시도').click();
+	await expect(button(page, '후보 열기')).toBeEnabled({ timeout: WAIT });
+	expect(sent).toEqual([sent[0], sent[0]]);
+	await button(page, '후보 열기').click();
+	await readyStage(page, 'paper-wide', 11);
+	await page.reload();
+	await readyStage(page, 'paper-wide', 11);
+	await expect.poll(() => variable(page, '--layout-margin-left')).toBe('84px');
+	await expect.poll(() => variable(page, '--font-heading')).toBe('ui-monospace, monospace');
+	expect((await git('rev-parse', 'HEAD^')).trim()).toBe(before);
+	expect((await git('diff', '--name-only', before, 'HEAD')).trim().split('\n').every((path) => path.startsWith('themes/paper-wide/'))).toBe(true);
 });
