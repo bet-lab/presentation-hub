@@ -58,9 +58,13 @@ export function experimentScope(current: () => ExperimentStatus | null, idle: ()
 		const timer = setTimeout(() => void read(data.name, request.signal).then((found) => {
 			if (request.signal.aborted) return;
 			if (found && !matches(found, status, data)) result = { status, scope: null, problem: changed, since };
-			// 한 번 읽지 못한 것은 보던 까닭을 둔 채 다음 차례에 다시 읽는다.
-			else result = { ...last, scope: found ?? last.scope, over: Date.now() - since >= LIMIT };
-			if (found && !onlyWaiting(found) && comparing?.name === data.name) comparing.recheck();
+			else {
+				// 비교 화면이 아직 기다리는 목록이면 승인할 수 없다. 따라 읽을 때까지 기다림을 풀지 않는다.
+				const behind = !onlyWaiting(found) && comparing?.name === data.name && onlyWaiting(comparing.scope());
+				if (found && behind) comparing?.recheck();
+				// 어느 쪽이든 한 번 읽지 못한 것은 보던 까닭을 둔 채 다음 차례에 다시 읽는다.
+				result = { ...last, scope: found && !behind ? found : last.scope, over: Date.now() - since >= LIMIT };
+			}
 		}), AGAIN);
 		return () => {
 			clearTimeout(timer);

@@ -136,7 +136,10 @@ test('컴포넌트를 읽는 동안 비교 화면에서 연 실험 관리도 누
 	await retitle(trial, 'first', '기다린 뒤 합칠 제목');
 	await trial.save();
 	let waiting = true;
+	let after = 0;
 	await page.route('**/api/w/waiting/changes', async (route) => {
+		// 관리 창이 풀린 것을 안 뒤, 비교 화면이 따라 읽는 첫 조회는 실패한다.
+		if (!waiting && ++after === 2) return route.fulfill({ status: 503, json: { message: '잠시 읽지 못했습니다.' } });
 		const response = await route.fetch();
 		const body = await response.json();
 		await route.fulfill({ response, json: waiting ? { ...body, blocks: [{ code: 'build', waiting: true, message: '아직 읽는 중입니다.' }] } : body });
@@ -150,6 +153,7 @@ test('컴포넌트를 읽는 동안 비교 화면에서 연 실험 관리도 누
 	// 빌드가 끝났다는 알림을 놓쳐도 비교 화면까지 따라온다.
 	waiting = false;
 	await manage.getByRole('button', { name: '라이브에 합치기' }).click(SLOW);
+	expect(after).toBeGreaterThan(2);
 	await expect(page.getByRole('dialog')).toContainText('실험 전체 합치기');
 });
 
