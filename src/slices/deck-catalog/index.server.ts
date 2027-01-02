@@ -10,3 +10,4 @@ export type { DeckListJson } from './list.wire.ts';
 export { FORM_COOKIE } from './list-view.values.ts';
 export type { FieldJson, SceneMetaJson, SceneMetaListJson, OpenDeckJson } from './ports.ts';
 export { presenterDeck, type PresenterDeckJson, type PresenterStopJson } from './presenter-notes.server.ts';
+export { handoutGrid } from './handout.wire.ts';

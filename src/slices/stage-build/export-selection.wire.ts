@@ -6,3 +6,8 @@ export const exportSelection = v.strictObject({
 	generation: v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/))
 });
 export type ExportSelectionJson = v.InferOutput<typeof exportSelection>;
+
+export const handout = v.strictObject({
+	paper: v.picklist(['A4', 'Letter']), perPage: v.picklist([2, 3, 4, 6]), ruled: v.boolean()
+});
+export type HandoutJson = v.InferOutput<typeof handout>;

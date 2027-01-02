@@ -7,6 +7,7 @@ import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import * as processes from '../../src/platform/child-json.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { buildGeneration, createDeckExport, createDeckPrint, type BuiltGenerationJson, type PdfRequestJson, type PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
+import { handoutGrid } from '../../src/slices/deck-catalog/index.server.ts';
 import { deckIdIssue } from '../../src/slices/deck-editing/index.server.ts';
 import { withBakeLock } from '../../src/slices/stage-build/bake-output.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
@@ -50,7 +51,7 @@ function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async (
 		return use({ generation: ready ? built : null, lastBuild: null }, contentRoot);
 	};
 	const make = createDeckPrint({
-		hubRoot: HUB, expandDeck, engine: 'chromium',
+		hubRoot: HUB, expandDeck, handoutGrid, engine: 'chromium',
 		openDeck: async (o) => {
 			opened.push(o.id);
 			await opening();
@@ -148,6 +149,9 @@ it('형식과 그 형식의 선택을 JSON 으로 적지 않은 요청과, 라�
 	expect((await download(ask({ format: 'pdf', pages: 'slide' }), 'demo')).status).toBe(200);
 	for (const body of [
 		'', '{', null, {}, { format: 'pdf' }, { format: 'pdf', pages: 'beat' }, { format: 'pdf', pages: 'slide', engine: 'webkit' }, { format: 'pdf', pages: 'slide', notes: true },
+		{ format: 'pdf', pages: { paper: 'A4', perPage: 5, ruled: true } },
+		{ format: 'pdf', pages: { paper: 'A3', perPage: 4, ruled: true } },
+		{ format: 'pdf', pages: { paper: 'Letter', perPage: 3, ruled: true }, notes: true },
 		{ format: 'html' }, { format: 'docx', notes: true }
 	]) {
 		for (const workspace of [undefined, 'lab']) expect((await download(ask(body), 'demo', workspace)).status, JSON.stringify(body)).toBe(400);

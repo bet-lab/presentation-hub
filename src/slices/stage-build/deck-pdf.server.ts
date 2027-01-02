@@ -1,4 +1,5 @@
-import type { ExportSelectionJson } from './export-selection.wire.ts';
+import { makeHandout, type HandoutGrid } from './handout.server.ts';
+import type { ExportSelectionJson, HandoutJson } from './export-selection.wire.ts';
 import { failedCaptureStop } from '../../platform/capture-browser.server.ts';
 import { deckIsMissing, sceneMetasOf, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
 import { slideNumber, stopPlaces } from './stop-places.server.ts';
@@ -12,7 +13,7 @@ type Copy = { text: string; originals: readonly string[] };
 type Range = ExportSelectionJson & { ids: string[] };
 type Wanted =
 	| { format: 'preview'; run: string }
-	| { format: 'pdf'; pages: PdfPagesJson; missing?: Missing; range?: Range; selection?: ExportSelectionJson }
+	| { format: 'pdf'; pages: PdfPagesJson | HandoutJson; missing?: Missing; range?: Range; selection?: ExportSelectionJson }
 	| { format: 'png'; generation: string; segment: string; beat: number; source: { tag: string } | { copy: string } };
 type Ready = Extract<PreparedPdf, { ok: true }>;
 type Failure = Extract<PdfResultJson, { ok: false }>;
@@ -26,6 +27,7 @@ type DeckPrintPorts = {
 		excluded: number; runs: { id: string; name: string }[]; slides: { id: string; title: string; stops: number }[]
 	}>;
 	expandDeck: ExpandPrintDeck;
+	handoutGrid: HandoutGrid;
 	capturePdf(o: PdfRequestJson, signal: AbortSignal): Promise<PdfResultJson>;
 	capturePng(o: PdfRequestJson, signal: AbortSignal): Promise<{ ok: true; png: Uint8Array } | Failure>;
 };
@@ -41,7 +43,7 @@ function oneSlide(ready: Ready, wanted: Extract<Wanted, { format: 'png' }>, id: 
 
 /** 덱과 세대만 읽기 차례 안에서 고정한다. PNG는 저장본의 판이나 발표 사본을 확인하지 못하면 찍지 않는다. */
 function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSignal, read: ReadDeck, workspace?: string) {
-	return read(async (snapshot, contentRoot): Promise<(Ready & { file: string }) | Response> => {
+	return read(async (snapshot, contentRoot): Promise<(Ready & { file: string; handout?: HandoutJson & { numbers: number[] } }) | Response> => {
 		const { generation } = snapshot;
 		const source = wanted.format === 'png' ? wanted.source : null;
 		const copy = source && 'copy' in source ? await o.readCopy(id, source.copy, workspace) : undefined;
@@ -89,15 +91,20 @@ function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSig
 			return Response.json({ missing }, { status: 409, headers });
 		}
 		if (!opened.ok && opened.errors[0]?.rule === 'deck-empty') return plainText(409, NO_SLIDES_TO_EXPORT);
+		const pages = wanted.format === 'png' ? wanted : typeof wanted.pages === 'object' ? 'slide' : wanted.pages;
 		const prepared = await preparePdf({
-			id, generation, opened, derived, pages: wanted.format === 'pdf' ? wanted.pages : wanted, selected,
+			id, generation, opened, derived, pages, selected,
 			engine: o.engine, contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
 		});
 		if (!prepared.ok && prepared.reason === 'unknown-stop') return plainText(409, prepared.summary);
 		if (!prepared.ok) return plainText(409, wanted.format === 'png'
 			? '덱이나 테마에 문제가 있어 PNG를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.'
 			: '덱에 문제가 있어 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.');
-		return wanted.format === 'png' ? oneSlide(prepared, wanted, id) : { ...prepared, file: id, ...((range || run) && { firstPage }) };
+		if (wanted.format === 'png') return oneSlide(prepared, wanted, id);
+		const handout = typeof wanted.pages === 'object' && {
+			...wanted.pages, numbers: [...positions].flatMap(([id, number]) => !selected || selected.has(id) ? [number] : [])
+		};
+		return { ...prepared, file: id, ...(handout && { handout }), ...((range || run) && { firstPage }) };
 	});
 }
 
@@ -124,7 +131,9 @@ export function createDeckPrint(o: DeckPrintPorts) {
 			if (ready instanceof Response) return ready;
 			const result = await (wanted.format === 'png' ? o.capturePng : o.capturePdf)(ready.request, signal);
 			if (result.ok) {
-				const bytes = Buffer.from('png' in result ? result.png : result.pdf);
+				const bytes = Buffer.from('png' in result ? result.png : ready.handout
+					? await makeHandout(result.pdf, ready.handout, o.handoutGrid, signal)
+					: result.pdf);
 				return deckFile(ready.file, 'png' in result ? 'png' : 'pdf', { bytes, size: bytes.length });
 			}
 			console.error(`${id} 덱의 ${format}를 찍지 못했다(${result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop + 1}`}): ${result.message}`);
