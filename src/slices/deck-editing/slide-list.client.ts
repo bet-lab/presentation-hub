@@ -37,7 +37,7 @@ function slideOf(deck: DeckJson, segment: SegmentJson, index: number, generation
 		id, scene, title: segmentTitle(segment, meta), name: meta?.name ?? '', texts,
 		notes: lines([notes, ...beats.map((beat) => beat.notes)]), ...(origin !== undefined && { source: origin }), stops: beats.length,
 		look: generation === undefined ? '' : lookName({ deck, generation: { id: generation } }, { segment, index }), same: contentName(segment),
-		whole: wholeName(segment), ...(kept && { kept }), ...(segment.skip && { skip: segment.skip })
+		whole: wholeName(segment), ...(segment.section && { section: segment.section }), ...(kept && { kept }), ...(segment.skip && { skip: segment.skip })
 	};
 }
 

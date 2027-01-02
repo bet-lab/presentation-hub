@@ -34,6 +34,7 @@
 	/** 하나만 골랐으면 그림의 테두리로 충분하다. 바탕까지 깔면 그 칸의 글만 안으로 들여 쓴 것처럼 보인다 */
 	const tinted = $derived(chosen && view.chosen.length > 1);
 	const takes = $derived(row.segment.takes?.length ?? 0);
+	const section = $derived(view.deck.sections?.find(({ id }) => id === row.segment.section));
 	const facts = $derived(row.missing ? '컴포넌트 없음' :
 		[row.segment.beats.length > 0 && `장면 ${row.segment.beats.length + 1}개`, takes > 0 && `버전 ${takes}개`].filter(Boolean).join(' · '));
 </script>
@@ -48,6 +49,7 @@
 			<span class="shrink-0 tabular-nums text-muted-foreground">{row.index + 1}</span>
 			<span class="truncate font-medium">{row.title}</span>
 		</span>
+		{#if section}<span class="truncate text-2xs text-muted-foreground" title={section.name}>구역 · {section.name}</span>{/if}
 		{#if excerpt}<span class="truncate text-2xs text-muted-foreground" data-excerpt>{excerpt.place} · <MarkedText parts={excerpt.parts} /></span>{/if}
 		{#if row.segment.skip || facts}
 			<span class="flex min-w-0 gap-1.5 text-2xs text-muted-foreground">

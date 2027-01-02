@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EditJson } from './edit.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
-import { copyText, pastedEdit } from './editor-clipboard.client.ts';
+import { clipChosen, copyText, pastedEdit } from './editor-clipboard.client.ts';
 import type { EditorPosition } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
@@ -392,6 +392,24 @@ describe('덱 편집 탭', () => {
 		const waiting = t.actions.saved(new AbortController().signal);
 		slow.resolve(read(original, 'b', false));
 		expect(await waiting).toBe(true);
+	});
+
+	it('구역의 마지막 슬라이드를 잘라 같은 덱에 붙이면 이름도 되살린다', async () => {
+		const t = tab();
+		const sections = [{ id: 'start', name: '도입' }];
+		await t.open(read({ ...original, sections, segments: [{ ...original.segments[0], section: 'start' }, original.segments[1]] }));
+		const clip = clipChosen(t.view, true);
+		if (!clip || typeof clip === 'string') throw new Error('선택한 슬라이드가 없다');
+		const { text } = clip;
+		t.actions.commit({ kind: 'remove', ids: ['a'] });
+		expect(t.view.deck.sections).toBeUndefined();
+		const op = pastedEdit(text, t.view, () => 'copy');
+		if (!op || typeof op === 'string') throw new Error('붙일 슬라이드를 읽지 못했다');
+		expect(t.actions.commit(op)).toBe(true);
+		expect(t.view.deck.segments.at(-1)?.section).toBe('start');
+		expect(t.view.deck.sections).toEqual(sections);
+		expect(t.step('undo')).toBe(true);
+		expect(t.view.deck.sections).toBeUndefined();
 	});
 
 	it('다른 덱의 단독 구간은 새 묶음, 같은 덱의 단독 구간은 독립 복사로 붙인다', async () => {

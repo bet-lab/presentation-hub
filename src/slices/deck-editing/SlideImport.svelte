@@ -13,6 +13,7 @@
 	import type { DeckSaveState } from './save.client.ts';
 	import { bringSlides, broughtTerms, firstPlace, notNow, spotIn } from './segment-import.client.ts';
 	import { createSource } from './segment-import.svelte.ts';
+	import { copiedSections } from './sections.client.ts';
 	import { currentDeck, placeOf, placesIn, type DeckChoice } from './segment-send.client.ts';
 	import SourceDecks from './SourceDecks.svelte';
 	import SourceSlides from './SourceSlides.svelte';
@@ -154,6 +155,7 @@
 					{#if notes}<p class="min-w-0 text-muted-foreground">{notes}</p>{/if}
 				</div>
 			{/if}
+			{#if deck && picked.length && now.sections}<p class="wrap-anywhere">{copiedSections(now, deck.segments.filter((row) => picked.includes(row.id)))}</p>{/if}
 			{#if deck && picked.length}
 				<ThemedSlides theme={now.theme} language={now.language} workspace={view.workspace} slides={deck.segments.filter(({ id }) => picked.includes(id)).map((segment) => ({
 					key: segment.id, theme: deck.theme, language: deck.language, canvas: deck.canvas,

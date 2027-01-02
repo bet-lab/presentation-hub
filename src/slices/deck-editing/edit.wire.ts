@@ -59,11 +59,11 @@ const shift = v.pipe(v.unknown(), v.transform(ListShift.parse), v.custom<ListShi
 const props = v.pipe(v.unknown(), v.transform(Props.parse), v.custom<Props>((value) => value instanceof Props));
 const required = v.nonOptional(v.unknown());
 const action = v.variant('kind', [
-	v.strictObject({ kind: v.literal('insert'), id: target, index: place, scene: v.string(), seed: required, props: required }),
-	v.strictObject({ kind: v.literal('move'), ids: targets, index: place }),
+	v.strictObject({ kind: v.literal('insert'), id: target, index: place, side: v.optional(v.picklist(['before', 'after'])), scene: v.string(), seed: required, props: required }),
+	v.strictObject({ kind: v.literal('move'), ids: targets, index: place, side: v.optional(v.picklist(['before', 'after'])) }),
 	v.strictObject({
 		kind: v.literal('duplicate'), index: place, ids: v.array(target), parts: v.array(part),
-		clip: v.strictObject({ deckId: v.string(), canvas: v.optional(required), segments: v.array(required) }),
+		clip: v.strictObject({ deckId: v.string(), canvas: v.optional(required), sections: v.optional(v.array(required)), cutSections: v.optional(v.array(v.string())), segments: v.array(required) }),
 		redraw: v.optional(v.literal(true))
 	}),
 	v.strictObject({ kind: v.literal('remove'), ids: targets }),
@@ -111,7 +111,7 @@ const action = v.variant('kind', [
 export function readEdit(
 	input: unknown,
 	scenes: SceneMetas,
-	readClip: (clip: { deckId: string; canvas?: unknown; segments: unknown[] }) => Revision | Errors,
+	readClip: (clip: { deckId: string; canvas?: unknown; sections?: unknown[]; cutSections?: string[]; segments: unknown[] }) => Revision | Errors,
 	readVersion: (deck: unknown) => Revision | Errors,
 	matches: (expected: string) => boolean
 ): Edit | Restore | Errors {

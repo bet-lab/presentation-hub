@@ -26,6 +26,11 @@
 	let viewport = $state<DOMRectReadOnly>();
 	let contents = $state<DOMRectReadOnly>();
 	const count = $derived(view?.choices.length ?? 0);
+	const detached = $derived.by(() => {
+		const removed: number[] = [];
+		if (shown && view && picks.size === count) session.planConflict(number)?.resolve(picks, removed);
+		return removed;
+	});
 	const onlyVersions = $derived(view?.choices.every((choice) => choice.selectionOnly));
 	const mixed = $derived(!onlyVersions && view?.choices.some((choice) => choice.selectionOnly));
 	// 같은 판을 다시 읽을 때는 잠시 번호만 사라진다. 그동안 선택은 간직하고 저장은 막는다.
@@ -88,6 +93,8 @@
 			<Dialog.Description aria-live="polite">
 				{#if moved || !view}
 					{notice}
+				{:else if detached.length}
+					구역이 끊겨 {detached.join(', ')}번 슬라이드를 구역에서 뺍니다. 슬라이드와 노트는 남습니다.
 				{:else if !count}
 					따로 고를 항목이 없습니다. 양쪽 변경을 모두 함께 저장합니다.
 				{:else if onlyVersions}

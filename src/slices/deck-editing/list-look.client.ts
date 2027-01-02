@@ -28,3 +28,15 @@ export function readReopen(storage: () => Pick<Storage, 'getItem'> = () => local
 export function keepReopen(reopen: boolean, storage: () => Pick<Storage, 'setItem'> = () => localStorage) {
 	try { storage().setItem(REOPEN, reopen ? 'yes' : 'no'); } catch { /* 저장 공간을 쓸 수 없어도 이 탭에서는 기억한다. */ }
 }
+
+/** 같은 브라우저라도 실험과 라이브, 덱마다 따로 기억한다. */
+export function foldedSections(key: string): string[] {
+	try {
+		const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+		return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+	} catch { return []; }
+}
+
+export function keepSections(key: string, ids: string[]) {
+	try { localStorage.setItem(key, JSON.stringify(ids)); } catch { /* 이 탭에서만 접어 둔다. */ }
+}

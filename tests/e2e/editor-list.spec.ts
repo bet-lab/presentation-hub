@@ -868,7 +868,7 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await heading(page, 'q').click({ modifiers: ['Shift'] });
 	await heading(page, 'q').click({ button: 'right' });
 	await expect(menu(page)).toContainText('슬라이드 2장');
-	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, /^버전으로 합치기/, '전환 바꾸기', '발표·내보내기에서 제외', '발표 구성으로 저장', '다른 덱으로 복사…', '다른 덱으로 이동…', '내보내기…', '에이전트용 주소 복사', /^\s*슬라이드 2장 삭제/]);
+	await expect(menu(page).getByRole('menuitem')).toHaveText([/^복제/, /^복사/, /^잘라내기/, /^버전으로 합치기/, '전환 바꾸기', '구역으로 묶기…', '발표·내보내기에서 제외', '발표 구성으로 저장', '다른 덱으로 복사…', '다른 덱으로 이동…', '내보내기…', '에이전트용 주소 복사', /^\s*슬라이드 2장 삭제/]);
 	await menu(page).getByRole('menuitem', { name: /^잘라내기/ }).click();
 	await order(page, [r, s, t, u]);
 	await expect(page.getByText(/^슬라이드 2장을 잘라냈습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
@@ -897,6 +897,7 @@ test('메뉴로 잘라 내 다른 자리에 붙이고, 이어진 구간의 일�
 	await expect(page.getByText(/^슬라이드 2장을 복사했습니다\. .+로 붙여넣으세요\.$/)).toBeVisible();
 	await expect(button(page, '모두 고르기')).toHaveCount(0);
 
+	await expect(menu(page)).toHaveCount(0);
 	await page.keyboard.press('Shift+F10');
 	if (!await menu(page).isVisible()) await heading(page, 's').click({ button: 'right' });
 	await menu(page).getByRole('menuitem', { name: '에이전트용 주소 복사' }).click();
@@ -1156,7 +1157,7 @@ test.describe('손가락 화면', () => {
 		await more.tap();
 		await expect(menu(page)).toHaveCSS('outline-style', 'none');
 		const rows = menu(page).getByRole('menuitem');
-		await expect(rows).toHaveCount(12);
+		await expect(rows).toHaveCount(13);
 		await expect.poll(() => rows.evaluateAll((items) => Math.min(...items.map((item) => item.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(44);
 		await rows.filter({ hasText: '복제' }).tap();
 		await expect.poll(async () => (await ids(page)).length).toBe(7);

@@ -25,14 +25,15 @@
 	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
 	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
+	import { consecutive } from './sections.client.ts';
 	import RunEditor from './RunEditor.svelte';
 	import SkipItems from './SkipItems.svelte';
 	import { entrances } from './timeline-controls.client.ts';
 
-	let { view, actions, open = $bindable(), from, at, aimed, restore, send, png, exportFile }: EditorPart & {
+	let { view, actions, open = $bindable(), from, at, aimed, restore, send, group, png, exportFile }: EditorPart & {
 		/** 메뉴를 연 때의 덱 */
 		from: DeckJson | undefined;
-		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void; png(): void; exportFile(): void;
+		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void; group(): void; png(): void; exportFile(): void;
 	} = $props();
 	/** 메뉴에서 창을 열었으면 초점은 그 창의 것이다. */
 	let openedDialog = false;
@@ -105,6 +106,9 @@
 				</DropdownMenu.RadioGroup>
 			</DropdownMenu.SubContent>
 		</DropdownMenu.Sub>
+		<DropdownMenu.Item class={item} disabled={!view.writable || !consecutive(view.deck, view.chosen)} onSelect={onAimed(() => { openedDialog = true; group(); })}>
+			<FolderInput aria-hidden="true" />구역으로 묶기…
+		</DropdownMenu.Item>
 		<SkipItems {view} {actions} {aimed} show={run => editor.show(run)} />
 		<DropdownMenu.Separator />
 		<!-- 보내기와 참조는 저장된 지금 덱의 구간을 가리킨다 -->

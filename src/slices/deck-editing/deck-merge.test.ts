@@ -329,6 +329,20 @@ it('한 허브가 강조하고 다른 허브가 같은 칸 앞에 글을 넣으�
 	expect(mergeDecks(base, emphasis, deck([segment('a', title, { marks: [{ ...mark, nth: 1 }] })]))).toBeNull();
 });
 
+it('강조하면서 구역을 옮기거나 제외한 슬라이드에 다른 허브가 글을 고쳐도 함께 합친다', () => {
+	const mark = { at: '/title', text: '15분', bold: true } as const;
+	const sections = [{ id: 'one', name: '도입' }, { id: 'two', name: '결과' }];
+	const rows = (first: SegmentJson) => deck([first, segment('b', 'b', { section: 'one' }), segment('c', 'c', { section: 'two' })], { sections });
+	const base = rows(segment('a', '15분 발표', { section: 'one' }));
+	const edited = rows(segment('a', '15분 발표와 토론', { section: 'one' }));
+	for (const moved of [{ section: 'two' }, { section: 'one', skip: true as const }]) {
+		const styled = rows(segment('a', '15분 발표', { ...moved, marks: [mark] }));
+		const joined = rows(segment('a', '15분 발표와 토론', { ...moved, marks: [mark] }));
+		expect(mergeDecks(base, styled, edited)).toEqual(joined);
+		expect(mergeDecks(base, edited, styled)).toEqual(joined);
+	}
+});
+
 it.each([
 	['15분 발표', '15분 15분 발표', '15분'],
 	['100명', '1000명', '00']
