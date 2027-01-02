@@ -6,8 +6,10 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { catalogOf, readJson } from './comparison.client.ts';
 
-	let { workspace, theme, tag, deck, stop, manage }: {
+	let { workspace, theme, tag, deck, stop, layout, manage }: {
 		workspace: string; theme: string; tag: string; deck: string; stop: number;
+		/** 라이브에서도 이어 쓸 보기와 거르기 */
+		layout: Record<string, string>;
 		manage: (trigger: HTMLElement, closed: () => void) => void;
 	} = $props();
 
@@ -16,7 +18,7 @@
 	let returning = false;
 	let live = $state<'waiting' | 'same' | 'different' | 'missing' | 'unknown'>('waiting');
 	const href = $derived(resolve('/(hub)/(live)/themes') + '?' + new SvelteURLSearchParams({
-		theme, candidate: tag.slice(1, -1), ...(deck && { deck }), stop: String(stop), large: '1'
+		...layout, theme, candidate: tag.slice(1, -1), ...(deck && { deck }), stop: String(stop), large: '1'
 	}));
 
 	// 관리 창에서 돌아온 초점은 확인 중에도 그대로 두고, 단추가 링크로 바뀌면 이어 준다.

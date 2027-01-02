@@ -7,7 +7,7 @@ import { deck, openChanges, segment } from '../integration/changes-fixture.ts';
 import { format, path } from '../integration/deck-save-fixture.ts';
 
 it('실험 관리와 비교가 설정과 파일, 덱, 슬라이드 번호, 차단 사유와 승인 태그까지 같은 판을 읽는다', async () => {
-	const { changes, edit, commitLive } = await openChanges(undefined, {}, true, true);
+	const { changes, edit, commitLive, build } = await openChanges(undefined, {}, true, true);
 	async function compare(ready: boolean) {
 		const body = await changes();
 		const review = readChanges(body);
@@ -24,6 +24,10 @@ it('실험 관리와 비교가 설정과 파일, 덱, 슬라이드 번호, 차�
 	expect((await compare(false))?.setup).toEqual(['.gitignore', 'tsconfig.json']);
 	await edit({ 'tsconfig.json': '{}\n' });
 	expect((await compare(true))?.setup).toEqual(['.gitignore']);
+	// 비교 화면의 목록을 받은 관리 창도 기다리면 풀리는 까닭을 가린다.
+	build.settled = false;
+	expect((await compare(false))?.blocks).toMatchObject([{ code: 'build', waiting: true }]);
+	build.settled = true;
 	await edit({ [path]: format(deck(segment('a'), segment('b', '실험'), segment('c'))) });
 	expect((await compare(true))?.decks).toEqual([{
 		title: '책', id: 'book', kind: 'changed', settings: [], segments: [{ now: { number: 2 }, next: { number: 2 } }]

@@ -131,6 +131,56 @@ test('실험의 메뉴와 창에서 열어 구간을 넘기며 그림과 바뀐 
 	await expect(page.locator('[data-review=four]')).toBeVisible(SLOW);
 });
 
+test('컴포넌트를 읽는 동안 비교 화면에서 연 실험 관리도 누르지 않고 합칠 수 있게 된다', async ({ page, site }) => {
+	const trial = await site.take('waiting');
+	await retitle(trial, 'first', '기다린 뒤 합칠 제목');
+	await trial.save();
+	let waiting = true;
+	let after = 0;
+	await page.route('**/api/w/waiting/changes', async (route) => {
+		// 관리 창이 풀린 것을 안 뒤, 비교 화면이 따라 읽는 첫 조회는 실패한다.
+		if (!waiting && ++after === 2) return route.fulfill({ status: 503, json: { message: '잠시 읽지 못했습니다.' } });
+		const response = await route.fetch();
+		const body = await response.json();
+		await route.fulfill({ response, json: waiting ? { ...body, blocks: [{ code: 'build', waiting: true, message: '아직 읽는 중입니다.' }] } : body });
+	});
+	await page.goto(site.url + '/w/waiting/changes');
+	await expect(notice(page)).toContainText('아직 읽는 중입니다.', SLOW);
+	await page.getByTestId('workspace-menu').click();
+	await page.getByRole('menuitem', { name: '실험 관리' }).click();
+	const manage = page.getByRole('dialog', { name: '실험 관리' });
+	await expect(manage).toContainText('자동으로 다시 확인합니다.', SLOW);
+	// 빌드가 끝났다는 알림을 놓쳐도 비교 화면까지 따라온다.
+	waiting = false;
+	await manage.getByRole('button', { name: '라이브에 합치기' }).click(SLOW);
+	expect(after).toBeGreaterThan(2);
+	await expect(page.getByRole('dialog')).toContainText('실험 전체 합치기');
+});
+
+test('기다리던 빌드가 실패하면 비교 화면이 다시 읽지 못해도 실험 관리가 까닭을 바로 알린다', async ({ page, site }) => {
+	const trial = await site.take('broken');
+	await retitle(trial, 'first', '빌드를 기다리는 제목');
+	await trial.save();
+	let waiting = true;
+	let after = 0;
+	await page.route('**/api/w/broken/changes', async (route) => {
+		if (!waiting && ++after > 1) return route.fulfill({ status: 503, json: { message: '잠시 읽지 못했습니다.' } });
+		const response = await route.fetch();
+		const block = waiting ? { code: 'build', waiting: true, message: '아직 읽는 중입니다.' } : { code: 'build', message: '마지막 빌드가 실패했습니다.' };
+		await route.fulfill({ response, json: { ...await response.json(), blocks: [block] } });
+	});
+	await page.goto(site.url + '/w/broken/changes');
+	await expect(notice(page)).toContainText('아직 읽는 중입니다.', SLOW);
+	await page.getByTestId('workspace-menu').click();
+	await page.getByRole('menuitem', { name: '실험 관리' }).click();
+	const manage = page.getByRole('dialog', { name: '실험 관리' });
+	await expect(manage).toContainText('자동으로 다시 확인합니다.', SLOW);
+	waiting = false;
+	await expect(manage).toContainText('마지막 빌드가 실패했습니다.', { timeout: 15_000 });
+	await expect(manage).not.toContainText('자동으로 다시 확인합니다.');
+	await expect(manage.getByRole('button', { name: '라이브에 합치기' })).toHaveCount(0);
+});
+
 test('장면 코드만 바뀐 구간은 멈춘 화면이 같으면 접고, 다르면 처음 다른 멈춤점에서 연다', async ({ page, context, site }) => {
 	const trial = await site.take('code');
 	await editScene(trial);

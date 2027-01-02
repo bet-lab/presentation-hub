@@ -73,3 +73,7 @@ const themeUndo = v.pipe(v.strictObject({
 }), v.check(({ from, to }) => from !== to));
 export type ThemeUndo = v.InferOutput<typeof themeUndo>;
 export const readThemeUndo = (text: string) => v.parse(themeUndo, JSON.parse(text));
+
+const themeView = v.strictObject({ workspace: themeUndo.pipe[0].entries.workspace, deck: deckId, search: v.pipe(v.string(), v.maxLength(1000)) });
+export type ThemeView = v.InferOutput<typeof themeView>;
+export const readThemeView = (text: string) => v.parse(themeView, JSON.parse(text));

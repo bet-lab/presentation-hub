@@ -255,7 +255,7 @@ test('견본 덱을 보는 동안에는 덱을 고르면 테마를 쓸 수 있�
 	await deck(page).selectOption('pages');
 	await expect(page.locator('[data-use]').first()).toBeEnabled({ timeout: WAIT });
 	await expect(line).toHaveCount(0);
-	await expect(page.getByRole('link', { name: '덱 편집 열기' })).toHaveAttribute('href', '/decks/pages/edit');
+	await expect(page.getByRole('link', { name: '덱 편집 열기' })).toHaveAttribute('href', '/decks/pages/edit?panel=deck');
 	const search = page.getByRole('searchbox', { name: '테마 검색' });
 	const beforeSearch = await page.getByRole('combobox', { name: '테마 선택' }).inputValue();
 	await search.fill('no-match-xyz');

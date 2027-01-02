@@ -97,7 +97,8 @@
 		approve() {
 			if (view.approvable) view.setAsking(true);
 		},
-		back: view.back
+		back: view.back,
+		recheck: view.recheck
 	}));
 
 	const keys = new Map([['ArrowUp', () => view.step(-1)], ['ArrowDown', () => view.step(1)], ['ArrowLeft', () => view.turn(-1)], ['ArrowRight', () => view.turn(1)]]);

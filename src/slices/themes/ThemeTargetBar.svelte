@@ -7,7 +7,7 @@
 
 	let {
 		mode, deck, title, showDeckId = false, duplicateDecks = new Set<string>(), slideCount, usingId, usingName, selected, place, stop, total, editHref, decks, canChooseDeck,
-		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction, insertTemplate, application
+		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction, editTheme, insertTemplate, application
 	}: {
 		mode: 'compare' | 'enlarged';
 		/** 비어 있으면 내장 견본 덱을 보는 중이다 */
@@ -35,6 +35,8 @@
 		language?: string;
 		chooseDeck: (id: string) => void;
 		useAction?: Snippet<[ThemeMeta]>;
+		/** 보던 장면에서 초안을 여는 단추. 검사 칸이나 초안이 열려 있으면 그쪽에 있다 */
+		editTheme?: Snippet<[ThemeMeta]>;
 		insertTemplate?: Snippet;
 		application?: Snippet;
 	} = $props();
@@ -104,6 +106,7 @@
 				{#if editHref}
 					<Button variant="outline" href={editHref} class="max-sm:w-full [@media(hover:none)]:min-h-11">덱 편집 열기</Button>
 				{/if}
+				{#if selected && editTheme}<span class="contents max-sm:*:w-full">{@render editTheme(selected)}</span>{/if}
 				{#if selected && usingId && useAction}
 					{@render useAction(selected)}
 				{/if}
@@ -136,6 +139,7 @@
 					{/if}
 				</div>
 				<div class="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
+					{#if selected && editTheme}<span class="contents max-sm:*:w-full">{@render editTheme(selected)}</span>{/if}
 					{@render insertTemplate?.()}
 					{#if canChooseDeck}
 						<Button variant="outline" bind:ref={pickTrigger} aria-expanded={pickingDeck}

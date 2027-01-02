@@ -39,6 +39,7 @@
 	import ThemeTargetBar from './ThemeTargetBar.svelte';
 	import ThemeUse from './ThemeUse.svelte';
 	import { removeTheme } from './theme-removal.svelte.ts';
+	import { layoutOf, rememberThemeView, returningThemeView } from './theme-view.client.ts';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
@@ -59,13 +60,17 @@
 	const deck = $derived(DeckId.parse(params.get('deck') ?? '')?.text ?? '');
 	const back = $derived.by(() => {
 		const segment = params.get('segment');
+		// 덱의 언어와 ‘이 덱으로 테마 비교’가 덱 설정에 있다.
 		const query = new SvelteURLSearchParams({ panel: 'deck' });
 		if (segment) {
 			query.set('segment', segment);
 			query.set('beat', params.get('beat') ?? '0');
 		}
-		return segment ? '?' + query : '';
+		return '?' + query;
 	});
+	// 편집기에 다녀온 사람에게 고른 테마와 거르기를 다시 고르게 하지 않는다.
+	const returning = untrack(() => returningThemeView(workspace, deck, query));
+	$effect(() => { if (deck) rememberThemeView(workspace, deck, query); });
 	const editHref = $derived(deck ? (workspace === null
 		? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back) : '');
@@ -441,6 +446,7 @@
 		reconnectEvents = () => {
 			if (events?.readyState === EventSource.CLOSED) connect();
 		};
+		if (Object.keys(returning).length) void tick().then(() => { if (!left) void update(returning); });
 		void session.refresh();
 		connect();
 		return () => {
@@ -639,7 +645,7 @@
 
 {#snippet availability()}
 	{#if workspace && manage && selected && selected.id !== 'default' && folderTag && !draft}
-		<ThemeAvailability {workspace} {manage} {deck} {stop} theme={selected.id} tag={folderTag} />
+		<ThemeAvailability {workspace} {manage} {deck} {stop} theme={selected.id} tag={folderTag} layout={layoutOf(query)} />
 	{/if}
 {/snippet}
 
@@ -696,6 +702,13 @@
 
 {#snippet inspect(frame: HTMLIFrameElement)}
 	{#if selected}<ThemeInspectOverlay {inspection} {frame} of={picture} {stop} {canvas} />{/if}
+{/snippet}
+
+{#snippet compareAll()}
+	{#if !draft && (diff.blocked || (deck && (diff.status || (selected && using && selected.id !== using))))}
+		<ThemeDiff {diff} current={using ? nameOf(using) : ''} candidate={selected?.name ?? ''} {canvas} {check}
+			enabled={!!using && !!selected && using !== selected.id && stopsSynced && !errorFor(selected.id) && !applied.busy} />
+	{/if}
 {/snippet}
 
 {#snippet editButton(theme: ThemeMeta)}
@@ -829,10 +842,7 @@
 	{#if using && !rows.some((theme) => theme.id === using)}
 		<p data-using-elsewhere>‘{deckToastTitle}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
 	{/if}
-	{#if !draft && (diff.blocked || (!large && deck && (diff.status || (selected && using && selected.id !== using))))}
-		<ThemeDiff {diff} current={using ? nameOf(using) : ''} candidate={selected?.name ?? ''} {canvas} {check}
-			enabled={!!using && !!selected && using !== selected.id && stopsSynced && !errorFor(selected.id) && !applied.busy} />
-	{/if}
+	{#if !large}{@render compareAll()}{/if}
 	{#if info?.withoutType && !applying && !inspecting}<p class="text-muted-foreground" data-without-type>아래 미리보기에는 덱 전체 글자 설정을 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
 		{#if !catalog || (!info && !failure)}
@@ -871,11 +881,13 @@
 							</div>
 						{/if}
 						<div class="xl:hidden empty:hidden">{@render options()}</div>
-						<ThemeTargetBar {application} mode="enlarged" {insertTemplate} {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+						<ThemeTargetBar {application} mode="enlarged" {insertTemplate} editTheme={draft || inspecting ? undefined : editButton} {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
 							{applyBlockedReason} {applyBlockId} language={languageText}
 							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
 							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={draft ? undefined : useEnlarged} />
+						<!-- 그림을 밀어내지 않게 적용 단추 아래에 둔다. -->
+						{@render compareAll()}
 						{@render sources(selected)}
 						{#if selected.reinterpret.length}<Reinterpretation theme={selected} />{/if}
 					</div>
