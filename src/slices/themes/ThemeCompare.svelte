@@ -39,6 +39,7 @@
 	import ThemeTargetBar from './ThemeTargetBar.svelte';
 	import ThemeUse from './ThemeUse.svelte';
 	import { removeTheme } from './theme-removal.svelte.ts';
+	import { layoutOf, rememberThemeView, returningThemeView } from './theme-view.client.ts';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
@@ -59,13 +60,17 @@
 	const deck = $derived(DeckId.parse(params.get('deck') ?? '')?.text ?? '');
 	const back = $derived.by(() => {
 		const segment = params.get('segment');
+		// 덱의 언어와 ‘이 덱으로 테마 비교’가 덱 설정에 있다.
 		const query = new SvelteURLSearchParams({ panel: 'deck' });
 		if (segment) {
 			query.set('segment', segment);
 			query.set('beat', params.get('beat') ?? '0');
 		}
-		return segment ? '?' + query : '';
+		return '?' + query;
 	});
+	// 편집기에 다녀온 사람에게 고른 테마와 거르기를 다시 고르게 하지 않는다.
+	const returning = untrack(() => returningThemeView(workspace, deck, query));
+	$effect(() => { if (deck) rememberThemeView(workspace, deck, query); });
 	const editHref = $derived(deck ? (workspace === null
 		? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back) : '');
@@ -441,6 +446,7 @@
 		reconnectEvents = () => {
 			if (events?.readyState === EventSource.CLOSED) connect();
 		};
+		if (Object.keys(returning).length) void tick().then(() => { if (!left) void update(returning); });
 		void session.refresh();
 		connect();
 		return () => {
@@ -639,7 +645,7 @@
 
 {#snippet availability()}
 	{#if workspace && manage && selected && selected.id !== 'default' && folderTag && !draft}
-		<ThemeAvailability {workspace} {manage} {deck} {stop} theme={selected.id} tag={folderTag} />
+		<ThemeAvailability {workspace} {manage} {deck} {stop} theme={selected.id} tag={folderTag} layout={layoutOf(query)} />
 	{/if}
 {/snippet}
 
