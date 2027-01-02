@@ -11,6 +11,7 @@ export type ScopeParts = {
 			canApprove(tag: string): boolean;
 			approve(): void;
 			back(tag: string): void;
+			recheck(): void;
 		}): () => void;
 		open(trigger: HTMLElement): void;
 	};

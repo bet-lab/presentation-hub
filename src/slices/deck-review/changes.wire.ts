@@ -44,7 +44,7 @@ const deck = v.object({
 });
 const changes = v.object({
 	live: text, head: text, base: text, tag: text, owner: v.picklist(['hub', 'files']),
-	blocks: v.array(v.object({ code: text, message: text })),
+	blocks: v.array(v.object({ code: text, message: text, waiting: v.optional(v.literal(true)) })),
 	/** 라이브와 실험의 그림을 그린 세대다. 아직 없으면 빈 글이다. */
 	built: v.object({ now: text, next: text }), decks: v.array(deck), outside: v.array(text),
 	files: v.array(text), setup: v.array(v.picklist(['.gitignore', 'tsconfig.json']))

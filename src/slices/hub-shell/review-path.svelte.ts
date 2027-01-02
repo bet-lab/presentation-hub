@@ -9,6 +9,8 @@ type Review = {
 	canApprove(tag: string): boolean;
 	approve(): void;
 	back(tag: string): void;
+	/** 관리 창에서 막힌 까닭이 풀렸다. 비교도 지금 판을 읽어야 승인할 수 있다 */
+	recheck(): void;
 };
 
 /** 주소에 아직 선택이 없을 때도 실제로 보고 있는 실험의 덱을 연다. */

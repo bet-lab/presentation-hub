@@ -60,6 +60,7 @@ export function experimentScope(current: () => ExperimentStatus | null, idle: ()
 			if (found && !matches(found, status, data)) result = { status, scope: null, problem: changed, since };
 			// 한 번 읽지 못한 것은 보던 까닭을 둔 채 다음 차례에 다시 읽는다.
 			else result = { ...last, scope: found ?? last.scope, over: Date.now() - since >= LIMIT };
+			if (found && !onlyWaiting(found) && comparing?.name === data.name) comparing.recheck();
 		}), AGAIN);
 		return () => {
 			clearTimeout(timer);

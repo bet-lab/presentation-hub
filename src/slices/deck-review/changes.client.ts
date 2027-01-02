@@ -250,6 +250,8 @@ export function createReview({ name, base, publish, openEvents, lost = [], reque
 			void read('show');
 		},
 		refresh: () => read('show'),
+		/** 관리 창이 먼저 확인한 것을 보던 목록을 둔 채 따라 읽는다. */
+		recheck: check,
 		setAsking(open: boolean) {
 			if (!open) {
 				if (state.asking) put({ asking: null });
