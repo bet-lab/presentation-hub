@@ -294,7 +294,7 @@
 				</div>
 			{/if}
 			{#if target}
-				{#if target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마({target.theme})로 바뀝니다.</p>{/if}
+				{#if target.theme !== now.theme}<p class="text-muted-foreground">글꼴과 색은 받는 덱의 테마로 바뀝니다.</p>{/if}
 				<!-- 받는 덱의 언어는 덱을 읽어야 안다. 그 전에는 그림 자리만 둔다. -->
 				<ThemedSlides theme={target.theme} language={receiver?.deck.language} workspace={view.workspace} slides={now.segments.filter(({ id }) => ids.includes(id)).map((segment) => ({
 					key: segment.id, theme: now.theme, language: now.language, canvas: now.canvas,

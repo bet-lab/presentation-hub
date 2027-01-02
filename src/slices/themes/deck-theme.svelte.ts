@@ -143,7 +143,7 @@ export function deckThemes(settled: (theme: string) => Promise<unknown>, review:
 		const observed = `‘${title}’ 덱은 지금 ‘${to.name}’ 테마를 씁니다. 누가 저장했는지는 확인할 수 없습니다.`;
 		if (undo) {
 			forget(space, target.id);
-			results.set(url, { message: outcome.ok ? `이전 테마 ‘${to.name}’로 되돌렸습니다.` : observed, expected: to.id });
+			results.set(url, { message: outcome.ok ? `이전에 쓰던 ‘${to.name}’ 테마로 되돌렸습니다.` : observed, expected: to.id });
 			return showResult(outcome.ok ? `‘${title}’ 덱을 ‘${to.name}’ 테마로 되돌렸습니다.` : observed, { id });
 		}
 		rememberThemeUndo({ workspace: space.workspace, deck: target.id, from: from.id, to: to.id });
