@@ -13,6 +13,13 @@ import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 type Rows = ReadonlyMap<string, SegmentJson>;
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b) || canonical(a) === canonical(b);
+
+/** 처음 다른 구간에서 멈춘다. 되돌릴 칸마다 부르므로 덱 전체를 글로 쓰지 않는다. */
+function sameDeck(a: DeckJson, b: DeckJson) {
+	const { segments: left, ...one } = a, { segments: right, ...other } = b;
+	return a === b || (left.length === right.length && same(one, other) && left.every((row, index) => same(row, right[index])));
+}
+
 const rowsOf = ({ segments }: DeckJson): Rows => new Map(segments.map((segment) => [segment.id, segment]));
 
 /** 한쪽만 바꿨으면 그쪽 값이고, 둘이 다르게 바꿨으면 null이다. 없는 값은 undefined다 */
@@ -230,8 +237,8 @@ export function mergeRuns(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
 /** 겹치지 않으면 합친 덱, 사람이 골라야 하면 null이다. 덱 검사는 부르는 쪽이 한다 */
 export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson, localSteps?: LocalSteps): DeckJson | null {
 	// 같은 판을 다시 합치면 구역의 차례와 빈 이름까지 그 판 그대로여야 한다.
-	const direct = pick(base, mine, theirs);
-	if (direct) return direct.value;
+	if (sameDeck(mine, base)) return theirs;
+	if (sameDeck(theirs, base) || sameDeck(mine, theirs)) return mine;
 	const keys = [...new Set([base, mine, theirs].flatMap((deck) => Object.keys(deck)))].filter((key) => key !== 'segments');
 	const settings: [string, unknown][] = [];
 	const runs = mergeRuns(base, mine, theirs);
