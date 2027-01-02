@@ -565,7 +565,7 @@ test('그림의 크기를 읽는 동안 다른 일을 하면 다른 장과 버�
 	await expect(use).toBeVisible();
 	await page.locator('[data-takes] [data-take="a"]').click();
 	await after(() => button(page, '직접 조작').click(), '직접 조작을 끝낸 뒤 그림을 넣으세요.');
-	await button(page, '조작 종료').click();
+	await button(page, '직접 조작 끝내기').click();
 	await after(async () => {
 		await openCrop(page);
 		await button(dialog(page), '취소').click();

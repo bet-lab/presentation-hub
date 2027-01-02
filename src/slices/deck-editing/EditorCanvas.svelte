@@ -266,7 +266,7 @@
 				{/if}
 				{#if !candidate}{@render pins.tools()}{/if}
 				<Button bind:ref={trigger} variant={interactive ? 'secondary' : 'ghost'} size="icon-sm" class="edit-action disabled:pointer-events-auto"
-					aria-label={interactive ? '조작 종료' : '직접 조작'} title={interactive ? '직접 조작 끝내기 (Esc)' : '직접 조작'} aria-pressed={interactive}
+					aria-label={interactive ? '직접 조작 끝내기' : '직접 조작'} title={interactive ? '직접 조작 끝내기 (Esc)' : '직접 조작'} aria-pressed={interactive}
 					disabled={!!candidate || !result || pins.active || scrubbing || layoutBusy} onclick={() => interactive = !interactive}>
 					<Pointer aria-hidden="true" />
 				</Button>

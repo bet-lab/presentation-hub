@@ -6,6 +6,7 @@
 	import DeckScreenLink from './DeckScreenLink.svelte';
 	import { editorFinals } from './editor-finals.svelte.ts';
 	import { savedTag, type EditorActions } from './editor.client.ts';
+	import { redoTitle, undoTitle } from './editor-clipboard.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
 	import { keepReopen, readReopen } from './list-look.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
@@ -65,7 +66,8 @@
 	let wide = $state(false);
 	/** 넓게 보기 전에 내용 칸이 펼쳐져 있었다. 접은 배치처럼 브라우저에 남긴다 */
 	let reopen = readReopen();
-	const phone = $derived(width < 680);
+	/** 한 줄에 두면 터치 화면에서 저장이 길어진 동안 제목이 잘린다. 제목과 저장 상태 아래로 도구와 발표 단추를 내린다 */
+	const narrow = $derived(width < 900);
 	const small = $derived(width > 0 && width < 1024);
 	const view = $derived(snapshot.view);
 	const title = $derived((view?.peek?.now ?? view?.deck)?.title ?? '');
@@ -145,7 +147,7 @@
 
 <div class={['panels min-w-0', { small, covered: overview }]} style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class={['bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2', { phone }]}>
+	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class={['bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2', { narrow }]}>
 		<h2 class="mr-auto min-w-0 text-sm font-semibold" aria-label={title} {title}>
 			{#if view?.writable && !view.peek}
 				<button type="button" class="-ml-1 flex max-w-[calc(100%+var(--spacing))] items-center gap-2 rounded-md px-1 py-1 hover:bg-muted hover:text-selected"
@@ -155,10 +157,10 @@
 			{:else}<span class="block truncate">{title}</span>{/if}
 		</h2>
 		<div class="tools flex items-center gap-1">
-			<Button size="icon-sm" variant="ghost" class={iconClass} aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
+			<Button size="icon-sm" variant="ghost" class={iconClass} aria-label="되돌리기" title={undoTitle()} disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
 				<Undo2 aria-hidden="true" />
 			</Button>
-			<Button size="icon-sm" variant="ghost" class={iconClass} aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => run('redo')}>
+			<Button size="icon-sm" variant="ghost" class={iconClass} aria-label="다시 실행" title={redoTitle()} disabled={pinActive || !snapshot.canRedo} onclick={() => run('redo')}>
 				<Redo2 aria-hidden="true" />
 			</Button>
 			<Button size="icon-sm" variant={past ? 'secondary' : 'ghost'} class="ml-1 {iconClass}" aria-label="이력" title="이력"
@@ -174,7 +176,7 @@
 					icon class={iconClass} />
 			{/if}
 			<Button size="icon-sm" variant="ghost" class={iconClass} aria-label="내보내기" aria-haspopup="dialog" aria-busy={savingExport || undefined}
-				title={savingExport ? '저장이 끝나면 내보냅니다' : '내보내기'} disabled={pinActive || !!view?.peek || savingExport}
+				title={savingExport ? '저장이 끝나면 내보냅니다' : '내보내기'} disabled={pinActive || !!view?.peek}
 				onclick={(event) => download(event.currentTarget)}><Download aria-hidden="true" /></Button>
 			{#if !small}
 				<Button variant={wide ? 'secondary' : 'ghost'} size="icon-sm" class="ml-1 {iconClass}" aria-label="넓게 보기" title={wide ? '넓게 보기 끝내기' : '넓게 보기'}
@@ -192,7 +194,7 @@
 			<span class="text-xs tabular-nums text-muted-foreground" title="이 탭에서 마지막으로 저장한 시각">{new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</span>
 		{/if}
 		<!-- 첫 버전을 만들 때 ‘버전 고르기’가 생겨도 발표 단추와 아래 슬라이드 목록이 밀리지 않게 한 줄로 묶는다. -->
-		<div class={phone ? 'order-2 flex w-full flex-wrap items-center justify-end gap-1 [@media(hover:none)]:mt-1' : 'contents'}>
+		<div class={narrow ? 'order-2 flex flex-wrap items-center justify-end gap-1' : 'contents'}>
 			<PresentSetup bind:this={setup} {snapshot} {actions} {pause} />
 			<Button class="touch-target gap-1 px-2"
 				aria-label="슬라이드 쇼 · 여기부터 (새 탭)" title="이 장면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
@@ -233,8 +235,11 @@
 	}
 	.bar { top: var(--spacing-bar); flex-wrap: wrap; }
 	.bar h2 { flex: 1 1 0; }
-	/* 휴대폰에서는 제목과 저장 상태 아래에 편집 도구와 발표 단추를 한 줄씩 둔다. */
-	.phone .tools { order: 1; width: 100%; justify-content: flex-end; }
+	/* 좁으면 제목 줄을 끊고 도구와 발표 단추를 오른쪽에 모은다. 휴대폰처럼 둘이 한 줄에 들지 않으면 발표 단추가 다시 내려간다. */
+	.narrow { justify-content: flex-end; row-gap: 0; padding-bottom: var(--spacing); }
+	.narrow::before { content: ''; order: 1; flex-basis: 100%; }
+	.narrow .tools { order: 1; }
+	.narrow .tools, .narrow .tools ~ .order-2 { margin-block: var(--spacing); }
 	/* 칸 속의 숨긴 선택 상자(position: absolute)가 문서 높이를 늘리면, 칸으로 갈 때 페이지까지 밀린다. */
 	.scroll { position: relative; height: 100%; overflow: auto; }
 	/* 무대가 칸의 남은 높이를 채워, 슬라이드가 그 안에 다 들어온다. */

@@ -206,3 +206,13 @@ test('펼친 화면에서 크게 보기는 두 목록에 가리지 않고 회전
 	await expect(page.locator('[data-take-row="a"]')).toBeVisible();
 	await seen(page, '앞 가', '첫 줄', '둘째 줄');
 });
+
+test('편집기의 버전 고르기는 저장할 것이 없을 때 Enter로도 열린다', async ({ page, site }) => {
+	await openEditor(page, site.url, 'trial?segment=body');
+	const link = page.locator('[data-choose-takes]');
+	await expect(link).toBeVisible(WAIT);
+	await link.focus();
+	await page.keyboard.press('Enter');
+	await expect(page).toHaveURL(site.url + '/decks/trial/versions?segment=body');
+	await expect(page.locator('[data-take-chooser="trial"]')).toBeVisible(WAIT);
+});

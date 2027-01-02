@@ -328,10 +328,9 @@ test.describe('발표 도중 원본을 편집한 뒤', () => {
 		await button(page, '고른 슬라이드 메뉴').click();
 		await menu(page, '발표 구성 편집').click();
 		const first = editor(page).locator('li').first();
-		const title = await first.getByText('D', { exact: true }).boundingBox();
-		const status = await first.getByText('제외', { exact: true }).boundingBox();
-		if (!title || !status) throw new Error('제목이나 제외 표시가 없습니다.');
-		expect(status.x - title.x - title.width).toBeGreaterThanOrEqual(7);
+		// 창이 커지며 열리는 동안에는 두 자리를 따로 재면 어긋난다. 한 번에 재고 다 열릴 때까지 본다.
+		await expect.poll(() => first.getByText('제외', { exact: true }).evaluate(node =>
+			node.getBoundingClientRect().left - (node.previousElementSibling?.getBoundingClientRect().right ?? Infinity))).toBeGreaterThanOrEqual(7.9);
 		expect(await editor(page).evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 	});
 

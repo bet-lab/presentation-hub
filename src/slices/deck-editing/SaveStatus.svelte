@@ -35,5 +35,6 @@
 		<Check class="size-4" aria-hidden="true" />
 	{/if}
 	<span>{label}</span>
-	{#if delayed}<span class="max-w-40 whitespace-normal text-2xs">{snapshot.view?.workspace ? '실험' : '라이브'} · {save.pending}건 · 완료 후 닫으세요</span>{/if}
+	<!-- 두 줄이어도 상자의 높이는 그대로다. 안내가 붙을 때 머리줄 아래가 밀리지 않는다. -->
+	{#if delayed}<span class="-my-1 text-2xs leading-3">{snapshot.view?.workspace ? '실험' : '라이브'} · {save.pending}건<br />완료 후 닫으세요</span>{/if}
 </div>

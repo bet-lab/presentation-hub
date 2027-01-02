@@ -58,7 +58,7 @@ export const tabKey = (page: Page, backward = false): string =>
 	`${page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+' : ''}${backward ? 'Shift+' : ''}Tab`;
 
 /** 정해진 횟수 안에 Tab 또는 Shift+Tab으로 초점을 옮긴다. */
-export async function tabTo(page: Page, target: Locator, limit = 40, backward = false) {
+export async function tabTo(page: Page, target: Locator, limit = 60, backward = false) {
 	await expect(target).toBeVisible({ timeout: 45_000 });
 	for (let i = 0; i < limit; i++) {
 		await page.keyboard.press(tabKey(page, backward));

@@ -15,6 +15,9 @@ export const LIMIT = 1024 * 1024;
 export const onApple = () => /mac|iphone|ipad|ipod/i.test(navigator.platform);
 /** 단축키를 적는 글. 맥이 아니면 Ctrl+로 적는다. */
 export const shortcut = (key: string) => (onApple() ? '⌘' : 'Ctrl+') + key;
+/** 되돌리기와 다시 실행 단추의 이름표. 편집 화면과 버전 고르기 화면이 같은 키를 받는다. */
+export const undoTitle = () => `되돌리기 (${shortcut('Z')})`;
+export const redoTitle = () => `다시 실행 (${onApple() ? '⇧⌘Z' : 'Ctrl+Shift+Z'})`;
 
 type Unstored = (ref: string) => boolean;
 

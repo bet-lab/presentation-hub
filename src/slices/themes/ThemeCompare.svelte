@@ -645,7 +645,7 @@
 
 {#snippet application()}
 	<div class="min-w-0 basis-full space-y-2 text-xs break-keep wrap-anywhere" data-theme-application>
-		<p class="text-muted-foreground">{workspace ? '‘' + workspace + '’ 실험' : candidate && !mismatch ? '라이브에 반영된 후보' : '라이브'} · 덱의 언어와 글자 설정은 그대로 둡니다. 요소별 글자 설정도 유지합니다.</p>
+		<p class="text-muted-foreground">{workspace ? '‘' + workspace + '’ 실험' : candidate && !mismatch ? '라이브에 반영된 후보' : '라이브'} · 덱의 언어와 덱 전체·요소별 글자 설정은 그대로 둡니다.</p>
 		{@render availability()}
 		{#if mismatch && selectedId && selectedId === params.get('theme') && folderTag}
 			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => selectedId && chooseLatest(selectedId)}>지금 판 선택</Button>

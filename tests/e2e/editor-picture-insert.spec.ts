@@ -306,7 +306,7 @@ test('직접 조작하는 동안에는 받지 않고, 엑셀의 표는 그림으
 	await expect(hint(page)).toHaveText('직접 조작을 끝낸 뒤 그림을 넣으세요.');
 	await drop();
 	await notice(page, '직접 조작을 끝낸 뒤 그림을 넣으세요.');
-	await button(page, '조작 종료').click();
+	await button(page, '직접 조작 끝내기').click();
 	await cover(page).focus();
 	await paste(page, buffer, { 'text/plain': '봄\t12', 'text/html': '<table><tr><td>봄</td><td>12</td></tr></table>' });
 	await controls.unchanged();

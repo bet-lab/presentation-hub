@@ -97,7 +97,7 @@ test('여러 슬라이드의 버전을 쓰는 것까지 골라 한 번에 삭제
 	// 키로 삭제하면 꺼진 단추 대신 되돌리기에 초점이 간다. 그 뒤에 다른 것을 고치면 알림은 걷힌다
 	await mark(page, 'a2').check();
 	await remove(page).press('Enter');
-	await expect(page.getByTitle('되돌리기', { exact: true })).toBeFocused();
+	await expect(page.locator('[data-take-chooser]').getByRole('button', { name: '되돌리기', exact: true })).toBeFocused();
 	const toast = page.locator('[data-sonner-toast]').filter({ hasText: '버전 1개를 삭제했습니다.' });
 	await expect(toast).toBeVisible();
 	await button(page, '셋 · 이걸로 쓰기').click();

@@ -83,7 +83,7 @@ const covers: Record<string, { show(page: Page): Promise<void>; hide(page: Page)
 	},
 	'직접 조작': {
 		show: (page) => button(page, '직접 조작').click(),
-		hide: async (page) => { if (await button(page, '조작 종료').count()) await button(page, '조작 종료').click(); }, why: ''
+		hide: async (page) => { if (await button(page, '직접 조작 끝내기').count()) await button(page, '직접 조작 끝내기').click(); }, why: ''
 	},
 	'버전 미리보기': {
 		show: (page) => version(page).click(),

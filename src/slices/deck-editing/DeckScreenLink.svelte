@@ -49,6 +49,8 @@
 		if (waiting) return;
 		waiting = true;
 		saved = await actions.saved(life.signal);
+		// Enter로 누른 클릭이 도는 동안 크롬은 같은 단추의 click()을 무시한다. 저장할 것이 없어 바로 끝나도 그 클릭이 끝난 뒤에 옮겨 간다.
+		await new Promise((done) => { setTimeout(done); });
 		waiting = false;
 		if (life.signal.aborted) return;
 		if (saved) link?.click();

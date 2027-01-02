@@ -528,10 +528,17 @@ test('204 응답만 잃으면 보낸 원문을 다시 읽어 전송 중 추가�
 		expect(await committed.promise).toBe(204);
 		await site.check(first, 'setDeck');
 		await expect(status(page).getByText('저장 중', { exact: true })).toBeVisible();
-		await expect(status(page).getByText('라이브 · 1건 · 완료 후 닫으세요', { exact: true })).toBeVisible();
+		await expect(status(page).getByText('라이브 · 1건완료 후 닫으세요', { exact: true })).toBeVisible();
+		// 안내가 붙어도 덱 제목을 읽을 수 있다.
+		const size = page.viewportSize();
+		for (const width of [320, 390, 700, 900]) {
+			await page.setViewportSize({ width, height: 900 });
+			await expect.poll(() => page.locator('[data-editor-bar] h2').evaluate((node) => node.clientWidth)).toBeGreaterThanOrEqual(120);
+		}
+		if (size) await page.setViewportSize(size);
 		await rows(page).first().press('Alt+ArrowDown');
 		await expect(status(page)).toHaveAttribute('data-pending', '2');
-		await expect(status(page).getByText('라이브 · 2건 · 완료 후 닫으세요', { exact: true })).toBeVisible();
+		await expect(status(page).getByText('라이브 · 2건완료 후 닫으세요', { exact: true })).toBeVisible();
 		// 조회하는 사이에 덱 알림이 오면 편집기는 그 응답을 읽지 않고 다시 조회한다. Chrome은 읽지 않은 응답을 끝내지 않으므로 끝까지 받은 조회를 본다.
 		const read = page.waitForEvent('requestfinished', {
 			predicate: (r) => r.url() === site.url + api && r.method() === 'GET', ...wait
