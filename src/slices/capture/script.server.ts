@@ -22,10 +22,20 @@ export async function printScript(page: Page, title: string, script: ScriptPrint
 			header { font-weight: bold }
 			header:has(img) { min-height: 144pt }
 			img { display: block; width: 100%; margin-top: 4pt; outline: 0.5pt solid #aaa }
-			p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0 }
+			p { margin: 0; white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere; min-width: 0 }
 		</style><body></body></html>`);
-		const images = shots.map(shot => 'data:image/png;base64,' + Buffer.from(shot).toString('base64'));
-		const count = await page.evaluate(async ({ slides, images, capacity }) => {
+		// 그림을 한 번에 넘기면 사진이 많은 덱에서 브라우저가 받는 크기를 넘는다. 한 장씩 문서에 쌓아 두고 제 줄로 옮긴다.
+		for (const shot of shots) {
+			const src = `data:image/${shot[0] === 0xff ? 'jpeg' : 'png'};base64,` + Buffer.from(shot).toString('base64');
+			await page.evaluate(async (src) => {
+				const image = document.body.appendChild(new Image());
+				image.src = src;
+				await image.decode();
+			}, src);
+		}
+		const count = await page.evaluate(async ({ slides, capacity }) => {
+			const images = [...document.images];
+			document.body.replaceChildren();
 			await document.fonts.load('11pt ScriptText');
 			const sheet = () => document.body.appendChild(document.createElement('section'));
 			let current = sheet();
@@ -45,9 +55,11 @@ export async function printScript(page: Page, title: string, script: ScriptPrint
 					if (range.getBoundingClientRect().top < limit) lo = mid + 1;
 					else hi = mid;
 				}
+				// 장면 이름표만 쪽 끝에 남으면 그 노트와 함께 넘긴다.
+				lo = text.slice(0, lo).replace(/\n+장면 \d+\n?$/, '').length;
 				if (!lo) throw new Error('노트를 다음 쪽에 나눌 수 없습니다.');
 				node.data = text.slice(0, lo);
-				return text.slice(lo);
+				return text.slice(lo).replace(/^\n+/, '');
 			}
 			for (const [at, slide] of slides.entries()) {
 				let text = slide.text;
@@ -61,9 +73,7 @@ export async function printScript(page: Page, title: string, script: ScriptPrint
 					const label = row.appendChild(document.createElement('header'));
 					label.textContent = '슬라이드 ' + slide.number + (continued ? ' (계속)' : '');
 					if (!continued) {
-						const image = label.appendChild(new Image());
-						image.src = images[at];
-						await image.decode();
+						label.appendChild(images[at]);
 					}
 					const body = row.appendChild(document.createElement('p'));
 					text = split(body, text, left);
@@ -72,7 +82,7 @@ export async function printScript(page: Page, title: string, script: ScriptPrint
 				} while (text);
 			}
 			return document.body.childElementCount;
-		}, { slides, images, capacity: paper === 'A4' ? 42 : 39 });
+		}, { slides, capacity: paper === 'A4' ? 42 : 39 });
 		const source = await PDFDocument.load(await page.pdf({ preferCSSPageSize: true, printBackground: true }));
 		if (source.getPageCount() !== count) throw new Error('대본을 인쇄한 쪽수가 맞지 않습니다.');
 		const doc = await PDFDocument.create({ updateMetadata: false });

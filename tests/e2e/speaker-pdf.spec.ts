@@ -1,7 +1,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { copyExampleContent } from '../helpers/build.ts';
+import { PNG } from 'pngjs';
+import { printScript } from '../../src/slices/capture/script.server.ts';
+import { copyExampleContent, HUB } from '../helpers/build.ts';
 import { deckMenuItem } from '../helpers/deck-menu.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
 import { startHub, type Hub } from '../helpers/hub.ts';
@@ -129,4 +131,21 @@ test('대본의 장면과 이어지는 쪽을 읽고 이어 받은 청중용 PDF
 		await hub?.close();
 		await content.cleanup();
 	}
+});
+
+test('그림이 많아도 인쇄하고 장면 이름표를 그 노트와 같은 쪽에 둔다', async ({ page }) => {
+	const font = await readFile(join(HUB, 'src/themes/default/fonts/Pretendard-Regular.subset.woff2'), 'base64');
+	// 압축되지 않는 그림 100장이면 브라우저가 한 번에 받는 100MB를 넘는다.
+	const picture = new PNG({ width: 720, height: 405 });
+	let seed = 1;
+	for (let at = 0; at < picture.data.length; at++) picture.data[at] = at % 4 === 3 ? 255 : (seed = seed * 16807 % 2147483647) % 256;
+	const shot = PNG.sync.write(picture);
+	expect(shot.length * 100).toBeGreaterThan(80_000_000);
+	const lines = Array.from({ length: 40 }, (_, at) => '요약 ' + (at + 1)).join('\n');
+	const slides = Array.from({ length: 100 }, (_, at) => ({ number: at + 1, text: at ? '' : lines + '\n\n장면 2\n둘째 장면의 첫 줄' }));
+	const made = await printScript(page, '사진', { paper: 'A4', font, slides }, slides.map(() => shot));
+	const { pages } = await readPdf(made.pdf);
+	expect(pages).toHaveLength(made.pages);
+	expect(pageText(pages[0])).toMatch(/요약 40$/);
+	expect(pageText(pages[1])).toMatch(/^슬라이드 1 \(계속\) 장면 2 둘째 장면의 첫 줄/);
 });

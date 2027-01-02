@@ -21,7 +21,7 @@ export function scriptLengths(deck: unknown) {
 		let lines = 0;
 		for (const paragraph of text.split('\n')) {
 			let width = 0;
-			for (const char of paragraph) width += char === ' ' ? 0.25 : char <= '~' ? 0.53 : 0.88;
+			for (const char of paragraph) width += char === ' ' ? 0.25 : char <= '~' ? 0.48 : 0.88;
 			lines += Math.max(1, Math.ceil(width / 29));
 		}
 		return lines;

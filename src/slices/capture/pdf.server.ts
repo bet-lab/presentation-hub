@@ -45,9 +45,11 @@ async function shoot(page: Page, o: CapturePdfInputJson): Promise<Uint8Array> {
 	const unmigrated = await page.evaluate(unmigratedInPage);
 	if (unmigrated !== null) throw Object.assign(new Error(unmigrated.text), { segmentId: unmigrated.segmentId });
 	if (o.script) {
-		// 172pt 폭으로 인쇄할 때 약 300dpi다.
+		// 172pt 폭으로 인쇄할 때 약 300dpi다. 글과 도식은 PNG로 또렷하게 두고, 사진처럼 JPEG가 절반보다 작은 장만 줄인다.
 		const { default: sharp } = await import('sharp');
-		return sharp(await page.screenshot()).resize(720).png().toBuffer();
+		const small = sharp(await page.screenshot()).resize(720);
+		const [png, jpeg] = await Promise.all([small.clone().png().toBuffer(), small.clone().jpeg({ quality: 90, chromaSubsampling: '4:4:4' }).toBuffer()]);
+		return jpeg.length * 2 < png.length ? jpeg : png;
 	}
 	if (o.engine === 'webkit') return page.screenshot();
 	const pdf = await page.pdf({
