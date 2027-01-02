@@ -8,6 +8,8 @@
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
+	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
+	import { defaultHandout, handoutGrid, handoutSizes } from './handout.wire.ts';
 	import PdfRange from './PdfRange.svelte';
 	import { getRecentRun } from './recent-run.svelte.ts';
 	import { deckName, readPdfMissing, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
@@ -32,8 +34,9 @@
 	const formats = ['html', 'pdf', 'zip'] as const;
 	type Format = typeof formats[number];
 	const modes = [
-		{ value: 'slide', title: '슬라이드별 PDF', detail: '인쇄·제출용 · 슬라이드마다 마지막 모습만 한 쪽에 담습니다.' },
-		{ value: 'stop', title: '멈춤점별 PDF', detail: '발표·복습용 · 첫 화면부터 멈춤점마다 한 쪽씩 담습니다.' }
+		{ value: 'slide', title: '슬라이드별 PDF', detail: '인쇄·제출용 · 슬라이드마다 마지막 모습만 담습니다.' },
+		{ value: 'stop', title: '멈춤점별 PDF', detail: '발표·복습용 · 첫 화면부터 멈춤점마다 한 쪽씩 담습니다.' },
+		{ value: 'handout', title: '유인물 PDF', detail: '청중 배포용 · 한 쪽에 여러 장을 담습니다.' }
 	] as const;
 
 	let id = $state<string | null>(null);
@@ -43,6 +46,8 @@
 	let run = $state('');
 	let remembered = $state(false);
 	let pages = $state<typeof modes[number]['value']>('slide');
+	let settings = $state(defaultHandout());
+	const handout = $derived(format === 'pdf' && pages === 'handout');
 	let opener: HTMLElement | undefined;
 	let restore: (() => void) | undefined;
 	let chosen = $state.raw<readonly string[]>();
@@ -69,10 +74,11 @@
 	const outdated = new WeakSet<DeckListJson['decks'][number]>();
 	let stale = $derived(!!deck && outdated.has(deck));
 	let reported = $state.raw<ReturnType<typeof readPdfMissing>>();
-	const totals = $derived(!run && !ranging && stale ? undefined : selection?.totals);
+	const grid = $derived(handoutGrid(selection?.totals.slide ?? 0, settings.perPage, settings.ruled));
+	const totals = $derived(!selection || (!run && !ranging && stale) ? undefined : { ...selection.totals, handout: grid.sheets });
 	const summary = $derived(selection && [
 		selection.name, '슬라이드 ' + selection.totals.slide + '장',
-		format === 'pdf' && totals ? 'PDF ' + totals[pages] + '쪽' : '', format !== 'pdf' && notes ? '노트 포함' : '노트 없음'
+		format === 'pdf' && totals ? (handout ? '용지 ' : 'PDF ') + totals[pages] + '쪽' : '', format !== 'pdf' && notes ? '노트 포함' : '노트 없음'
 	].filter(Boolean).join(' · '));
 	const missing = $derived(run || ranging ? selection?.missing ?? [] : (stale ? reported : null) ?? deck?.missing ?? []);
 
@@ -131,6 +137,7 @@
 		run = ids ? '' : address ?? recentRun(target, workspace);
 		remembered = !!run && address === null;
 		pages = 'slide';
+		settings = defaultHandout();
 		previous = version;
 		waited = wait !== null;
 		problem = '';
@@ -195,7 +202,7 @@
 			const response = await fetch(urls.made(id), {
 				method: 'POST', headers: { 'content-type': 'application/json' }, signal: mine.signal,
 				body: JSON.stringify(format === 'pdf'
-					? { format, pages, missing, ...(selection.range ? { range: selection.range } : { selection: selection.choice }) }
+					? { format, pages: handout ? settings : pages, missing, ...(selection.range ? { range: selection.range } : { selection: selection.choice }) }
 					: { format, notes, selection: selection.choice })
 			});
 			if (!response.ok) {
@@ -252,7 +259,7 @@
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
-		<fieldset class={['grid min-w-0', ranging ? 'gap-2 sm:gap-3' : 'gap-4']} disabled={making !== undefined}>
+		<fieldset class={['grid min-w-0', ranging || handout ? 'gap-2 sm:gap-3' : 'gap-4']} disabled={making !== undefined}>
 			<legend class="sr-only">받을 파일</legend>
 			<div class="flex min-w-0 items-center gap-2">
 				<span class="shrink-0 font-semibold">파일 이름</span>
@@ -274,15 +281,37 @@
 				<div class="grid gap-2">
 					<div role="radiogroup" aria-label="PDF 출력 방식" class="grid gap-2">
 						{#each modes as mode (mode.value)}
-							<label class="grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 rounded-md border p-3 hover:bg-muted has-checked:border-selected has-checked:bg-selected/5 has-focus-visible:ring-2 has-focus-visible:ring-ring">
+							<label class="grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 rounded-md border p-3 hover:bg-muted max-sm:p-2 has-checked:border-selected has-checked:bg-selected/5 has-focus-visible:ring-2 has-focus-visible:ring-ring">
 								<input type="radio" name="pdf-pages" class="accent-selected" bind:group={pages} value={mode.value}
 									aria-label={mode.title} aria-describedby="pdf-{mode.value}-detail pdf-{mode.value}-total" onchange={() => { problem = ''; }} />
 								<span class="font-semibold">{mode.title}</span>
 								<span id="pdf-{mode.value}-total" class="font-medium tabular-nums" aria-live="polite">{totals?.[mode.value] !== undefined ? totals[mode.value] + '쪽' : ''}</span>
-								<span id="pdf-{mode.value}-detail" class="col-span-2 col-start-2 text-xs text-muted-foreground">{mode.detail}</span>
+								<span id="pdf-{mode.value}-detail" class="col-span-2 col-start-2 text-xs text-muted-foreground">
+									{#if mode.value === 'handout' && handout}
+										{grid.columns}열 {grid.rows}행 · {settings.ruled ? '오른쪽에 필기할 줄을 넣습니다.' : '필기 여백 없이 인쇄합니다.'}
+									{:else}{mode.detail}{/if}
+								</span>
 							</label>
 						{/each}
 					</div>
+					{#if handout}
+						<div class="grid min-w-0 grid-cols-2 gap-x-3 gap-y-1">
+							<label class="grid min-w-0 grid-cols-[auto_1fr] items-center gap-2 font-medium">용지
+								<NativeSelect bind:value={settings.paper} onchange={() => { problem = ''; }}>
+									<option>A4</option>
+									<option>Letter</option>
+								</NativeSelect>
+							</label>
+							<label class="grid min-w-0 grid-cols-[auto_1fr] items-center gap-2 font-medium">한 쪽에
+								<NativeSelect bind:value={settings.perPage} onchange={() => { problem = ''; }}>
+									{#each handoutSizes as size (size)}<option value={size}>{size}장</option>{/each}
+								</NativeSelect>
+							</label>
+							<label class="col-span-2 flex min-h-8 cursor-pointer items-center gap-2 [@media(hover:none)]:min-h-11">
+								<input type="checkbox" class="accent-selected" bind:checked={settings.ruled} onchange={() => { problem = ''; }} />필기 여백
+							</label>
+						</div>
+					{/if}
 					{@render explained()}
 					{#if missing.length}
 						<div role="alert" class="mt-2 grid gap-1 rounded-md bg-muted p-3 break-keep wrap-anywhere" data-component-warning>
@@ -328,7 +357,7 @@
 				{/each}
 			{/if}
 		</p>
-		<Dialog.Footer class={ranging ? 'max-sm:flex-row max-sm:[&>*]:flex-1' : undefined}>
+		<Dialog.Footer class={format === 'pdf' ? 'max-sm:flex-row max-sm:[&>*]:flex-1' : undefined}>
 			<Button variant="outline" onclick={() => toggle(false)}>취소</Button>
 			{#if id === null || wait !== null || !selection}
 				<Button disabled>받기</Button>

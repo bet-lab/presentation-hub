@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import * as v from 'valibot';
 import { runJsonChild } from '../../platform/child-json.server.ts';
 import type { createDeckPrint, ReadDeck } from './deck-pdf.server.ts';
-import { exportSelection } from './export-selection.wire.ts';
+import { exportSelection, handout } from './export-selection.wire.ts';
 import { deckFile, plainText } from './serve.server.ts';
 
 // 라이브 전체의 HTML과 ZIP만 구워 둔 파일을 쓴다. 발표 구성을 고르면 여기서 새로 만든다.
@@ -24,7 +24,7 @@ const Wanted = v.union([
 			v.strictObject({ copy: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)) })
 		])
 	}),
-	v.strictObject({ format: v.literal('pdf'), pages: v.picklist(['slide', 'stop']), missing: v.exactOptional(missing),
+	v.strictObject({ format: v.literal('pdf'), pages: v.union([v.picklist(['slide', 'stop']), handout]), missing: v.exactOptional(missing),
 		selection: v.exactOptional(exportSelection),
 		range: v.exactOptional(v.strictObject({
 			...exportSelection.entries,

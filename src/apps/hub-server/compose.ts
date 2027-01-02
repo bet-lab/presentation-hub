@@ -33,7 +33,7 @@ import {
 } from '../../slices/deck-editing/index.server.ts';
 import { deckSourcePaths, lacksDeck, listDecksForScreen, listSlides, openDeck } from '../decks.server.ts';
 import { readLibrary } from '../library.server.ts';
-import { bornIn, committedDeckHashes, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
+import { bornIn, committedDeckHashes, handoutGrid, segmentMediaUses, type DeckListJson } from '../../slices/deck-catalog/index.server.ts';
 import { slideRequests } from '../../slices/requests/index.server.ts';
 import {
 	bakeCandidates, cleanupDeviceMedia, prepareContentMedia, mediaSourcePaths, mediaTransferPlan, objectHomes, openMediaShelf, withBuiltinSvg, verifyExperimentMedia, verifyReferenceMedia,
@@ -578,7 +578,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		return { name: opened.name, generations: await pool.current(opened) };
 	};
 	const print = createDeckPrint({
-		hubRoot, expandDeck, engine: settings.captureEngine,
+		hubRoot, expandDeck, handoutGrid, engine: settings.captureEngine,
 		openDeck: (input) => shelf.openHeld(() => openPdfDeck(input, shelf)),
 		readCopy: copyOf,
 		capturePng: (input, signal) => capturePng(input, { serveMedia: captureMedia(media.serve), signal }),
