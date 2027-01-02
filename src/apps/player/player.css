@@ -1292,3 +1292,23 @@ html:not([data-ph-annotating]) .ph-drawing[data-tool='pen'] {
 		align-self: flex-end;
 	}
 }
+
+/* 좁은 화면에서 반복 단추까지 아홉 칸이면 그림 도구를 왼쪽 위로 나눈다. */
+@media (pointer: coarse) and (orientation: portrait) and (width <= 31rem) {
+	.ph-controls:has(.ph-loop-end) {
+		right: min(0.5rem, (100vw - 19.25rem) / 2);
+	}
+	.ph-controls:has(.ph-loop-end) .ph-ink-tools:not([hidden]) {
+		position: fixed;
+		inset: max(0.375rem, env(safe-area-inset-top)) auto auto 0.5rem;
+	}
+	.ph-controls:has(.ph-loop-end) .ph-ink-tools .ph-control::after {
+		inset: 100% auto auto 0;
+	}
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 30rem) {
+	.ph-controls:has(.ph-loop-end) .ph-ink-tools:not([hidden]) {
+		position: fixed;
+		inset: auto auto 0.375rem 0.5rem;
+	}
+}

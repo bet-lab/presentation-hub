@@ -790,3 +790,69 @@ describe('오류 화면', () => {
 		expect(h.replies).toEqual([{ type: 'deck-rejected', seq: 1, message: '이 덱에는 정지 자리가 하나도 없다' }]);
 	});
 });
+
+it.each(['0', '-1', 'Infinity', '5&loop=2', '', '잘못된값'])('잘못된 자동 반복 주소(%s)는 일반 발표로 연다', async (value) => {
+	const prior = location.href;
+	try {
+		history.replaceState(null, '', '?loop=' + value);
+		const h = await presenting(null);
+		expect(h.linkSource.state().looping).toBeUndefined();
+		expect(press('keydown', { code: 'KeyK' })).toBe(false);
+		h.close();
+	} finally {
+		history.replaceState(null, '', prior);
+	}
+});
+
+it.each(['이웃 장 요청 실패', '장면 코드 없음', 'ready 거절', 'ready 시간 초과'])('자동 반복 중 %s 결과를 재생에 보낸다', async reason => {
+	const prior = location.href;
+	try {
+		history.replaceState(null, '', '?loop=1');
+		const scene = fakeScene('a');
+		const h = await presenting(0, {
+			chunks: {
+				...(reason !== '이웃 장 요청 실패' && { [abs(GEN + '/scenes/b.js')]: fakeScene('b') }),
+				...(reason !== '장면 코드 없음' && { [abs(GEN + '/scenes/a.js')]: {
+					...scene,
+					mount: (...args: Parameters<typeof scene.mount>) => ({
+						...scene.mount(...args),
+						ready: reason === 'ready 거절' ? Promise.reject(new Error('준비 실패'))
+							: reason === 'ready 시간 초과' ? new Promise<void>(() => {}) : Promise.resolve()
+					})
+				} })
+			}
+		});
+		if (reason === 'ready 시간 초과') {
+			h.fire(15_000);
+			await flush();
+		}
+		expect(h.playback.events.filter(e => 'settled' in e)).toEqual([
+			{ settled: 1, result: reason === 'ready 시간 초과' ? 'timeout' : 'failed' }
+		]);
+		h.close();
+	} finally {
+		history.replaceState(null, '', prior);
+	}
+});
+
+it('반복 단추는 반복 중에만 두며, 늦게 온 멈춤이나 재개로 끝낸 반복을 되살리지 않는다', async () => {
+	const prior = location.href;
+	try {
+		history.replaceState(null, '', '?loop=2.5');
+		const h = await presenting(0);
+		const get = (name: string) => h.root.querySelector<HTMLButtonElement>('[aria-label="자동 반복 ' + name + '"]');
+		expect(get('일시정지')?.dataset.tip).toContain('K');
+		get('일시정지')?.click();
+		h.linkSource.onCommand({ action: 'pauseLoop' });
+		expect(h.linkSource.state()).toMatchObject({ loopSeconds: 2.5, loopPaused: true });
+		get('이어 하기')?.click();
+		expect(h.linkSource.state().loopPaused).toBeUndefined();
+		get('끝내기')?.click();
+		h.linkSource.onCommand({ action: 'resumeLoop' });
+		expect(h.linkSource.state().looping).toBeUndefined();
+		expect(get('끝내기')).toBeNull();
+		h.close();
+	} finally {
+		history.replaceState(null, '', prior);
+	}
+});

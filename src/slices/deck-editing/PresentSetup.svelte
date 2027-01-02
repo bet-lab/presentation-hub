@@ -3,6 +3,7 @@
 	import { onDestroy, untrack } from 'svelte';
 	import { Check, ChevronDown, Keyboard, MonitorPlay, Play, RotateCw } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import { Input } from '$hub-ui/ui/input/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
@@ -17,6 +18,9 @@
 	let source = $state<'saved' | 'working'>('saved');
 	let run = $state('');
 	let here = $state(false);
+	let loop = $state(false);
+	let seconds = $state(5);
+	const invalidTime = $derived(loop && !(seconds > 0 && Number.isFinite(seconds * 1000)));
 	let help = $state(false);
 	let saved = $state.raw<SavedSource | null>(null);
 	let checkedAt = $state<string | null>(null);
@@ -85,7 +89,8 @@
 		source = 'saved';
 		run = '';
 		saved = null;
-		here = help = checking = starting = false;
+		here = help = checking = starting = loop = false;
+		seconds = 5;
 		notice = failure = '';
 		void check();
 	}
@@ -99,14 +104,14 @@
 	async function start() {
 		const signal = lifetime?.signal;
 		const chosen = working ? 'working' : saved;
-		if (!signal || !chosen || blocked || none || tooLong || starting || (here && !place)) return;
+		if (!signal || !chosen || blocked || invalidTime || none || tooLong || starting || (here && !place)) return;
 		starting = true;
 		notice = '';
 		const { current, presentCopy } = actions;
 		const opened = await openPresent({ current, presentCopy, notify(message) {
 			if (chosen === 'working') notice = message;
 			else failure = message;
-		} }, here ? 'here' : 'start', undefined, { source: chosen, signal, run: selected?.runs ? run : undefined });
+		} }, here ? 'here' : 'start', undefined, { source: chosen, signal, loop: loop ? seconds : undefined, run: selected?.runs ? run : undefined });
 		if (signal.aborted) return;
 		starting = false;
 		if (opened) change(false);
@@ -195,6 +200,25 @@
 					<p role="status" class="text-warning">{MISSING_PLACE}</p>
 				{/if}
 			</div>
+			<div class="grid gap-1" data-loop-setup>
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<label class="flex min-h-7 cursor-pointer items-center gap-2 font-semibold pointer-coarse:min-h-11">
+						<input type="checkbox" class="size-4 accent-selected" bind:checked={loop} disabled={starting} />
+						자동 반복
+					</label>
+					{#if loop}
+						<label class="flex items-center gap-2">기본 표시 시간
+							<Input type="number" class="w-20 tabular-nums pointer-coarse:h-11" aria-label="기본 표시 시간(초)" min="0" step="any"
+								bind:value={seconds} aria-invalid={invalidTime} disabled={starting} required />초
+						</label>
+					{/if}
+				</div>
+				{#if invalidTime}
+					<p role="alert" class="text-warning">기본 표시 시간을 0초보다 길게 입력하세요.</p>
+				{:else if loop}
+					<p class="text-2xs text-muted-foreground">발표 화면의 단추나 K로 일시정지하고 X로 끝냅니다.</p>
+				{/if}
+			</div>
 		{/if}
 		<div class="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
 			<Button variant="ghost" class="gap-1 px-1 text-muted-foreground" aria-expanded={help} aria-controls={uid + '-help'} onclick={() => help = !help}>
@@ -203,7 +227,7 @@
 			{#if retry && !blocked}
 				<Button onclick={() => void check()} disabled={starting || checking}><RotateCw aria-hidden="true" />저장본 다시 확인</Button>
 			{:else}
-				<Button class="gap-1.5" disabled={!!blocked || none || !!tooLong || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
+				<Button class="gap-1.5" disabled={!!blocked || invalidTime || none || !!tooLong || starting || (!working && !saved) || (here && !place)} onclick={() => void start()}>
 					<Play class="fill-current" aria-hidden="true" />{starting ? '발표 여는 중…' : working ? '편집본으로 발표' : '저장본으로 발표'}
 				</Button>
 			{/if}

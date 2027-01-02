@@ -1,3 +1,4 @@
+import { createControlButton } from './control-button.client.ts';
 import type { StageEffects } from './effects.client.ts';
 import { createFullscreenControl, FULLSCREEN_CONTROL_IDLE_MS, type Fullscreen } from './fullscreen.client.ts';
 import type { OpenPresenter } from './ports.ts';
@@ -34,6 +35,7 @@ export type ScreenControls = {
 	moved(): void;
 	/** 확대가 바뀌었다. here 면 이 화면에서 한 일이라 단추를 보인다. 발표자 보기에서 바꾼 것이면 청중 화면에 단추를 띄우지 않는다 */
 	zoomed(here: boolean): void;
+	loopChanged(paused: boolean | null): void;
 	close(): void;
 };
 
@@ -47,6 +49,7 @@ export function createScreenControls(o: {
 	/** 요청을 적는 칸. 요청을 받을 곳이 없는 문서(구운 파일)면 null 이고 단추를 두지 않는다. 거두는 일은 만든 쪽이 한다 */
 	desk: Pick<RequestDesk, 'element' | 'toggle' | 'conceal'> | null;
 	drawing?: HTMLElement;
+	loop?: { toggle(): void; end(): void } | undefined;
 	/** 확대를 켜고 끄는 일과 단추가 그릴 모습 */
 	zoom: { toggle(): void; look(): ZoomLook & { readonly covered: boolean } };
 }): ScreenControls {
@@ -140,9 +143,26 @@ export function createScreenControls(o: {
 	const request = desk === null ? null : createRequestButton(doc, desk.toggle);
 	const presenter = createPresenterButton(doc, openPresenter);
 	const screen = o.fullscreen.supported() ? createFullscreenControl(doc, o.fullscreen) : null;
+	const pause = o.loop && createControlButton(doc, { className: 'ph-loop-toggle', key: 'K', press: o.loop.toggle });
+	const end = o.loop && createControlButton(doc, { className: 'ph-loop-end', key: 'X', press: o.loop.end });
+	const loopChanged = (paused: boolean | null): void => {
+		if (!pause || !end) return;
+		if (paused === null) {
+			pause.element.remove();
+			end.element.remove();
+			return;
+		}
+		pause.element.toggleAttribute('data-resume', paused);
+		pause.show(paused ? '자동 반복 이어 하기' : '자동 반복 일시정지');
+	};
 	group.append(note);
 	if (o.drawing) group.append(o.drawing);
 	group.append(...zoom.elements);
+	if (pause && end) {
+		loopChanged(false);
+		end.show('자동 반복 끝내기');
+		group.append(pause.element, end.element);
+	}
 	if (reference !== null) group.append(reference.element);
 	if (request !== null) group.append(request.element);
 	group.append(presenter.element);
@@ -177,6 +197,7 @@ export function createScreenControls(o: {
 			else reveal();
 		},
 		moved: dismiss,
+		loopChanged,
 		zoomed: (here) => {
 			const shown = buttons().some((button) => button.hasAttribute('data-shown'));
 			zoom.draw(o.zoom.look());
@@ -188,6 +209,8 @@ export function createScreenControls(o: {
 			cancelHide = null;
 			doc.removeEventListener('pointermove', pointed);
 			doc.removeEventListener('pointerdown', pointed);
+			pause?.close();
+			end?.close();
 			zoom.close();
 			reference?.close();
 			request?.close();

@@ -17,6 +17,7 @@ import {
 	AutoDue,
 	AutoWait,
 	AwaitingSettle,
+	Cancelled,
 	Deck,
 	Dwelling,
 	Empty,
@@ -87,10 +88,11 @@ const autoAfter = (move: MoveNumber, stop: Stop): readonly PlaybackEffect[] => {
 };
 
 /** 이동이 끝난 때의 효과: 마지막 프레임, 그 이동의 settle, 대기 시간이 있으면 autoAfter */
-const arrival = (frame: Frame, stop: Stop): readonly PlaybackEffect[] => [
+const arrival = (frame: Frame, deck: Deck): readonly PlaybackEffect[] => [
 	new ShowFrame(frame),
 	new SettleMove(frame.move),
-	...autoAfter(frame.move, stop)
+	// 반복은 실제로 화면이 준비된 뒤부터 표시 시간을 센다.
+	...(deck.loop ? [] : autoAfter(frame.move, deck.mustStopAt(frame.stop)))
 ];
 
 /** 그 자리의 기준 화면으로 건너뛴다. 이동 번호를 올린다 */
@@ -98,7 +100,10 @@ const skipTo = (state: Playback, index: StopIndex): Step => {
 	const stop = state.deck.mustStopAt(index);
 	const move = state.move.next();
 	const frame = new Frame(move, index, Fraction.whole(), stop.at, new NoFrameTransition());
-	return new Step(new Playback(state.deck, move, state.now, new Held(index, new AwaitingSettle())), arrival(frame, stop));
+	const place = state.deck.loop
+		? new Dwelling(index, new Flow(stop.at, new AtNextTick()), new AwaitingSettle())
+		: new Held(index, new AwaitingSettle());
+	return new Step(new Playback(state.deck, move, state.now, place), arrival(frame, state.deck));
 };
 
 /** 도착한 자리의 프레임(도착 프레임과 머무는 동안의 프레임). 도착한 이동의 번호이고 t 는 1, 전환은 없다 */
@@ -113,7 +118,9 @@ const movingFlow = (stop: Stop, place: Moving | Transitioning, current: Anchor):
 const startNext = (state: Playback, from: StopIndex, flow: Flow): Step => {
 	const toIndex = from.next();
 	const to = state.deck.stopAt(toIndex);
-	if (to === null) return unchanged(state);
+	if (to === null) {
+		return state.deck.loop && state.deck.stops.length > 1 ? skipTo(state, StopIndex.first()) : unchanged(state);
+	}
 	const here = state.deck.mustStopAt(from);
 	const move = state.move.next();
 	const crossing = !to.segment.is(here.segment);
@@ -124,7 +131,7 @@ const startNext = (state: Playback, from: StopIndex, flow: Flow): Step => {
 	if (t.isWhole()) {
 		const place = new Dwelling(toIndex, nextFlow, new AwaitingSettle());
 		const advanced = new Playback(state.deck, move, state.now, place);
-		return new Step(advanced, arrival(dwellFrame(advanced, place, state.now), to));
+		return new Step(advanced, arrival(dwellFrame(advanced, place, state.now), state.deck));
 	}
 	const transition = crossing ? new FrameTransition(here.segment, t) : new NoFrameTransition();
 	const frame = new Frame(move, toIndex, t, timeAt(nextFlow, state.now), transition);
@@ -151,7 +158,7 @@ const next = (state: Playback): Step => {
 		if (state.deck.stopAt(place.stop.next()) !== null) return startNext(state, place.stop, flow);
 		const done = new Dwelling(place.stop, flow, new AwaitingSettle());
 		const frame = dwellFrame(state, done, state.now);
-		return new Step(new Playback(state.deck, state.move, state.now, done), arrival(frame, stop));
+		return new Step(new Playback(state.deck, state.move, state.now, done), arrival(frame, state.deck));
 	}
 	const unreachable: never = place;
 	return unreachable;
@@ -195,7 +202,7 @@ const tick = (state: Playback, event: Tick): Step => {
 	if (t.isWhole()) {
 		const done = new Dwelling(place.stop, flow, new AwaitingSettle());
 		const advanced = new Playback(state.deck, state.move, now, done);
-		return new Step(advanced, arrival(dwellFrame(advanced, done, now), to));
+		return new Step(advanced, arrival(dwellFrame(advanced, done, now), state.deck));
 	}
 	const transition = moving instanceof Transitioning ? new FrameTransition(moving.from, t) : new NoFrameTransition();
 	const frame = new Frame(state.move, place.stop, t, timeAt(flow, now), transition);
@@ -211,7 +218,19 @@ const settled = (state: Playback, event: Settled): Step => {
 		place instanceof Held
 			? new Held(place.stop, new SettleAnswered())
 			: new Dwelling(place.stop, place.flow, new SettleAnswered());
-	const effects = event.result instanceof Ready ? [new Arrived(place.stop)] : [];
+	const effects: PlaybackEffect[] = [];
+	if (event.result instanceof Ready) {
+		effects.push(new Arrived(place.stop));
+	}
+	const { deck } = state;
+	if (deck.loop && deck.stops.length > 1 && !(event.result instanceof Cancelled)) {
+		const { wait } = deck.mustStopAt(place.stop);
+		// 이웃 장의 준비 실패도 이 이동의 실패다. 모두 실패해도 초당 한 자리까지만 넘긴다.
+		const delay = event.result instanceof Ready
+			? wait instanceof AutoWait ? wait.ms : deck.loop
+			: deck.loop.atLeastOneSecond();
+		effects.push(new WaitAuto(state.move, delay));
+	}
 	return new Step(new Playback(state.deck, state.move, state.now, answered), effects);
 };
 

@@ -14,6 +14,18 @@ export class GoTo {
 	constructor(readonly at: StopIndex) {}
 }
 
+export class PauseLoop {
+	declare private readonly nominal: void;
+}
+
+export class ResumeLoop {
+	declare private readonly nominal: void;
+}
+
+export class EndLoop {
+	declare private readonly nominal: void;
+}
+
 export class ResetClock {
 	declare private readonly nominal: void;
 }
@@ -62,7 +74,7 @@ export class Command {
 		readonly win: WindowId,
 		readonly seq: CommandSeq,
 		readonly restart: RestartId,
-		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut | SelectTool
+		readonly action: Next | Prev | GoTo | PauseLoop | ResumeLoop | EndLoop | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut | SelectTool
 	) {}
 }
 

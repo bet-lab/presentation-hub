@@ -42,6 +42,7 @@ export function keepScreenAwake(o: {
 	doc: Document;
 	effects: Pick<StageEffects, 'after' | 'hidden' | 'onVisibilityChange'>;
 	wake: ScreenWake;
+	looping?(): boolean;
 }): ScreenAwake {
 	if (!o.wake.supported()) return { renew: () => {}, close: () => {} };
 	let held: WakeHold | null = null;
@@ -70,7 +71,7 @@ export function keepScreenAwake(o: {
 	};
 	const renew = (): void => {
 		cancelLimit?.();
-		cancelLimit = o.effects.after(SCREEN_AWAKE_MS, rest);
+		cancelLimit = o.effects.after(SCREEN_AWAKE_MS, () => o.looping?.() ? renew() : rest());
 		void ask();
 	};
 	const stopVisibility = o.effects.onVisibilityChange(() => {

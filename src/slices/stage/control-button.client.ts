@@ -6,7 +6,7 @@ const SVG = 'http://www.w3.org/2000/svg';
 export type ControlButton = {
 	readonly element: HTMLButtonElement;
 	/** 단추의 이름과 그림을 바꾼다. icon 은 24칸 그림판에 그을 선(path 의 d)이다 */
-	show(name: string, icon: string): void;
+	show(name: string, icon?: string): void;
 	close(): void;
 };
 
@@ -21,7 +21,7 @@ export function createControlButton(doc: Document, o: { className: string; key?:
 	icon.setAttribute('aria-hidden', 'true');
 	const lines = doc.createElementNS(SVG, 'path');
 	icon.append(lines);
-	button.append(icon);
+
 	const clicked = (): void => {
 		// 초점이 단추에 남으면 다음에 누른 스페이스가 덱을 넘기지 않고 단추를 다시 누른다
 		button.blur();
@@ -33,7 +33,10 @@ export function createControlButton(doc: Document, o: { className: string; key?:
 		show: (name, path) => {
 			button.setAttribute('aria-label', name);
 			button.dataset.tip = o.key === undefined ? name : `${name} (${o.key})`;
-			lines.setAttribute('d', path);
+			if (path !== undefined) {
+				if (!icon.parentElement) button.append(icon);
+				lines.setAttribute('d', path);
+			}
 		},
 		close: () => button.removeEventListener('click', clicked)
 	};

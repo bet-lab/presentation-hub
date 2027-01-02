@@ -492,3 +492,53 @@ describe('stepPlayback', () => {
 		expect(() => stepPlayback(state, { settled: 0.5, result: 'ready' })).toThrow(TypeError);
 	});
 });
+
+describe('자동 반복', () => {
+	it.each([
+		['failed', 200, 1000], ['timeout', 3200, 3200], ['cancelled', 100, null]
+	] as const)('준비 결과 %s 때 도착을 알리지 않고 취소를 뺀 실패는 기본 시간만큼 기다린다', (result, loop, ms) => {
+		const plan = timeline([{ segment: 0, at: 0, dur: 0, autoAfter: 0 }, { segment: 1, at: 0, dur: 0 }]);
+		const first = stepPlayback(initialPlayback(plan, 0, 0), { seek: 0 }, loop);
+		const answer = stepPlayback(first.state, { settled: 1, result }, loop);
+		expect(answer.effects).toEqual(ms === null ? [] : [{ autoAfter: { move: 1, ms } }]);
+		expect(stepPlayback(answer.state, { settled: 1, result: 'ready' }, loop).effects).toEqual([]);
+	});
+
+	it('도착 준비 뒤에만 기본 시간이나 명시한 시간을 세고, 마지막에서 첫 장의 기준 시각으로 바로 간다', () => {
+		const plan = timeline([
+			{ segment: 0, at: 0.75, dur: 500 },
+			{ segment: 0, at: 1, dur: 250, autoAfter: 0 },
+			{ segment: 1, at: 0, dur: 0, autoAfter: 2300 }
+		]);
+		let state = initialPlayback(plan, 0, 0);
+		function send(event: PlaybackEventJson) {
+			const result = stepPlayback(state, event, 5000);
+			state = result.state;
+			return result.effects;
+		}
+		expect(send({ seek: 0 })).toEqual([frame(1, 0, 1, 0.75), { settle: 1 }]);
+		expect(send({ settled: 1, result: 'ready' })).toEqual([{ arrived: 0 }, { autoAfter: { move: 1, ms: 5000 } }]);
+		send({ tick: 0 });
+		expect(send({ tick: 5000 })).toEqual([frame(1, 0, 1, 5.75)]);
+		expect(send({ autoDue: 1 })).toEqual([frame(2, 1, 0, 5.75)]);
+		send({ tick: 5000 });
+		expect(send({ tick: 5250 })).toEqual([frame(2, 1, 1, 6), { settle: 2 }]);
+		expect(send({ settled: 2, result: 'ready' })).toEqual([{ arrived: 1 }, { autoAfter: { move: 2, ms: 0 } }]);
+		expect(send({ autoDue: 2 })).toEqual([frame(3, 2, 1, 0), { settle: 3 }]);
+		expect(send({ settled: 3, result: 'ready' })).toEqual([{ arrived: 2 }, { autoAfter: { move: 3, ms: 2300 } }]);
+		expect(send({ autoDue: 2 })).toEqual([]);
+		expect(send({ autoDue: 3 })).toEqual([frame(4, 0, 1, 0.75), { settle: 4 }]);
+		expect(send({ settled: 4, result: 'ready' })).toEqual([{ arrived: 0 }, { autoAfter: { move: 4, ms: 5000 } }]);
+		expect(send({ settled: 4, result: 'ready' })).toEqual([]);
+		expect(stepPlayback(state, { seek: 0 }).effects).toEqual([frame(5, 0, 1, 0.75), { settle: 5 }]);
+	});
+
+	it('빈 덱은 시작하지 않고 한 자리뿐이면 새 이동을 예약하지 않는다', () => {
+		for (const stops of [[], [{ segment: 0, at: 0, dur: 0, autoAfter: 0 }]]) {
+			const first = stepPlayback(initialPlayback(timeline(stops), 0, 0), { seek: 0 }, 1000);
+			const arrived = stepPlayback(first.state, { settled: 1, result: 'ready' }, 1000);
+			expect(arrived.effects).toEqual(stops.length ? [{ arrived: 0 }] : []);
+			expect(stepPlayback(arrived.state, { next: true }, 1000).effects).toEqual([]);
+		}
+	});
+});

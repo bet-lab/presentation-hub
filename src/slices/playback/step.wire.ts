@@ -127,9 +127,9 @@ const stopFrom = (raw: unknown, i: number, segments: JsonValue[] | null): Stop =
 };
 
 /** 펴 놓은 덱은 구간별 후보와 함께, 재생 상태는 정지 자리만 읽는다 */
-const deckFrom = (o: JsonObject, segments: JsonValue[] | null): Deck => {
+const deckFrom = (o: JsonObject, segments: JsonValue[] | null, loop: Millis | null = null): Deck => {
 	if (!Array.isArray(o.stops)) return wrong('stops 가 배열이 아니다');
-	return new Deck(o.stops.map((stop, i) => stopFrom(stop, i, segments)));
+	return new Deck(o.stops.map((stop, i) => stopFrom(stop, i, segments)), loop);
 };
 
 /** 펴 놓은 덱에서 정지 자리를 읽는다 */
@@ -188,9 +188,11 @@ const placeFrom = (raw: unknown, deck: Deck): Place => {
 };
 
 /** 재생의 상태를 읽는다 */
-export function readPlayback(raw: JsonValue): Playback {
+export function readPlayback(raw: JsonValue, loopMs?: number): Playback {
 	const o = objectAt(raw, '상태');
-	const deck = deckFrom(o, null);
+	const loop = loopMs === undefined ? null : must(Millis.parse(loopMs), 'loopMs');
+	if (loop?.isZero()) return wrong('loopMs');
+	const deck = deckFrom(o, null, loop);
 	return new Playback(
 		deck,
 		must(MoveNumber.parse(o.move), 'move'),

@@ -85,17 +85,18 @@ describe('편집하던 덱의 발표', () => {
 		expect(actions.notify).not.toHaveBeenCalled();
 	});
 
-	it('편집본에서 구성을 고르면 원본 첫 자리를 쓰고 사본을 떼어도 구성과 순서가 남는다', async () => {
+	it.each([undefined, 2.5])('편집본의 원본 첫 자리와 사본을 떼어도 남는 구성·순서·자동 반복(%s초)', async (loop) => {
+		const query = loop ? '&loop=' + loop : '';
 		const { view, actions, tab, open, replace, end } = setup();
 		view.deck = { ...talk, runs: [{ id: 'r', name: '상세', segments: ['c', 'b'] }] };
 		end({ ok: true, copy });
-		await openPresent(actions, 'start', open, { source: 'working', signal: new AbortController().signal, run: 'r' });
-		expect(replace).toHaveBeenCalledWith(here(4, undefined, '\\?copy=' + copy + '&run=r'));
+		await openPresent(actions, 'start', open, { source: 'working', signal: new AbortController().signal, run: 'r', loop });
+		expect(replace).toHaveBeenCalledWith(here(4, undefined, '\\?copy=' + copy + '&run=r' + query));
 		Object.assign(tab.location, { href: replace.mock.calls[0][0], pathname: '/decks/talk/present',
-			search: '?copy=' + copy + '&run=r&order=first', hash: '#s=1&at=3' });
+			search: '?copy=' + copy + '&run=r' + query + '&order=first', hash: '#s=1&at=3' });
 		view.savedTag = '"tag"';
 		vi.advanceTimersByTime(5000);
-		expect(tab.history.replaceState).toHaveBeenCalledWith(null, '', '/decks/talk/present?run=r&order=first#s=1&at=3');
+		expect(tab.history.replaceState).toHaveBeenCalledWith(null, '', '/decks/talk/present?run=r' + query + '&order=first#s=1&at=3');
 	});
 
 	it('편집이 모두 저장되면 발표 탭의 주소에서 사본을 떼어 새로고침이 저장된 덱을 열게 한다', async () => {

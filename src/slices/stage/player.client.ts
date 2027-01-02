@@ -292,6 +292,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			cover: (on) => decks.cover(on),
 			halt: () => decks.halt(),
 			pause: (on) => decks.pause(on),
+			loop: (ms, paused) => decks.loop(ms, paused),
 			canvas: () => decks.canvas()
 		},
 		zoom: {
