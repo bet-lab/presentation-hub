@@ -41,14 +41,15 @@ const diagnose = (model: string): { file: string; code: number; line: string }[]
 
 const original = readFileSync(MODEL, 'utf8');
 
-it('지금의 네 조작으로는 두 파일에 진단이 없다', () => {
+it('지금의 조작으로는 두 파일에 진단이 없다', () => {
 	expect(diagnose(original)).toEqual([]);
 });
 
 it('조작이 하나 늘면 link.wire.ts 와 opener.client.ts 의 매칭이 그 자리에서 TS2322 로 실패한다', () => {
-	const union = 'readonly action: Next | Prev | GoTo | ResetClock';
+	// 조작이 늘어도 시험을 고치지 않게 첫 조작 앞에 하나를 더한다.
+	const union = 'readonly action: Next |';
 	expect(original).toContain(union);
-	const widened = `${original.replace(union, `${union} | Pause`)}\nexport class Pause {\n\tdeclare private readonly nominal: void;\n}\n`;
+	const widened = `${original.replace(union, `${union} Pause |`)}\nexport class Pause {\n\tdeclare private readonly nominal: void;\n}\n`;
 	const found = diagnose(widened);
 	expect(found.map((d) => [d.file, d.code])).toEqual([
 		['link.wire.ts', 2322],

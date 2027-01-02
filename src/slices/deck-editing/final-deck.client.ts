@@ -16,8 +16,12 @@ export type KeptDeckJson = { ok: true; title: string; text: string } | { ok: fal
 export async function keptDeck({ id, text, head, scenes }: KeptInput, codes: Pick<SceneCodes, 'commitOf'>): Promise<KeptDeckJson> {
 	const read = readDeckShape(text, { id });
 	if (!read.ok) return { ok: false, message: read.unsupported ? UNSUPPORTED : '덱 파일을 읽을 수 없습니다. 편집기에서 덱의 잘못을 먼저 고치세요.' };
-	const deck = outputDeck(withoutTakes(read.deck));
-	if (!deck.segments.length && read.deck.segments.length) return { ok: false, message: ALL_SKIPPED };
+	const shown = outputDeck(withoutTakes(read.deck));
+	if (!shown.segments.length && read.deck.segments.length) return { ok: false, message: ALL_SKIPPED };
+	// 파일은 한 차례로만 넘기지만, 이 덱으로 새 덱을 만들 때 쓰도록 발표 구성은 남긴다. 제외해 싣지 않은 장은 구성에서도 뺀다
+	const ids = new Set(shown.segments.map((segment) => segment.id));
+	const runs = (read.deck.runs ?? []).map((run) => ({ ...run, segments: run.segments.filter((one) => ids.has(one)) })).filter((run) => run.segments.length > 0);
+	const deck = runs.length ? { ...shown, runs } : shown;
 	const loose = (scene: string) => !isPinned(scene) && scenes.includes(scene);
 	if (!deck.segments.some(({ scene }) => loose(scene))) return { ok: true, title: deck.title, text: formatDeck(deck) };
 	const commit = await codes.commitOf(head);

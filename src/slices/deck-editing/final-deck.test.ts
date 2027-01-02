@@ -172,4 +172,10 @@ it('첫 장이 빠진 최종본의 표지와 복원한 덱이 같고 전체 제�
 	if (!restored.ok) throw new Error(restored.message);
 	expect(read(restored.text, 'back').segments).toEqual([last]);
 	expect(await keep(first)).toMatchObject({ ok: false, message: expect.stringContaining('모든 슬라이드') });
+
+	// 발표 구성은 남기되, 싣지 않은 장과 그래서 빈 구성은 뺀다
+	const runs = [{ id: 'brief', name: '요약', segments: ['hide', 'cover'] }, { id: 'gone', name: '빈 구성', segments: ['hide'] }];
+	const arranged = await keptDeck({ id: 'talk', text: formatDeck({ ...deck([first, last]), runs }), head: HEAD, scenes: [] }, codes());
+	if (!arranged.ok) throw new Error(arranged.message);
+	expect(read(arranged.text, 'talk').runs).toEqual([{ id: 'brief', name: '요약', segments: ['cover'] }]);
 });
