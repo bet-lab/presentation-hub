@@ -4,7 +4,6 @@
  */
 import { deckDifference, settingNames } from './deck-difference.wire.ts';
 import { historyOf, inverseOf, stacksOf, type EditHistory, type HistoryStack, type InverseJson } from './edit.client.ts';
-import { tidySections } from './sections.client.ts';
 import { canonical } from './edit.values.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 
@@ -190,6 +189,12 @@ export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): De
 	const settings: [string, unknown][] = [];
 	const runs = mergeRuns(base, mine, theirs);
 	for (const key of keys) {
+		if (key === 'sections') {
+			const names = sectionNames(base, mine, theirs);
+			if (!same(names.mine, names.theirs)) return null;
+			settings.push([key, names.mine]);
+			continue;
+		}
 		if (key === 'runs') {
 			if (!same(runs.mine, runs.theirs)) return null;
 			settings.push([key, runs.mine]);
@@ -215,12 +220,44 @@ export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): De
 	return joinedSections([base, mine, theirs], JSON.parse(JSON.stringify({ ...Object.fromEntries(settings), segments })));
 }
 
-/** 고른 구역 이름과 장의 소속을 함께 확인한다. 원래 모르는 id는 보존하되 합치면서 이름이 사라져서는 안 된다. */
-export function joinedSections(decks: DeckJson[], joined: DeckJson) {
-	const known = new Set(decks.flatMap((deck) => deck.sections?.map(({ id }) => id) ?? []));
-	const kept = new Set(joined.sections?.map(({ id }) => id));
-	if (joined.segments.some(({ section }) => section && known.has(section) && !kept.has(section))) return null;
-	return tidySections(decks[0], joined);
+// 이름은 구역별로 대조한다. 서로 다른 구역을 만들거나 고친 경우에는 둘 다 남긴다.
+export function sectionNames(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
+	const [before, left, right] = [base, mine, theirs].map(deck => new Map(deck.sections?.map(item => [item.id, item])));
+	const ids = new Set([...before.keys(), ...left.keys(), ...right.keys()]);
+	const names = (side: typeof left) => {
+		const result = [...ids].flatMap(id => {
+			const name = pick(before.get(id), left.get(id), right.get(id));
+			return (name ? name.value : side.get(id)) ?? [];
+		});
+		return result.length ? result : undefined;
+	};
+	return { mine: names(left), theirs: names(right) };
+}
+
+/** 장을 따라 이름을 복구한다. 자동으로는 소속을 버리지 않고, 직접 합칠 때는 떨어진 장을 알린다. */
+export function joinedSections(decks: DeckJson[], joined: DeckJson, detached?: number[]) {
+	const names = new Map(decks.flatMap(deck => deck.sections ?? []).map(item => [item.id, item]));
+	if (!names.size) return joined;
+	for (const item of joined.sections ?? []) names.set(item.id, item);
+	const ordered = new Map<string, { id: string; name: string }>();
+	let last: string | undefined;
+	for (const [index, row] of joined.segments.entries()) {
+		const id = row.section;
+		const name = id && names.get(id);
+		if (!id || !name) { last = undefined; continue; }
+		if (last !== id && ordered.has(id)) {
+			if (!detached) return null;
+			detached.push(index + 1);
+			delete row.section;
+			last = undefined;
+			continue;
+		}
+		last = id;
+		ordered.set(id, name);
+	}
+	if (ordered.size) joined.sections = [...ordered.values()];
+	else delete joined.sections;
+	return joined;
 }
 
 /**

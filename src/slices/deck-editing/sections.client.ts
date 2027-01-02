@@ -70,17 +70,19 @@ export function editSection(deck: DeckJson, op: SectionEdit): DeckJson | null {
 }
 
 /** index는 옮기는 장을 뺀 뒤의 자리다. 구역 전체나 소속이 섞인 선택은 각 장의 소속을 가지고 간다. */
-export function membershipAt(deck: DeckJson, ids: readonly string[], index: number) {
+export function membershipAt(deck: DeckJson, ids: readonly string[], index: number, side?: 'before' | 'after') {
 	const chosen = new Set(ids);
 	const moving = deck.segments.filter(({ id }) => chosen.has(id));
 	const rest = deck.segments.filter(({ id }) => !chosen.has(id));
 	const left = rest[index - 1]?.section;
 	const names = new Map(deck.sections?.map(({ id, name }) => [id, name]));
-	const section = left && names.has(left) ? left : undefined;
 	const source = moving[0]?.section;
+	const right = rest[index]?.section;
+	const target = side === 'before' || (!side && source && source === right) ? right : left;
+	const section = target && names.has(target) ? target : undefined;
 	const keep = moving.some((row) => row.section !== source) ||
-		(source !== undefined && (!names.has(source) || !rest.some((row) => row.section === source))) ||
-		(moving.length > 0 && moving.every((row, offset) => deck.segments[index + offset] === row));
+		(source !== undefined && (!names.has(source) || ((!side || moving.length > 1) && !rest.some((row) => row.section === source)))) ||
+		(!side && moving.length > 0 && moving.every((row, offset) => deck.segments[index + offset] === row));
 	const targets = keep ? moving.map((row) => row.section) : [section];
 	const labels = new Set(targets.map((id) => id && names.has(id) ? '「' + names.get(id) + '」 구역' : '구역 없음'));
 	return { section, keep, text: names.size ? [...labels].join(' · ') : '' };
@@ -95,9 +97,9 @@ export function restoredSection(before: DeckJson, next: DeckJson, past: DeckJson
 
 type Placement = { kind: 'insert'; index: number; id: string } | { kind: 'move'; index: number; ids: string[] };
 
-export function placedSections(before: DeckJson, next: DeckJson, op: Placement): DeckJson {
+export function placedSections(before: DeckJson, next: DeckJson, op: Placement & { side?: 'before' | 'after' }): DeckJson {
 	if (!before.sections) return next;
-	const { keep, section } = membershipAt(before, op.kind === 'move' ? op.ids : [], op.index);
+	const { keep, section } = membershipAt(before, op.kind === 'move' ? op.ids : [], op.index, op.side);
 	if (keep) return next;
 	const count = op.kind === 'move' ? op.ids.length : 1;
 	return { ...next, segments: next.segments.map((row, i) => i >= op.index && i < op.index + count ? assigned(row, section) : row) };

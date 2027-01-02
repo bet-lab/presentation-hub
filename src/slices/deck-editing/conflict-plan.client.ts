@@ -1,7 +1,7 @@
 /** 편집 중 갈라진 세 판에서 사람이 고를 구간과 덱 설정을 찾는다. */
 import { segmentTitle } from './segment-title.wire.ts';
 import { settingName } from './deck-difference.wire.ts';
-import { compareForMerge, connected, joinedSections, mergeRuns, pick } from './deck-merge.client.ts';
+import { compareForMerge, connected, joinedSections, mergeRuns, pick, sectionNames } from './deck-merge.client.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { kept, labelOf, lookOf, usedId, useTakes, type TakeCode } from './takes.client.ts';
@@ -20,7 +20,7 @@ export type MergeChoice = {
 /** 양쪽을 함께 담은 구간과 사람이 고를 항목. 고를 수 없거나 덜 골랐으면 덱을 내지 않는다. */
 export type MergePlan = {
 	choices: MergeChoice[]; combined: string[]; blocked?: string;
-	resolve(picks: ReadonlyMap<string, MergeSide>): DeckJson | null;
+	resolve(picks: ReadonlyMap<string, MergeSide>, detached?: number[]): DeckJson | null;
 };
 
 /** 원문 한쪽을 선택하는 것 외에는 안전한 배치가 없다. */
@@ -119,6 +119,9 @@ export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, c
 	mine = { ...mine, runs: runs.mine };
 	theirs = { ...theirs, runs: runs.theirs };
 	const decks = [base, mine, theirs];
+	const names = sectionNames(base, mine, theirs);
+	mine = { ...mine, sections: names.mine };
+	theirs = { ...theirs, sections: names.theirs };
 	if (decks.some((deck) => deck.id !== base.id || deck.v !== base.v)) return blocked('서로 다른 덱은 합칠 수 없습니다.');
 	const { was, here, there, groups, overlaps, canvas, fonts, moved, gone, order, arrange } = compareForMerge(base, mine, theirs);
 	if (canvas) return blocked('화면 비율과 슬라이드가 서로 다른 곳에서 바뀌어 합칠 수 없습니다.');
@@ -181,7 +184,7 @@ export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, c
 	if (!positions) return blocked('새 슬라이드를 넣을 자리가 겹치거나 앞뒤 순서가 바뀌어 합칠 수 없습니다.');
 	return {
 		choices, combined,
-		resolve(picks) {
+		resolve(picks, detached = []) {
 			if (picks.size !== choices.length) return null;
 			const values = new Map(settings);
 			const selected = new Map(rows);
@@ -192,7 +195,7 @@ export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, c
 				else for (const row of choice[side]) selected.set(row.id, row);
 			}
 			const segments = positions.flatMap((id) => selected.get(id) ?? []);
-			return joinedSections(decks, JSON.parse(JSON.stringify({ ...Object.fromEntries(values), segments })));
+			return joinedSections(decks, JSON.parse(JSON.stringify({ ...Object.fromEntries(values), segments })), detached);
 		}
 	};
 }

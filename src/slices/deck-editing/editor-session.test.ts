@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EditJson } from './edit.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
-import { copyText, pastedEdit } from './editor-clipboard.client.ts';
+import { clipChosen, copyText, pastedEdit } from './editor-clipboard.client.ts';
 import type { EditorPosition } from './editor.client.ts';
 import { createEditorSession, type EditorSnapshot } from './editor-session.client.ts';
 import { formatDeck, type DeckJson } from './format.wire.ts';
@@ -398,8 +398,9 @@ describe('덱 편집 탭', () => {
 		const t = tab();
 		const sections = [{ id: 'start', name: '도입' }];
 		await t.open(read({ ...original, sections, segments: [{ ...original.segments[0], section: 'start' }, original.segments[1]] }));
-		const text = copyText(t.view);
-		if (!text) throw new Error('선택한 슬라이드가 없다');
+		const clip = clipChosen(t.view, true);
+		if (!clip || typeof clip === 'string') throw new Error('선택한 슬라이드가 없다');
+		const { text } = clip;
 		t.actions.commit({ kind: 'remove', ids: ['a'] });
 		expect(t.view.deck.sections).toBeUndefined();
 		const op = pastedEdit(text, t.view, () => 'copy');

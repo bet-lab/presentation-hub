@@ -22,15 +22,15 @@ export type AdjustValues = Omit<AdjustJson, keyof AdjustPlace>;
 export type Overlays = Pick<SegmentJson, 'adjust' | 'links' | 'marks'>;
 
 /** canvas는 복사한 덱의 비율이다. 없으면 붙이는 덱과 같다고 본다 */
-export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; sections?: DeckJson['sections']; segments: SegmentJson[] };
+export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; sections?: DeckJson['sections']; cutSections?: string[]; segments: SegmentJson[] };
 /** 목록에서 끼우거나 빼거나 옮긴 항목. count는 끼우는 개수로, 생략하면 하나다. 여럿을 빼면 빼기 전의 번호를 커지는 차례로 적는다. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
 export type ItemShift = { insert: number; count?: number } | { remove: number | readonly number[] } | { move: [number, number] };
 /** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)다 */
 export type ListShift = { at: string } & ItemShift;
 export type EditJson =
-	| { kind: 'insert'; index: number; id: string; scene: string; seed: number; props: JsonObject }
+	| { kind: 'insert'; index: number; side?: 'before' | 'after'; id: string; scene: string; seed: number; props: JsonObject }
 	/** index는 묶음을 뺀 목록에서 묶음의 첫 구간이 놓일 자리다. 묶음은 덱에 있던 차례를 지킨다 */
-	| { kind: 'move'; ids: string[]; index: number }
+	| { kind: 'move'; ids: string[]; index: number; side?: 'before' | 'after' }
 	/** redraw는 붙이는 덱과 비율이 달라 만든 비율을 새로 적는 구간을 덱의 비율로 다시 그린다 */
 	| { kind: 'duplicate'; index: number; ids: string[]; parts: string[]; clip: ClipJson; redraw?: true }
 	| { kind: 'remove'; ids: string[] }
@@ -120,9 +120,15 @@ function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMo
 		if (!copied.ok) return copied;
 		if (op.kind !== 'duplicate' || clip.deckId === deck.id) {
 			// 마지막 장을 잘라냈으면 이름도 함께 사라진다. 그사이 바꾼 이름은 덮지 않는다.
-			if (clip.sections) restored = copied.deck.sections?.filter(({ id }) =>
-				!deck.sections?.some((item) => item.id === id) && copied.deck.segments.some((row) => row.section === id));
-			return revision(copied.deck);
+			if (!clip.sections) return revision(copied.deck);
+			const missing = new Set(copied.deck.sections?.map(({ id }) => id));
+			for (const item of deck.sections ?? []) missing.delete(item.id);
+			restored = copied.deck.sections?.filter(({ id }) => missing.has(id) && clip.cutSections?.includes(id) &&
+				copied.deck.segments.some(row => row.section === id) &&
+				!deck.segments.some(row => copied.deck.segments.some(source => source.section === id && source.id === row.id)));
+			for (const item of restored ?? []) missing.delete(item.id);
+			return revision({ ...copied.deck, segments: copied.deck.segments.map(row =>
+				row.section && missing.has(row.section) ? written({ ...row, section: undefined }) : row) });
 		}
 		return revision({ ...copied.deck, segments: transferred(deck, copied.deck.segments, op.ids) });
 	}, (version) => {

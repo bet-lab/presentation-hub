@@ -105,7 +105,7 @@
 				</DropdownMenu.RadioGroup>
 			</DropdownMenu.SubContent>
 		</DropdownMenu.Sub>
-		<DropdownMenu.Item class={item} disabled={!view.writable || !consecutive(view.deck, view.chosen)} onSelect={onAimed(() => { sending = true; group(); })}>
+		<DropdownMenu.Item class={item} disabled={!view.writable || !consecutive(view.deck, view.chosen)} onSelect={onAimed(() => { openedDialog = true; group(); })}>
 			<FolderInput aria-hidden="true" />구역으로 묶기…
 		</DropdownMenu.Item>
 		<SkipItems {view} {actions} {aimed} show={run => editor.show(run)} />

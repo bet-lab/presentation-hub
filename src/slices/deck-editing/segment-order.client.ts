@@ -160,8 +160,61 @@ export function sectionGap(deck: DeckJson, ids: readonly string[], step: -1 | 1)
 }
 
 /** 목록과 전체 보기, 낭독에서 쓰는 놓을 자리와 소속. */
-export function moveText(deck: DeckJson, ids: readonly string[], gap: number, shown: Rows) {
+export function moveText(deck: DeckJson, ids: readonly string[], gap: number, shown: Rows, side?: Mark['side']) {
 	const place = placeText(deck.segments, ids, gap, shown);
-	const { text } = membershipAt(deck, ids, restIndex(deck.segments, ids, gap));
+	const { text } = membershipAt(deck, ids, restIndex(deck.segments, ids, gap), side);
 	return text ? place + ' ' + text : place;
+}
+
+/** 옮길 장을 뺀 차례에서 한 틈의 양쪽이 다른 구역이면 두 자리를 모두 준다. */
+export function sectionStops(deck: DeckJson, shown: Rows, ids: readonly string[], folded: readonly string[] = []) {
+	const moving = new Set(ids);
+	const visible = new Set(shown.map(row => row.id));
+	const names = new Set(deck.sections?.map(item => item.id));
+	const group = (row?: SegmentJson) => row?.section && names.has(row.section) ? row.section : undefined;
+	const rest = deck.segments.filter(row => !moving.has(row.id));
+	const source = deck.segments.find(row => moving.has(row.id));
+	const whole = ids.length > 1 && source?.section && !rest.some(row => row.section === source.section);
+	const keep = whole || deck.segments.some(row => moving.has(row.id) && row.section !== source?.section);
+	const stops: Mark[] = [];
+	for (let i = 0; i <= rest.length; i++) {
+		const left = rest[i - 1], right = rest[i];
+		const a = group(left), b = group(right);
+		const after = left && visible.has(left.id), before = right && visible.has(right.id);
+		if (a && a === b && folded.includes(a)) continue;
+		if (after && !(a && folded.includes(a) && before)) stops.push({ id: left.id, side: 'after' });
+		if (before && (!after || (a && folded.includes(a)) || (!keep && a !== b && !(b && folded.includes(b))))) {
+			stops.push({ id: right.id, side: 'before' });
+		}
+	}
+	return stops;
+}
+
+/** 집어 든 자리에서는 자기 구역과 맞닿는 쪽을 고른다. 접힌 이웃은 한 번에 넘는다. */
+export function sectionStanding(deck: DeckJson, shown: Rows, ids: readonly string[], mark: Mark | null, folded: readonly string[] = []) {
+	const stops = sectionStops(deck, shown, ids, folded);
+	const moving = new Set(ids);
+	const positions = new Map<string, number>();
+	const rows = deck.segments.filter(row => !moving.has(row.id));
+	rows.forEach((row, index) => positions.set(row.id, index));
+	const place = (item: Mark) => (positions.get(item.id) ?? 0) + (item.side === 'after' ? 1 : 0);
+	const exact = mark && stops.findIndex(stop => stop.id === mark.id && stop.side === mark.side);
+	if (exact !== null && exact >= 0) return { stops, from: exact };
+	const at = deck.segments.findIndex(row => moving.has(row.id));
+	const source = deck.segments[at]?.section;
+	const right = stops.findIndex(stop => place(stop) >= at);
+	if (right < 0) return { stops, from: stops.length };
+	const here = stops[right];
+	if (place(here) > at) return { stops, from: right - 0.5 };
+	const next = stops[right + 1];
+	const a = rows[at - 1]?.section, b = rows[at]?.section;
+	if (ids.length === 1 && source && source !== a && source !== b && deck.sections?.some(item => item.id === source)) {
+		return { stops, from: right + (here.side === 'before' ? -0.5 : 0.5) };
+	}
+	return { stops, from: next && place(next) === at && b === source ? right + 1 : right };
+}
+
+export function sectionStep(deck: DeckJson, shown: Rows, ids: readonly string[], step: number, mark: Mark | null, folded: readonly string[] = []) {
+	const { stops, from } = sectionStanding(deck, shown, ids, mark, folded);
+	return stops[step < 0 ? Math.ceil(from) - 1 : Math.floor(from) + 1] ?? null;
 }

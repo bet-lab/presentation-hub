@@ -33,8 +33,8 @@
 		const { order, groups, wide } = plan;
 		const numbered = (ids: readonly string[]) => numbers(order.flatMap((id, index) => ids.includes(id) ? [index + 1] : []));
 		const places = view.deck.sections ? [
-			'고른 슬라이드 · ' + moveText(view.deck, lift.ids, gap, view.deck.segments),
-			...(wide ? ['함께 옮기기 · ' + moveText(view.deck, wide.ids, wide.gap, view.deck.segments)] : [])
+			'고른 슬라이드 · ' + moveText(view.deck, lift.ids, gap, view.deck.segments, lift.side),
+			...(wide ? ['함께 옮기기 · ' + moveText(view.deck, wide.ids, wide.gap, view.deck.segments, lift.side)] : [])
 		] : [];
 		asked = {
 			request, plan, places, alone: { lift, gap }, together: wide && { lift: { ...lift, ids: wide.ids }, gap: wide.gap },

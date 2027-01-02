@@ -227,7 +227,7 @@ export function chooseAll(actions: EditorActions, ids: readonly string[]) {
 }
 
 /** id는 집은 줄이고 ids는 함께 움직이는 묶음이다 */
-export type MoveLift = { kind: 'move'; id: string; ids: readonly string[]; revision: number };
+export type MoveLift = { kind: 'move'; side?: 'before' | 'after'; id: string; ids: readonly string[]; revision: number };
 export type Lift = { kind: 'insert'; id: string; revision: number } | MoveLift;
 /**
  * 「만든 슬라이드」에서 집은 것. 끄는 동안 목록이 새로워져도 집은 때의 모습과 견주도록 슬라이드를 들고 간다. 원본 덱을 읽은 뒤에 넣으므로
@@ -298,9 +298,12 @@ export function pickRow(
 	return { ids: rest, now, anchor: now };
 }
 
-export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
+export function drop({ view, actions }: EditorPart, lift: Lift, index: number, side?: 'before' | 'after') {
 	if (!view.writable || lift.revision !== view.revision || !Number.isSafeInteger(index) || index < 0) return false;
-	if (lift.kind === 'insert') return insertScene({ view, actions }, lift.id, index);
+	if (lift.kind === 'insert') {
+		const op = sceneInsertion({ view, actions }, lift.id, index);
+		return !!op && commitScene(actions, side ? { ...op, side } : op);
+	}
 	const gap = gapOver(view, lift, index);
 	return gap !== null && dropInGap({ view, actions }, lift, gap);
 }
@@ -308,7 +311,7 @@ export function drop({ view, actions }: EditorPart, lift: Lift, index: number) {
 /** 집은 것을 덱의 그 틈에 놓고 집은 구간으로 간다. 이어지지 않은 여러 구간도 차례를 지켜 모인다. */
 export function dropInGap({ view, actions }: EditorPart, lift: MoveLift, gap: number) {
 	if (!view.writable || lift.revision !== view.revision) return false;
-	return actions.commit({ kind: 'move', ids: [...lift.ids], index: restIndex(view.deck.segments, lift.ids, gap) }, { segment: lift.id, beat: 0 }, true);
+	return actions.commit({ kind: 'move', ids: [...lift.ids], index: restIndex(view.deck.segments, lift.ids, gap), ...(lift.side && { side: lift.side }) }, { segment: lift.id, beat: 0 }, true);
 }
 
 /** 목록과 격자가 옮기기를 맡기는 말. 이어진 구간이 끊기면 LinkedMove가 먼저 묻는다 */
@@ -382,4 +385,24 @@ export async function readPictures(
 	} catch {
 		return failed;
 	}
+}
+
+export type SectionDrop = { gap: number; side: 'before' | 'after'; header?: number; edge?: 'before' | 'after' };
+
+/** 머리줄의 위는 앞 구역 끝, 아래는 이 구역 처음이다. 접혔으면 머리줄 전체가 그 구역 끝이다. */
+export function sectionDestination(list: HTMLElement, { x, y }: { x: number; y: number }): SectionDrop | null {
+	const box = list.getBoundingClientRect();
+	if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return null;
+	for (const element of list.querySelectorAll<HTMLElement>('[data-segment-index], [data-section-first]')) {
+		const { top, bottom } = element.getBoundingClientRect();
+		if (y < top || y >= bottom) continue;
+		const below = y > (top + bottom) / 2;
+		if (element.dataset.sectionFirst !== undefined) {
+			const header = Number(element.dataset.sectionFirst);
+			if (element.dataset.foldEnd) return { gap: Number(element.dataset.foldEnd), side: 'after', header, edge: 'after' };
+			return { gap: header, side: below ? 'before' : 'after', header, edge: below ? 'after' : 'before' };
+		}
+		return { gap: Number(element.dataset.segmentIndex) + (below ? 1 : 0), side: below ? 'after' : 'before' };
+	}
+	return null;
 }

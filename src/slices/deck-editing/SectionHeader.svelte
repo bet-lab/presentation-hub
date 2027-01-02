@@ -7,20 +7,25 @@
 	import { sectionGap } from './segment-order.client.ts';
 	import type { SectionBlock } from './sections.client.ts';
 
-	let { view, actions, block, folded, toggle, rename, select, shift }: EditorPart & {
-		block: SectionBlock; folded: boolean; toggle(): void; rename(from: HTMLElement): void; select(): void; shift(step: -1 | 1): void;
+	let { view, actions, block, folded, placement, toggle, rename, select, shift }: EditorPart & {
+		block: SectionBlock; folded: boolean; placement?: 'before' | 'after'; toggle(): void; rename(from: HTMLElement): void; select(): void; shift(step: -1 | 1): void;
 	} = $props();
 	let trigger: HTMLButtonElement | null = $state(null);
 	const touch = '[@media(hover:none)]:min-h-11';
 	const ids = $derived(view.deck.segments.filter((row) => row.section === block.id).map((row) => row.id));
+	const chosen = $derived(block.ids.filter(id => view.chosen.includes(id)).length);
 </script>
 
-<li class="flex items-center gap-1 bg-muted px-2 py-1" data-section-header>
+<li class={['relative flex items-center gap-1 bg-muted px-2 py-1', { chosen: folded && chosen > 0 }]}
+	data-section-header data-section-first={block.first} data-fold-end={folded ? block.first + block.ids.length : undefined} data-drop={placement}>
 	<button type="button" class="flex min-h-7 min-w-0 grow items-center gap-2 px-1 text-left {touch}" data-section-toggle
 		aria-expanded={!folded} onclick={toggle} title={block.name}>
 		{#if folded}<Plus size={15} class="shrink-0" aria-hidden="true" />{:else}<Minus size={15} class="shrink-0" aria-hidden="true" />{/if}
 		<span class="truncate font-semibold">{block.name}</span>
-		<span class="shrink-0 text-xs tabular-nums text-muted-foreground">{block.ids.length}장</span>
+		<span class="shrink-0 text-xs tabular-nums text-muted-foreground">
+			{#if folded && chosen}{block.ids.length}장 중 <strong class="font-semibold text-foreground">{chosen}장 선택</strong>
+			{:else}{block.ids.length}장{/if}
+		</span>
 	</button>
 	<DropdownMenu.Root>
 		<DropdownMenu.Trigger bind:ref={trigger} aria-label={block.name + ' 구역 메뉴'} class="grid size-7 shrink-0 place-items-center rounded-md hover:bg-background [@media(hover:none)]:size-11">
@@ -37,3 +42,10 @@
 		</DropdownMenu.Content>
 	</DropdownMenu.Root>
 </li>
+
+<style>
+	.chosen { background: color-mix(in oklab, var(--selected) 12%, var(--background)); }
+	li[data-drop]::after { content: ''; height: 0.1875rem; background: var(--selected); position: absolute; inset-inline: 0; z-index: 1; }
+	li[data-drop='before']::after { top: 0; }
+	li[data-drop='after']::after { bottom: 0; }
+</style>
