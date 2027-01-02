@@ -55,7 +55,7 @@ test('유인물은 각 장의 마지막 모습과 표시 번호만 용지에 차
 			await expect(paper).toHaveValue('A4');
 			await expect(count).toHaveValue('3');
 			await expect(lines).toBeChecked();
-			await expect(dialog.locator('summary')).toContainText('슬라이드 5장 · 용지 2쪽');
+			await expect(dialog.locator('summary')).toContainText('슬라이드 5장 · 1장 제외 · 용지 2쪽');
 		};
 		const receive = async () => {
 			const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), dialog.getByRole('button', { name: '받기' }).click()]);
@@ -78,7 +78,7 @@ test('유인물은 각 장의 마지막 모습과 표시 번호만 용지에 차
 			await expect(dialog.locator('#pdf-handout-detail')).toContainText('2열 2행');
 			await count.selectOption('2');
 			if (h === 720) await lines.check();
-			await expect(dialog.locator('summary')).toContainText('슬라이드 5장 · 용지 3쪽');
+			await expect(dialog.locator('summary')).toContainText('슬라이드 5장 · 1장 제외 · 용지 3쪽');
 			const pages = await receive();
 			expect(pages.map(pageText)).toEqual(['Chapter A 11 Chapter C 12', 'Chapter D 13 Chapter E 14', 'Chapter F 15']);
 			for (const sheet of pages) {
