@@ -60,7 +60,8 @@ test('유인물은 각 장의 마지막 모습과 표시 번호만 용지에 차
 		const receive = async () => {
 			const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), dialog.getByRole('button', { name: '받기' }).click()]);
 			const bytes = await readFile(await file.path());
-			const { pages, metadata } = await readPdf(new Uint8Array(bytes));
+			const { title, pages, metadata } = await readPdf(new Uint8Array(bytes));
+			expect(title).toMatch(/^다섯 장 \d+$/);
 			for (const value of ['발표자만', '멈춤점', 'PRIVATE-REQUEST', 'PRIVATE-MEMO']) {
 				expect(bytes.includes(value) || JSON.stringify(metadata).includes(value) || pages.some(row => pageText(row).includes(value))).toBe(false);
 			}

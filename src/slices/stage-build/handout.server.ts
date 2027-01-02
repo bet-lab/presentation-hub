@@ -21,6 +21,8 @@ export async function makeHandout(pdf: Uint8Array, options: HandoutJson & { numb
 	const source = await PDFDocument.load(pdf);
 	if (source.getPageCount() !== numbers.length) throw new Error('촬영한 슬라이드와 표시 번호의 수가 다릅니다.');
 	const doc = await PDFDocument.create({ updateMetadata: false });
+	const title = source.getTitle();
+	if (title) doc.setTitle(title);
 	const lang = PDFName.of('Lang');
 	const language = source.catalog.lookup(lang);
 	if (language) doc.catalog.set(lang, language);
@@ -38,12 +40,14 @@ export async function makeHandout(pdf: Uint8Array, options: HandoutJson & { numb
 			const scale = Math.min((available - border) / slide.width, (cellHeight - label - border) / slide.height);
 			const size = slide.scale(scale);
 			const x = left + (ruled ? border / 2 : (cellWidth - size.width) / 2);
-			const y = top - (cellHeight - label + size.height) / 2;
+			// 필기할 줄과 윗선을 맞추고, 줄이 없으면 칸 가운데에 둔다.
+			const y = ruled ? top - size.height - border / 2 : top - (cellHeight - label + size.height) / 2;
 			page.drawPage(slide, { x, y, ...size });
 			page.drawRectangle({ x, y, ...size, borderColor: grayscale(0.68), borderWidth: border });
 			page.drawText(String(numbers[at]), { x, y: y - 11, font, size: 9, color: grayscale(0.3) });
 			if (ruled) {
-				for (let line = y; line < y + size.height; line += 8 * mm) {
+				// 슬라이드 높이에서 멈추면 2장이나 4장이나 적을 자리가 같아진다. 칸 끝까지 긋는다.
+				for (let line = top - 8 * mm; line >= top - cellHeight + label; line -= 8 * mm) {
 					page.drawLine({
 						start: { x: x + size.width + gap, y: line }, end: { x: width - margin, y: line },
 						thickness: 0.4, color: grayscale(0.8)
