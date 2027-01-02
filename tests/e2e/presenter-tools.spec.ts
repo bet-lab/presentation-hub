@@ -21,9 +21,11 @@ async function checkScreen(stage: Page, view: Page) {
 	await expect.poll(() => full(stage)).toBe(true);
 	await expect(button).toHaveAccessibleName('청중 화면 전체화면 끝내기');
 	expect(await full(view)).toBe(false);
-	await button.click();
+	await button.focus();
+	await view.keyboard.press('Enter');
 	await expect.poll(() => full(stage)).toBe(false);
 	await expect(button).toHaveAccessibleName('청중 화면 전체화면');
+	await expect(button).toBeFocused();
 }
 
 test('직접 연 발표자 창만 청중 화면의 전체화면을 제어하고 다시 연 창도 이어진다', async ({ page, context }) => {
@@ -43,7 +45,7 @@ test('직접 연 발표자 창만 청중 화면의 전체화면을 제어하고 
 	await checkScreen(again, view);
 });
 
-test('단축키 표를 열고도 장면을 넘기며 닫으면 초점이 돌아온다', async ({ page }) => {
+test('단축키 표를 열고도 장면을 넘기며, 키보드로 열었으면 닫을 때 초점이 돌아온다', async ({ page }) => {
 	const view = await openPresenter(page);
 	const help = view.getByRole('button', { name: '단축키', exact: true });
 	await expect(help).toHaveAttribute('data-tip', '단축키 (?)');
@@ -55,10 +57,15 @@ test('단축키 표를 열고도 장면을 넘기며 닫으면 초점이 돌아�
 	await expect(page).toHaveURL(/&at=1$/);
 	await view.keyboard.press('ArrowLeft');
 	await expect(page).toHaveURL(/&at=0$/);
+	await view.keyboard.press('Shift+ArrowDown');
 	await view.keyboard.press('Escape');
 	await expect(table).toBeHidden();
-	await expect(help).toBeFocused();
-	await view.keyboard.press('Shift+/');
+	// 마우스로 열었으면 단추에 초점을 남기지 않아 스페이스가 다음 장면으로 간다
+	await view.keyboard.press('Space');
+	await expect(page).toHaveURL(/&at=1$/);
+	await expect(table).toBeHidden();
+	await help.focus();
+	await view.keyboard.press('Enter');
 	await expect(table).toBeVisible();
 	await view.mouse.click(4, 4);
 	await expect(table).toBeHidden();

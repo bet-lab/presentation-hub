@@ -331,8 +331,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const fullscreen = button(doc, 'ph-audience-screen', '');
 	fullscreen.hidden = true;
 	parts.cover.after(fullscreen);
-	fullscreen.addEventListener('click', () => {
-		fullscreen.blur();
+	fullscreen.addEventListener('click', (event) => {
+		if (event.detail > 0) fullscreen.blur();
 		if (last?.fullscreen) send(last.fullscreen === 'on' ? 'exitFullscreen' : 'enterFullscreen');
 	});
 

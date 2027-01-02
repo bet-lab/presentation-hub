@@ -99,8 +99,14 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 			if (!event.repeat) o.shortcuts.toggle();
 			return;
 		}
-		// 닫기와 초점 이동은 단축키 창이 맡고, 클리커와 장면 이동 키는 그대로 받는다.
+		const notes = event.shiftKey && (event.code === 'ArrowDown' || event.code === 'ArrowUp');
+		// 닫기와 초점 이동은 단축키 창이 맡고, 클리커와 장면 이동 키, 노트를 움직이는 키는 그대로 받는다.
 		if (event.target instanceof Element && event.target.closest('.ph-key-panel')) {
+			if (notes) {
+				event.preventDefault();
+				o.notes.scroll(event.code === 'ArrowDown' ? 1 : -1);
+				return;
+			}
 			const move = movement(event.code, o);
 			if (!move) return;
 			event.preventDefault();
@@ -128,7 +134,7 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 			if (event.repeat && event.code !== 'Space') event.preventDefault();
 			return;
 		}
-		if (event.shiftKey && !o.overview.isOpen() && (event.code === 'ArrowDown' || event.code === 'ArrowUp')) {
+		if (notes && !o.overview.isOpen()) {
 			event.preventDefault();
 			o.notes.scroll(event.code === 'ArrowDown' ? 1 : -1);
 			return;

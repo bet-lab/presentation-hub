@@ -51,7 +51,7 @@ export function createShortcuts(main: HTMLElement, tools: HTMLElement, requests:
 	row('검게 · 희게 가리기', 'B 또는 .  ·  W');
 	row('확대 · 원래 크기', 'Z');
 	row('레이저 포인터 · 펜', 'L · D');
-	row('마지막 선 · 필기 전체 지우기', 'E · C');
+	row('펜을 켜고 마지막 선 · 전체 지우기', 'E · C');
 	row('발표자 보기 열기', keys.presenter, '');
 	row('전체화면 켜기 · 끄기', keys.fullscreen, '');
 	row('전체화면 켜기', keys.enter, '');
@@ -73,7 +73,11 @@ export function createShortcuts(main: HTMLElement, tools: HTMLElement, requests:
 		previous = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
 		panel.showModal();
 	};
-	trigger.addEventListener('click', toggle);
+	trigger.addEventListener('click', (event) => {
+		// 마우스로 눌렀으면 단추에 초점을 남기지 않는다. 닫은 뒤의 스페이스는 다음 장면의 것이다
+		if (event.detail > 0) trigger.blur();
+		toggle();
+	});
 	close.addEventListener('click', () => panel.close());
 	panel.addEventListener('close', () => previous?.focus({ preventScroll: true }));
 	return { toggle, stop: () => narrow?.removeEventListener('change', arrange) };
