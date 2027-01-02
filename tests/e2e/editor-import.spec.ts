@@ -101,7 +101,7 @@ test('비율과 테마가 다른 덱이면 모양을 고르고, 달라지는 것
 	const bottom = await button(dialog(page), '취소').boundingBox();
 	await slide(page, 'opening').click();
 	await expect(dialog(page)).toContainText('16:10으로 만든 슬라이드');
-	await expect(dialog(page)).toContainText('글꼴과 색은 이 덱의 테마(default)로 바뀝니다. 글자 크기, 글꼴, 굵기는 이 덱을 따릅니다.');
+	await expect(dialog(page)).toContainText('글꼴과 색은 이 덱의 테마로 바뀝니다. 글자 크기, 글꼴, 굵기는 이 덱을 따릅니다.');
 	// 안내가 나와도 누르려던 단추는 제자리에 있다.
 	expect(await button(dialog(page), '취소').boundingBox()).toEqual(bottom);
 	await expect(dialog(page).getByRole('radio', { name: '모양 그대로' })).toBeChecked();

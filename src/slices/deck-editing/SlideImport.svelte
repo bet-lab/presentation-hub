@@ -51,7 +51,7 @@
 	const blocked = $derived(notNow(view, save) || (spot ? '' : '넣을 자리로 고른 슬라이드가 삭제되었습니다. 넣을 위치를 다시 고르세요.'));
 	const terms = $derived(deck && picked.length ? broughtTerms(deck, picked, now) : null);
 	const notes = $derived(terms ? [
-		terms.theme && `글꼴과 색은 이 덱의 테마(${now.theme})로 바뀝니다.`,
+		terms.theme && '글꼴과 색은 이 덱의 테마로 바뀝니다.',
 		terms.letters && '글자 크기, 글꼴, 굵기는 이 덱을 따릅니다.',
 		terms.frame && '쪽 번호와 출처 표시는 이 덱을 따릅니다.',
 		terms.linked && `이어진 슬라이드 ${terms.linked}장 가운데 일부입니다.`,

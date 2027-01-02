@@ -346,7 +346,7 @@ test('비율이 다른 덱으로 복사하면 모양이 같고, 붙여 넣은 �
 	await openSend(page, '복사', 'tall');
 	await expect(dialog(page)).toContainText('받는 덱은 16:10입니다');
 	await expect(dialog(page).getByRole('radio', { name: '모양 그대로' })).toBeChecked();
-	await expect(dialog(page)).toContainText('글꼴과 색은 받는 덱의 테마(plain)로 바뀝니다.');
+	await expect(dialog(page)).toContainText('글꼴과 색은 받는 덱의 테마로 바뀝니다.');
 	await expect(dialog(page)).toContainText('글자 크기, 글꼴, 굵기는 받는 덱을 따릅니다.');
 	await deckRow(page, '높은 화면').click();
 	await expect(place(page)).toBeEnabled(READ);
