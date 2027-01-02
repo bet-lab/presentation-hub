@@ -32,7 +32,7 @@ export async function openPdfDeck(input: OpenInput, shelf: MediaShelf) {
 	const opened = forOutput(original.opened, input.address?.run);
 	return {
 		...await withMedia(input, shelf, opened), tag: original.tag, missing: missingSlides(opened),
-		...pdfOutline(original.opened, opened, input.scenes)
+		...pdfOutline(original.opened, opened, input.scenes, input.address?.run)
 	};
 }
 

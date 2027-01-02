@@ -470,7 +470,7 @@
 		oncreate={writable ? (opener) => starter.show(opener) : undefined} />
 	<StartDeck bind:this={starter} list={byRecent} {writable} {workspace} {thumbnailUrl} blank={(opener) => dialog.show(null, opener)} {duplicate} />
 	<KeepDialog bind:this={keeper} />
-	<ExportDeck {workspace} bind:this={exporter} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />
+	<ExportDeck {workspace} bind:this={exporter} generation={list?.generation} decks={list?.decks ?? []} urls={fileUrls} rename={actions.rename} />
 	{#if renaming}<RenameDeck bind:this={renamer} ports={renaming} deckIdIssue={creation.deckIdIssue} {taken} {renamed} />{/if}
 	<RemovedDecks bind:this={removed} url={removedUrl} {workspace} decks={received} {writable}
 		restore={(deck, commit) => void restoreRemoved({ ...deck, workspace, ports: removal }, commit)} />

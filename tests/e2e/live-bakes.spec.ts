@@ -67,17 +67,17 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		const offer = page.getByRole('dialog', { name: '내보내기' });
 		const get = offer.getByRole('link', { name: '받기', exact: true });
 		await (await deckMenuItem(page, '저장과 평가', '내보내기…')).click();
+		const notes = offer.getByRole('checkbox', { name: '발표자 노트 포함' });
+		await notes.check();
 		const [download] = await Promise.all([page.waitForEvent('download'), get.click()]);
 		expect(download.suggestedFilename()).toBe('live.html');
 		const received = await readFile(await download.path(), 'utf8');
 		expect(received === await readFile(join(latest, 'deck.html'), 'utf8')).toBe(true);
 		expect(received.includes('"notes":"처음"')).toBe(true);
 		await expect(offer).toHaveCount(0);
-		// 노트를 빼고 받으면 같은 이름의 파일에 노트만 없다. 다시 열면 노트를 넣는 쪽으로 돌아온다.
+		// 노트를 빼고 받으면 같은 이름의 파일에 노트만 없다. 다시 열면 노트를 빼는 쪽으로 돌아온다.
 		await (await deckMenuItem(page, '저장과 평가', '내보내기…')).click();
-		const notes = offer.getByRole('checkbox', { name: '발표자 노트 포함' });
-		await expect(notes).toBeChecked();
-		await notes.uncheck();
+		await expect(notes).not.toBeChecked();
 		const [silent] = await Promise.all([page.waitForEvent('download'), get.click()]);
 		expect(silent.suggestedFilename()).toBe('live.html');
 		const quiet = await readFile(await silent.path(), 'utf8');
@@ -85,6 +85,7 @@ test('저장 도중의 판을 버리고 두 파일의 불일치를 거둔 뒤 �
 		// 구워 둔 ZIP 을 그대로 받고, PDF 는 허브가 그 자리에서 찍는다.
 		await (await deckMenuItem(page, '저장과 평가', '내보내기…')).click();
 		await offer.getByRole('radio', { name: 'ZIP' }).check();
+		await notes.check();
 		const [zip] = await Promise.all([page.waitForEvent('download'), get.click()]);
 		expect(zip.suggestedFilename()).toBe('live.zip');
 		expect((await readFile(await zip.path())).equals(await readFile(join(latest, 'deck.zip')))).toBe(true);
@@ -250,6 +251,7 @@ test('HTML 크기 한도를 넘은 덱은 ZIP만 검사하고 직접 ZIP을 고�
 		};
 		await show();
 		await offer.getByRole('radio', { name: 'ZIP' }).check();
+		await offer.getByLabel('발표자 노트 포함').check();
 		const [download] = await Promise.all([page.waitForEvent('download'), offer.getByRole('link', { name: '받기', exact: true }).click()]);
 		expect(download.suggestedFilename()).toBe('demo.zip');
 		const bytes = await readFile(await download.path());

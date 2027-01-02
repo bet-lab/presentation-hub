@@ -584,9 +584,16 @@ export function createLiveBakes(o: Options) {
 		 * 구워 둔 HTML 파일을 내려준다. zip 이면 ZIP 파일을 준다. id 는 목록에 있는 덱의 이름과 같을 때만 쓴다. 판정이 지금 덱의 것이고 허브와 같은
 		 * 화면으로 구웠을 때만 그 판정의 파일을 준다. notes 가 false 면 발표자 노트를 뺀 파일을 준다.
 		 */
-		async offline(id: string, { notes = true, zip = false }: { notes?: boolean; zip?: boolean } = {}): Promise<Response> {
+		async offline(id: string, { notes = true, zip = false, run, tag, generation }: {
+			notes?: boolean; zip?: boolean; run?: string | null; tag?: string | null; generation?: string | null
+		} = {}): Promise<Response> {
+			if (run) return plainText(400, '발표 구성은 내보내기 창에서 선택해 주세요.');
 			const format = zip ? 'zip' : 'html';
-			const found = (await decks()).decks.find((deck) => deck.id === id);
+			const list = await decks();
+			const found = list.decks.find((deck) => deck.id === id);
+			if ((tag != null && tag !== found?.tag) || (generation != null && generation !== list.generation)) {
+				return plainText(409, '덱이 바뀌었습니다. 내보내기 창을 다시 열어 확인해 주세요.');
+			}
 			if (found?.excluded && !found.segmentCount) return plainText(409, NO_SLIDES_TO_EXPORT);
 			const bake = found?.bake;
 			if (!bake) return plainText(404, '덱을 찾을 수 없습니다.');

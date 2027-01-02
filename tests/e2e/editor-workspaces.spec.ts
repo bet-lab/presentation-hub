@@ -133,9 +133,11 @@ test('실험의 덱도 같은 창에서 HTML 이 먼저 골라져 있고, 만드
 	await expect(dialog.getByTestId('export-name')).toHaveText(DECK + '.html');
 	await expect(dialog.getByRole('radio', { name: 'HTML' })).toBeChecked();
 	await expect(dialog.getByRole('button', { name: '이름 바꾸기' })).toHaveCount(0);
+	const notes = dialog.getByRole('checkbox', { name: '발표자 노트 포함' });
+	await notes.check();
 	expect((await get(DECK + '.html')).includes(words)).toBe(true);
 	await show();
-	await dialog.getByRole('checkbox', { name: '발표자 노트 포함' }).uncheck();
+	await expect(notes).not.toBeChecked();
 	const quiet = await get(DECK + '.html');
 	expect([quiet.includes(words), quiet.includes(ORIGINAL_TITLE)]).toEqual([false, true]);
 	await show();

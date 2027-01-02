@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { mergeDecks } from './deck-merge.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { ALL_SKIPPED, forOutput, outputDeck, previewDeckFor } from './output.client.ts';
+import { pdfOutline } from './slide-list.client.ts';
 import { deckReferences } from './segment-reference.client.ts';
 
 const segment = (id: string): SegmentJson => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title: id }, beats: [] });
@@ -103,4 +104,14 @@ it('원본 순서인 덱은 링크 때문에 발표 구성의 멈춤점 대응�
 	const deck = { ...abc, segments: [segment('b'), source] };
 	expect(outputDeck(deck)).toBe(deck);
 	expect(forOutput({ ok: true, deck: { ...deck, segments: [source] }, warnings: [] })).not.toHaveProperty('sourceStops');
+});
+
+it('내보내기 요약은 그 구성에서 제외한 장만 세고 삭제한 장과 다른 구성의 장은 빼고 센다', () => {
+	const original = { ok: true as const, warnings: [], deck: {
+		...abc, segments: [...abc.segments, { ...segment('d'), skip: true as const }],
+		runs: [{ id: 'short', name: '요약', segments: ['c', 'b', 'gone', 'a'] }]
+	} };
+	const outline = (run?: string) => pdfOutline(original, forOutput(original, run), { scenes: [] }, run);
+	expect(outline().excluded).toBe(2);
+	expect(outline('short')).toMatchObject({ excluded: 1, slides: [{ id: 'c' }, { id: 'a' }] });
 });

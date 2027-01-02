@@ -11,16 +11,15 @@
 		openEvents(url: string): EventTarget & { readonly readyState: number; close(): void };
 	} = $props();
 	let exporter: ReturnType<typeof ExportDeck>;
+	let generation = $state<DeckListJson['generation']>();
 	let decks = $state.raw<DeckListJson['decks']>([]);
 	let stop: (() => void) | undefined;
 	const failed = '저장된 덱을 읽지 못했습니다.';
 	const urls = $derived(workspace === undefined ? {
 		baked: (id: string) => resolve('/decks/[id]/offline', { id }),
-		made: (id: string) => resolve('/decks/[id]/export', { id }),
-		stops: (id: string) => resolve('/decks/[id]/stops', { id })
+		made: (id: string) => resolve('/decks/[id]/export', { id })
 	} : {
-		made: (id: string) => resolve('/w/[name]/decks/[id]/export', { name: workspace, id }),
-		stops: (id: string) => resolve('/w/[name]/decks/[id]/stops', { name: workspace, id })
+		made: (id: string) => resolve('/w/[name]/decks/[id]/export', { name: workspace, id })
 	});
 
 	function close() {
@@ -49,6 +48,7 @@
 				return null;
 			}
 			clearFailure(failed);
+			generation = list.generation;
 			decks = list.decks;
 			if (!shown) {
 				await tick();
@@ -68,4 +68,4 @@
 	}
 </script>
 
-<ExportDeck bind:this={exporter} {workspace} {decks} {urls} onClose={close} />
+<ExportDeck bind:this={exporter} {workspace} {decks} {generation} {urls} onClose={close} />

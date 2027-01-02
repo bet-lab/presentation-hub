@@ -2,9 +2,12 @@
 <script lang="ts">
 	import '$hub-ui/styles/hub.css';
 	import HubProviders from '$hub-ui/parts/HubProviders.svelte';
+	import { provideRecentRun } from '../../slices/deck-catalog/index.ts';
+	import { recentRun } from '../../slices/stage-build/index.ts';
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
+	provideRecentRun(recentRun);
 </script>
 
 <HubProviders>

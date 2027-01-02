@@ -1,14 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { realpath, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { json } from 'node:stream/consumers';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import * as v from 'valibot';
 import { cacheDirPath, hubRootFrom } from '../../platform/settings.server.ts';
 import { withBakeLock, writeExport } from './bake-output.server.ts';
 import { protectedRoots, type BakeSourcePorts, type Roots } from './bake-sources.server.ts';
 import { withBakeSources, type SingleFileJson } from './builder.server.ts';
 import { withoutNotes } from './bake-notes.wire.ts';
 import type { BuildRequestJson, OpenedDeckJson, PresenterDeckJson, SceneMetaListJson } from './generation.wire.ts';
+import { exportSelection, type ExportSelectionJson } from './export-selection.wire.ts';
+import { pinsOfKeys } from './pinned-scene.values.ts';
 import { deckPinNames } from './pinned-scenes.server.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
 import { themeCssForBake, withEmbeddedFonts } from './theme-css.server.ts';
@@ -77,7 +81,8 @@ export type BakePorts = BakeSourcePorts & {
 	listScenes: ListScenes;
 	themeContract: ThemeContractJson;
 	deckIdIssue: (id: string) => { rule: string; message: string } | null;
-	openDeck: (o: { contentRoot: string; id: string; scenes: SceneMetaListJson }) => Promise<{
+	openDeck: (o: { contentRoot: string; id: string; scenes: SceneMetaListJson; address?: { run: string } }) => Promise<{
+		tag?: string;
 		opened: Opened;
 		presenter: PresenterDeckJson | null;
 		uses: Use[];
@@ -109,13 +114,20 @@ function deckForBake(deck: object): Record<string, unknown> {
 
 /** 메타를 만든 사본에서 장면·테마를 고르고 덱의 원본 참조는 유지한다. 매체 검사 뒤 build가 성공하면 발표자 판이 확정된다. */
 export async function buildDeck<T>(
-	req: BuildRequestJson, id: string, ports: BakePorts,
+	req: BuildRequestJson & { selection?: ExportSelectionJson }, id: string, ports: BakePorts,
 	render: (input: BakeInput, build: Build, source: { generationId: string; deck: Extract<Opened, { ok: true }>['deck'] }) => Promise<T>
 ): Promise<T | BakeFailure> {
 	const { hubRoot, contentRoot } = req;
 	const pinned = await deckPinNames(contentRoot, id);
 	return withBakeSources<T | BakeFailure>(req, ports.listScenes, ports.themeContract, async (source) => {
-		const { opened, presenter, uses } = await ports.openDeck({ contentRoot, id, scenes: source.scenes });
+		const { selection } = req;
+		const { opened, presenter, uses, tag } = await ports.openDeck({
+			contentRoot, id, scenes: source.scenes, ...(selection && { address: { run: selection.run } })
+		});
+		// 부모의 조회 뒤 파일이 바뀔 수 있어 실제로 굽는 원문과 장면 사본에서 대조한다.
+		if (selection && (selection.tag !== tag || selection.generation !== source.generationId)) {
+			return rejected('export-changed', '덱이나 발표 구성이 바뀌었습니다.');
+		}
 		if (!opened.ok) {
 			return { ok: false, errors: opened.errors.map(({ rule, path, message }) => ({ rule, message: `${path} ${message}`.trim() })) };
 		}
@@ -179,9 +191,13 @@ function usage(message?: string): number {
 export async function bakeMain(
 	given: readonly string[], env: NodeJS.ProcessEnv, cwd: string, moduleUrl: string, ports: BakePorts
 ): Promise<number> {
-	const args = readArgs(given);
+	// 허브에서만 표준 입력으로 판을 넘긴다. 읽지 못하면 전체 덱으로 대신하지 않는다.
+	const fromHub = given[0] === '--hub-export';
+	const args = readArgs(fromHub ? given.slice(1) : given);
 	if (!args) return usage();
 	try {
+		const request = fromHub ? v.parse(v.strictObject({ selection: exportSelection, pins: v.array(v.string()) }), await json(process.stdin)) : undefined;
+		if (fromHub) console.log = console.info = console.debug = (...messages: unknown[]) => console.error(...messages);
 		const self = await realpath(fileURLToPath(moduleUrl));
 		const hubRoot = hubRootFrom(self);
 		const linked = await realpath(join(cwd, '.hub', 'bake')).catch(() => null) === self;
@@ -196,11 +212,17 @@ export async function bakeMain(
 		const sources = await protectedRoots(roots, ports);
 		return await withBakeLock(cacheDirPath(env, cwd), sources, async (cacheDir, cache) => {
 			const dir = join(cacheDir, 'result');
-			const result = await buildDeck({ ...roots, cacheDir }, args.id, ports, async (input, build) => {
+			// 자동 굽기처럼 이 세대가 보관한 장면도 같은 키로 다시 짓는다.
+			const choice = request && { selection: request.selection, pins: pinsOfKeys(contentRoot, request.pins) };
+			const result = await buildDeck({ ...roots, cacheDir, ...choice }, args.id, ports, async (input, build) => {
 				const data = args.notes ? input.data : withoutNotes(input.data);
 				return data ? ports.bake(roots, { ...input, data, mode: args.mode, outDir: dir }, build) : rejected('notes', '발표자 노트를 빼지 못했다');
 			});
 			if (!result.ok) {
+				if (fromHub) {
+					process.stdout.write(JSON.stringify(result.errors[0]?.rule ?? 'failed') + '\n');
+					return 0;
+				}
 				for (const error of result.errors) process.stderr.write(`[${error.rule}] ${error.scene ? error.scene + ': ' : ''}${error.message}\n`);
 				process.stderr.write(`bake: ${args.id} 덱을 굽지 못했다\n`);
 				return 1;
@@ -209,7 +231,7 @@ export async function bakeMain(
 			const ext = args.mode === 'inline' ? 'html' : 'zip';
 			const out = args.out ? resolve(base, args.out) : join(cache, 'exports', `${args.id}.${ext}`);
 			const { target, size } = await writeExport(out, cache, sources, { dir, mode: args.mode, files: result.files });
-			process.stdout.write(`bake: ${target} (${size}바이트)\n`);
+			process.stdout.write(fromHub ? '"ready"\n' : `bake: ${target} (${size}바이트)\n`);
 			return 0;
 		}, (message) => {
 			process.stderr.write(`bake: ${args.id} 덱을 굽지 못했다: ${message}\n`);
