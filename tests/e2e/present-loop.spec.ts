@@ -12,7 +12,11 @@ const show: DeckJson = {
 	segments: [first, { ...first, id: 'b', skip: true }, { ...first, id: 'c', props: { title: '먼저 보일 장' } }],
 	runs: [{ id: 'short', name: '안내', segments: ['c', 'b', 'a'] }, { id: 'none', name: '제외한 장', segments: ['b'] }]
 };
-test.use({ more: { decks: [show] } });
+const recovery: DeckJson = {
+	...book, id: 'recovery',
+	segments: [first, { ...first, id: 'b', scene: 'section', props: { index: '2', title: '가운데', subtitle: '안내' } }, { ...first, id: 'c' }]
+};
+test.use({ more: { decks: [show, recovery] } });
 test.describe.configure({ timeout: 120_000 });
 
 async function at(page: Page, index: number) {
@@ -137,3 +141,21 @@ for (const mode of ['inline', 'folder'] as const) {
 		}
 	});
 }
+
+test('이웃 장의 장면 요청이 끊겼다가 돌아오면 그 장을 다시 보여 주고 계속 돈다', async ({ page, site }) => {
+	let failed = 0;
+	let restored = false;
+	await page.route('**/scenes/section-*.js*', route => {
+		if (restored) return route.continue();
+		failed++;
+		return route.abort();
+	});
+	await page.goto(site.url + '/decks/recovery/present?loop=1');
+	await expect.poll(() => failed).toBeGreaterThan(0);
+	await page.waitForTimeout(3000);
+	restored = true;
+	await at(page, 1);
+	await expect(page.locator('.ph-stage:not([inert])')).toContainText('가운데');
+	await at(page, 2);
+	await at(page, 0);
+});

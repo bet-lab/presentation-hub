@@ -803,3 +803,34 @@ it.each(['0', '-1', 'Infinity', '5&loop=2', '', '잘못된값'])('잘못된 자�
 		history.replaceState(null, '', prior);
 	}
 });
+
+it.each(['이웃 장 요청 실패', '장면 코드 없음', 'ready 거절', 'ready 시간 초과'])('자동 반복 중 %s 결과를 재생에 보낸다', async reason => {
+	const prior = location.href;
+	try {
+		history.replaceState(null, '', '?loop=1');
+		const scene = fakeScene('a');
+		const h = await presenting(0, {
+			chunks: {
+				...(reason !== '이웃 장 요청 실패' && { [abs(GEN + '/scenes/b.js')]: fakeScene('b') }),
+				...(reason !== '장면 코드 없음' && { [abs(GEN + '/scenes/a.js')]: {
+					...scene,
+					mount: (...args: Parameters<typeof scene.mount>) => ({
+						...scene.mount(...args),
+						ready: reason === 'ready 거절' ? Promise.reject(new Error('준비 실패'))
+							: reason === 'ready 시간 초과' ? new Promise<void>(() => {}) : Promise.resolve()
+					})
+				} })
+			}
+		});
+		if (reason === 'ready 시간 초과') {
+			h.fire(15_000);
+			await flush();
+		}
+		expect(h.playback.events.filter(e => 'settled' in e)).toEqual([
+			{ settled: 1, result: reason === 'ready 시간 초과' ? 'timeout' : 'failed' }
+		]);
+		h.close();
+	} finally {
+		history.replaceState(null, '', prior);
+	}
+});
