@@ -222,6 +222,8 @@ test('첫 번호와 가능한 범위를 입력칸 밑에 알리고 긴 목록은
 	await expect(hint).toContainText('11번부터');
 	await expect(dialog(page)).toContainText('24장');
 	const box = dialog(page).locator('#pdf-list');
+	await expect(box).toBeHidden();
+	await dialog(page).locator('summary').click();
 	expect(await box.evaluate(el => el.clientHeight > 96 && el.clientHeight < el.scrollHeight)).toBe(true);
 	expect((await hint.boundingBox())!.y).toBeLessThan((await box.boundingBox())!.y);
 	await input(page).fill('1');

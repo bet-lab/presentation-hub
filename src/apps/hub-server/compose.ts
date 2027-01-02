@@ -242,10 +242,10 @@ export type HubApp = {
 	slides(): Promise<Response>;
 	workspaceSlides(name: string): Promise<Response>;
 	/** 라이브가 구워 둔 덱의 HTML 파일(/decks/<id>/offline). zip 이면 ZIP 파일이다. notes 가 false 면 발표자 노트를 뺀다. 작업 공간의 덱은 굽지 않아 주소가 없다 */
-	offline(id: string, options?: { notes?: boolean; zip?: boolean }): Promise<Response>;
+	offline(id: string, options?: { notes?: boolean; zip?: boolean; run?: string | null; tag?: string | null; generation?: string | null }): Promise<Response>;
 	/**
 	 * 덱을 요청할 때마다 파일로 만들어 내려준다(/decks/<id>/export 와 /w/<이름>/decks/<id>/export). 형식과 쪽을 가르는 단위, 발표자 노트를 넣을지는
-	 * 요청 본문에 적는다. 라이브의 HTML 과 ZIP 은 offline 이 내려주므로 여기서는 PDF 만 만든다
+	 * 요청 본문에 적는다. 라이브에서 전체 슬라이드의 HTML과 ZIP만 offline이 내려주고, 저장한 구성은 여기서 새로 굽는다.
 	 */
 	exportDeck(request: Request, id: string, workspace?: string): Promise<Response>;
 	/** 이 기기의 업데이트 명령이 데이터 폴더에 마지막으로 남긴 결과(/api/hub/update). 스스로 업데이트하지 않으면 null 이다 */

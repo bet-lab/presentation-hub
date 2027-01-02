@@ -426,3 +426,31 @@ it('발표 주소에 다 담기지 않는 긴 구성에서도 PDF는 전체 순�
 	expect((await download(ask({ format: 'png', generation, source: { tag }, segment: order[0], beat: 0 }), id)).status).toBe(200);
 	expect(asked.map(row => row.path?.indices)).toEqual([[0], [199]]);
 });
+
+it('발표 구성으로 굽는 파일은 같은 판에서만 만들고 라이브와 실험 모두 범위 밖 장을 빼고 굽는다', async () => {
+	const { download } = pdfs();
+	const id = 'picked';
+	const segments = ['left', 'right'].map(key => ({
+		id: key, scene: 'title', sceneVersion: 1, seed: 1, props: { title: 'TITLE-' + key }, notes: 'NOTE-' + key, beats: []
+	}));
+	const deck = { ...JSON.parse(deckJson({ id, title: '한 장', segments })), runs: [{ id: 'one', name: '오른쪽', segments: ['right'] }] };
+	await putDeck(contentRoot, id, JSON.stringify(deck));
+	const preview = await download(new Request('http://hub/decks/picked/export?run=one'), id);
+	const { tag, generation } = await preview.json();
+	const selection = { tag, generation, run: 'one' };
+	for (const format of ['html', 'zip']) {
+		const bake = (choice: typeof selection, workspace?: string) => download(ask({ format, notes: false, selection: choice }), id, workspace);
+		expect((await bake({ ...selection, run: '' })).status).toBe(400);
+		expect((await bake({ ...selection, generation: '0'.repeat(16) })).status).toBe(409);
+		const response = await bake(selection, format === 'html' ? undefined : 'lab');
+		expect(response.status).toBe(200);
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		const html = new TextDecoder().decode(format === 'zip' ? unzipSync(bytes)['index.html'] : bytes);
+		expect([html.includes('TITLE-right'), html.includes('TITLE-left'), html.includes('NOTE-right')]).toEqual([true, false, false]);
+	}
+	await putDeck(contentRoot, id, JSON.stringify({ ...deck, runs: undefined }));
+	for (const format of ['html', 'zip', 'pdf']) {
+		const options = format === 'pdf' ? { pages: 'slide' } : { notes: true };
+		expect((await download(ask({ format, ...options, selection }), id)).status).toBe(409);
+	}
+}, 180_000);

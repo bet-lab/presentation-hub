@@ -52,8 +52,7 @@
 	}}
 	presentUrl={(id) => resolve('/w/[name]/decks/[id]/present', { name: data.workspace.name, id })}
 	fileUrls={{
-		made: (id) => resolve('/w/[name]/decks/[id]/export', { name: data.workspace.name, id }),
-		stops: (id) => resolve('/w/[name]/decks/[id]/stops', { name: data.workspace.name, id })
+		made: (id) => resolve('/w/[name]/decks/[id]/export', { name: data.workspace.name, id })
 	}}
 	firstThumbnail={(id) => resolve('/w/[name]/decks/[id]/thumbnails/[stop]', { stop: '0', name: data.workspace.name, id })}
 	{view}

@@ -4,10 +4,10 @@ import { join } from 'node:path';
 import * as v from 'valibot';
 import { runJsonChild } from '../../platform/child-json.server.ts';
 import type { createDeckPrint, ReadDeck } from './deck-pdf.server.ts';
+import { exportSelection } from './export-selection.wire.ts';
 import { deckFile, plainText } from './serve.server.ts';
 
-// 덱 목록의 「내보내기」가 받을 때마다 만드는 파일. 라이브의 HTML 과 ZIP 은 저장할 때 구워 두므로(live-bakes) 여기서는 PDF와 슬라이드 한 장의 PNG를 만든다. 굽지 않는
-// 실험은 네 형식을 모두 만든다.
+// 라이브 전체의 HTML과 ZIP만 구워 둔 파일을 쓴다. 발표 구성을 고르면 여기서 새로 만든다.
 
 /** PDF 창에서 본 누락이다. 빈 배열이면 누락을 보지 못했다. 이 칸을 보내지 않는 기존 호출은 그대로 찍는다. */
 const missing = v.array(v.strictObject({
@@ -25,13 +25,13 @@ const Wanted = v.union([
 		])
 	}),
 	v.strictObject({ format: v.literal('pdf'), pages: v.picklist(['slide', 'stop']), missing: v.exactOptional(missing),
+		selection: v.exactOptional(exportSelection),
 		range: v.exactOptional(v.strictObject({
-			run: v.string(), tag: v.pipe(v.string(), v.regex(/^"[a-f0-9]{64}"$/)),
-			generation: v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/)),
+			...exportSelection.entries,
 			ids: v.pipe(v.array(v.pipe(v.string(), v.nonEmpty())), v.nonEmpty())
 		}))
 	}),
-	v.strictObject({ format: v.picklist(['html', 'zip']), notes: v.boolean() })
+	v.strictObject({ format: v.picklist(['html', 'zip']), notes: v.boolean(), selection: v.exactOptional(exportSelection) })
 ]);
 type Baked = Exclude<v.InferOutput<typeof Wanted>, { format: 'pdf' | 'png' }>;
 
@@ -52,22 +52,33 @@ async function wantedFile(request: Request) {
 }
 
 /**
- * 굽기 명령으로 만든 실험의 파일. 청한 형식만 굽는다. HTML 에 넣을 수 없을 만큼 큰 영상이 있는 덱도 ZIP 은 만들 수 있다. 캐시까지 요청마다 새로
+ * 굽기 명령으로 만든 파일. 청한 형식만 굽는다. HTML 에 넣을 수 없을 만큼 큰 영상이 있는 덱도 ZIP 은 만들 수 있다. 캐시까지 요청마다 새로
  * 만든 폴더에 둬 라이브의 자동 굽기와 캐시 잠금을 다투지 않는다. signal 이 끊기면 명령과 그것이 띄운 것까지 모두 끝난 뒤에 던진다
  */
-async function bakeFile(hubRoot: string, contentRoot: string, id: string, { format, notes }: Baked, signal: AbortSignal): Promise<Response> {
+async function bakeFile(hubRoot: string, contentRoot: string, id: string, { format, notes, selection }: Baked, signal: AbortSignal, pins: readonly string[]): Promise<Response> {
 	const dir = await mkdtemp(join(tmpdir(), 'ph-export-'));
 	try {
 		const file = join(dir, `deck.${format}`);
 		const mode = format === 'zip' ? 'folder' : 'inline';
 		const baked = await runJsonChild({
 			command: process.execPath,
-			args: [join(hubRoot, 'build/bake.js'), id, '--content', contentRoot, '--mode', mode, '--out', file, ...(notes ? [] : ['--no-notes'])],
-			cwd: hubRoot, env: { ...process.env, HUB_CACHE_DIR: join(dir, 'cache') }, input: null, text: true, timeoutMs: 180_000, ownGroup: true, signal
+			args: [join(hubRoot, 'build/bake.js'), ...(selection ? ['--hub-export'] : []), id, '--content', contentRoot, '--mode', mode, '--out', file, ...(notes ? [] : ['--no-notes'])],
+			cwd: hubRoot, env: { ...process.env, HUB_CACHE_DIR: join(dir, 'cache') }, input: selection ? { selection, pins } : null,
+			...(!selection && { text: true }), timeoutMs: 180_000, ownGroup: true, signal
 		});
 		if (!baked.ok) {
 			await baked.lingering?.gone();
 			throw new Error(baked.message);
+		}
+		if (selection && baked.value !== 'ready') {
+			switch (baked.value) {
+				case 'export-changed': return Response.json({ changed: true }, { status: 409 });
+				case 'embedded-data-too-large': return plainText(409, 'HTML 크기 한도를 넘었습니다. ZIP으로 받아 주세요.');
+				case 'deck-empty': return plainText(409, '내보낼 슬라이드가 없습니다. 다른 발표 구성을 선택하세요.');
+				case 'scene-version':
+				case 'scene-missing': return plainText(409, '지원하지 않는 장면이 있습니다. 편집기에서 슬라이드를 확인한 뒤 다시 받아 주세요.');
+				default: throw new Error('굽기 실패: ' + String(baked.value));
+			}
 		}
 		const bytes = await readFile(file);
 		return deckFile(id, format, { bytes, size: bytes.length });
@@ -93,14 +104,17 @@ export function createDeckExport(o: DeckExportPorts) {
 	let busy = false;
 	return async (request: Request, id: string, workspace?: string): Promise<Response> => {
 		const { signal } = request;
+		const runs = new URL(request.url).searchParams.getAll('run');
 		if (request.method === 'GET') {
-			const runs = new URL(request.url).searchParams.getAll('run');
 			if (o.deckIdIssue(id) || runs.length > 1) return plainText(400, '덱과 발표 구성을 확인해 주세요.');
 			const read = workspace === undefined ? o.live : o.workspace(workspace, signal);
 			return o.print(id, { format: 'preview', run: runs[0] ?? '' }, signal, read, workspace);
 		}
 		const wanted = await wantedFile(request);
-		if (wanted === null || o.deckIdIssue(id) || (workspace === undefined && wanted.format !== 'pdf' && wanted.format !== 'png')) return plainText(400, '내보낼 덱과 형식을 읽지 못했습니다.');
+		if (wanted === null || runs.length || o.deckIdIssue(id) || (wanted.format === 'pdf' && wanted.range && wanted.selection) ||
+			(workspace === undefined && wanted.format !== 'pdf' && wanted.format !== 'png' && !wanted.selection?.run)) {
+			return plainText(400, '내보낼 덱과 형식을 읽지 못했습니다.');
+		}
 		if (busy) return plainText(429, '다른 파일을 만드는 중입니다. 끝난 뒤 다시 받아 주세요.');
 		busy = true;
 		/** 차례가 와서 시작한 일 */
@@ -115,10 +129,15 @@ export function createDeckExport(o: DeckExportPorts) {
 		try {
 			if (wanted.format === 'pdf' || wanted.format === 'png') return await o.print(id, wanted, signal, read, workspace);
 			// 실험을 닫아도 파일을 모두 읽을 때까지 고정 사본이 남아야 한다
-			return await read((_, root) => bakeFile(o.hubRoot, root, id, wanted, signal));
+			return await read(async ({ generation }, root) => {
+				if (wanted.selection && wanted.selection.generation !== generation?.manifest.id) {
+					return Response.json({ changed: true }, { status: 409 });
+				}
+				return bakeFile(o.hubRoot, root, id, wanted, signal, generation?.manifest.pins ?? []);
+			});
 		} catch (error) {
 			// 받는 쪽이 창을 닫았으면 알릴 곳이 없다
-			if (!signal.aborted) console.error(`실험 ${workspace} 의 ${id} 덱을 굽지 못했다`, error);
+			if (!signal.aborted) console.error(`${workspace ?? '라이브'}의 ${id} 덱을 굽지 못했다`, error);
 			return plainText(503, '파일을 만들지 못했습니다. 덱 목록에서 문제를 확인한 뒤 다시 받아 주세요.');
 		} finally {
 			await started?.catch(() => undefined);

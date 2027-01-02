@@ -72,7 +72,11 @@ async function start({ onTestFinished }: TestContext, scene?: string) {
 it('굽기를 마친 덱의 파일을 그대로 내려주고, 덱을 고치면 새로 구울 때까지 앞 파일을 주지 않는다', { timeout: 400_000 }, async (ctx) => {
 	const { live, verdict, state, dir, file } = await start(ctx);
 	await expect.poll(state, wait).toBe('ready');
-	const first = await live.offline('talk');
+	const current = await live.decks();
+	expect((await live.offline('talk', { run: 'short' })).status).toBe(400);
+	expect((await live.offline('talk', { tag: '이전 판' })).status).toBe(409);
+	expect((await live.offline('talk', { generation: '이전 세대' })).status).toBe(409);
+	const first = await live.offline('talk', { tag: current.decks[0].tag, generation: current.generation });
 	expect(first.status).toBe(200);
 	expect(Object.fromEntries(first.headers)).toMatchObject({
 		'content-disposition': 'attachment; filename="talk.html"',

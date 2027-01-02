@@ -19,7 +19,8 @@ export const openInspectionDeck = async (o: Folder & { id: string }) =>
 export const openDeck = async (o: Folder & { id: string; text?: string }) => catalog.openDeck(reader(o.scenes), o.contentRoot, o.id, o.text);
 export const openOriginalSource = async (o: Folder & { id: string; text?: string }) =>
 	catalog.openDeckSource(reader(o.scenes, opened => opened), o.contentRoot, o.id, o.text);
-export const openDeckSource = async (o: Folder & { id: string; text?: string }) => catalog.openDeckSource(reader(o.scenes), o.contentRoot, o.id, o.text);
+export const openDeckSource = async (o: Folder & { id: string; text?: string; address?: { run?: string } }) =>
+	catalog.openDeckSource(reader(o.scenes, opened => forOutput(opened, o.address?.run)), o.contentRoot, o.id, o.text);
 /** 검사하고 그려 볼 덱. 쓰지 않는 버전에서 찾은 잘못도 알리지만 그 버전의 내용은 없다 */
 export const openDeckToCheck = async (o: Folder & { id: string }) => forOutput(openedToCheck(await openDeckWithTakes(o)));
 export const listDecks = async (o: Folder) => catalog.listDecks(reader(o.scenes), o);

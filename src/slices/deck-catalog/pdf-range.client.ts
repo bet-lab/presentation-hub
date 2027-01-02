@@ -2,9 +2,11 @@ import * as v from 'valibot';
 import { missingSlide } from './list.wire.ts';
 
 const positive = v.pipe(v.number(), v.safeInteger(), v.minValue(1));
+const runs = v.array(v.object({ id: v.string(), name: v.string() }));
+export const readOutlineProblem = (raw: unknown) => v.parse(v.object({ message: v.string(), runs }), raw);
 const outline = v.object({
 	tag: v.pipe(v.string(), v.regex(/^"[a-f0-9]{64}"$/)), generation: v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/)),
-	runs: v.array(v.object({ id: v.string(), name: v.string() })),
+	runs, excluded: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
 	slides: v.array(v.object({ id: v.string(), number: positive, title: v.string(), stops: positive })),
 	missing: v.array(missingSlide)
 });
