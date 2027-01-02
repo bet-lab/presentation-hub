@@ -627,7 +627,8 @@ const bodyOf = (id: SegmentId, raw: ReadLookJson): SegmentBody => {
 		transitionOf(raw.enter),
 		madeOf(raw.canvas),
 		Adjustments.of(raw.adjust ?? []),
-		new Annotations(raw.links ?? [], raw.marks ?? [])
+		new Annotations(raw.links ?? [], (raw.marks ?? []).map(({ at, text, nth, bold, accent }) =>
+			({ at, text, ...(nth && { nth }), style: (bold ? 1 : 0) | (accent ? 2 : 0) })))
 	);
 };
 
@@ -782,7 +783,7 @@ const warningJson = (warning: DeckWarning): DeckIssueJson => {
 
 // ---------- 읽기 ----------
 
-export type ReadDeckResult = { ok: true; deck: ReadDeckJson; warnings: DeckIssueJson[]; sourceIndices?: number[]; sourceStops?: number[] } | { ok: false; errors: DeckIssueJson[]; unsupported?: true };
+export type ReadDeckResult = { ok: true; deck: ReadDeckJson; warnings: DeckIssueJson[]; sourceIndices?: number[]; sourceStops?: number[]; fallbackStops?: [number, number][] } | { ok: false; errors: DeckIssueJson[]; unsupported?: true };
 
 // 결함이 아주 많을 수 있어 인자로 펼치지 않고 배열로 받는다
 const rejected = (errors: DeckIssueJson[]): ReadDeckResult => ({ ok: false, errors });
@@ -866,7 +867,7 @@ const Table = v.custom<Record<string, unknown>>((input) => typeof input === 'obj
 
 // 열쇠는 적힌 것만 받는다. 모르는 열쇠가 있으면 만든 쪽과 읽는 쪽의 판이 어긋난 것이다
 type FieldShapeOut =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldShapeOut }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -891,7 +892,7 @@ const Cases = v.custom<Record<string, Record<string, FieldShapeOut>>>((raw) =>
 const Words = v.nullable(NonEmpty);
 
 const FieldShape: v.GenericSchema<FieldShapeOut> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words, emphasis: v.exactOptional(v.literal(true)) }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, description: Words, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => FieldShape) }),
 	v.strictObject({ kind: v.literal('beat'), label: NonEmpty, description: Words }),

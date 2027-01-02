@@ -57,6 +57,24 @@ const WAITS = {
 `
 };
 
+/** 낮은 상자에 담아 아래로 넘친 글. clip 이면 상자가 넘친 부분을 자른다 */
+const TALL_TEXT = {
+	'scene.ts': `import { boolean, defineScene } from '@presentation-hub/scene-kit';\n\nexport default defineScene({ id: 'tall-text', version: 1, name: '넘치는 글', kind: 'slide', props: { clip: boolean({ label: '자르기' }) } });\n`,
+	'preview.json': '{ "clip": true }\n',
+	'Scene.svelte': `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+
+	let { canvas, props }: SceneInput = $props();
+</script>
+
+<section style:position="relative" style:width="{canvas.width}px" style:height="{canvas.height}px">
+	<div style:position="absolute" style:left="80px" style:top="500px" style:width="500px" style:height="100px" style:overflow={props.clip ? 'hidden' : 'visible'}>
+		<p style:margin="0" style:font-size="24px" style:line-height="1.4">{'넘친 줄 '.repeat(50)}</p>
+	</div>
+</section>
+`
+};
+
 /** 판 1로 적은 구간의 값을 옮기다가 던지는 장면 */
 const BAD_MIGRATE = {
 	'scene.ts': `import { defineScene } from '@presentation-hub/scene-kit';\n\nexport default defineScene({\n\tid: 'bad-migrate', version: 2, name: '옮기지 못하는 장면', kind: 'slide', props: {},\n\tmigrate: () => { throw new Error('옛 값을 읽을 수 없다'); }\n});\n`,
@@ -321,8 +339,8 @@ const TOUCHING = {
 };
 
 const text = (value: string, over: object = {}) =>
-	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
-const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: scene === 'free-layout' ? 2 : 1, seed: 1, props, beats: [], ...over });
+	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, group: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
+const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: scene === 'free-layout' ? 3 : 1, seed: 1, props, beats: [], ...over });
 const title = (id: string, over: object = {}) => segment(id, 'title', { title: id }, over);
 const put = (root: string, id: string, segments: unknown[]) =>
 	putDeck(root, id, JSON.stringify({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments }));
@@ -336,7 +354,7 @@ const places = (report: DeckCheckJson) => report.issues.map(({ level, rule, segm
 test.beforeAll(async ({ browserName }, info) => {
 	test.skip(info.project.name !== 'chrome', `덱 검사는 Chrome으로 그린다(${browserName} 프로젝트에서는 돌리지 않는다)`);
 	content = await copyExampleContent();
-	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE], ['placed', PLACED], ['spacing-case', SPACING], ['touching', TOUCHING], ['labelled', LABELLED], ['letters', LETTERS]] as const) {
+	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE], ['tall-text', TALL_TEXT], ['placed', PLACED], ['spacing-case', SPACING], ['touching', TOUCHING], ['labelled', LABELLED], ['letters', LETTERS]] as const) {
 		const scene = join(content.root, 'scenes', id);
 		await mkdir(scene, { recursive: true });
 		for (const [name, source] of Object.entries(files)) await writeFile(join(scene, name), source);
@@ -352,6 +370,36 @@ for (const [deck, stops] of [['demo', 9], ['pages', 11]] as const) {
 		expect(code).toBe(0);
 	});
 }
+
+test('긴 바닥글이 본문에 닿은 장만 넘침으로 알린다', async () => {
+	const boxes = [text('아래쪽 본문', { y: 610, height: 72 })];
+	await putDeck(content!.root, 'footer', JSON.stringify({
+		v: 1, id: 'footer', title: '공통 바닥글', canvas: { w: 1280, h: 720 }, theme: 'default',
+		pageFrame: true, footer: { text: '강의 안내 '.repeat(50), date: '겨울' },
+		segments: [
+			segment('hidden', 'free-layout', { boxes }, { pageFrame: false }),
+			segment('shown', 'free-layout', { boxes }, { source: '장별 출처' })
+		]
+	}));
+	const { report } = await check('footer');
+	expect(report.issues.filter(({ rule }) => rule === 'overflow')).toMatchObject([
+		{ segment: { number: 2 }, stop: 0, message: expect.stringContaining('바닥글이 본문과 겹칩니다') }
+	]);
+});
+
+test('바닥글 옆의 빈 자리와 잘려서 보이지 않는 글은 두고, 부모 상자 밖으로 넘쳐서 겹친 글은 알린다', async () => {
+	await putDeck(content!.root, 'footer-ink', JSON.stringify({
+		v: 1, id: 'footer-ink', title: '바닥글 위치', canvas: { w: 1280, h: 720 }, theme: 'default',
+		pageFrame: true, footer: { text: '강의' },
+		segments: [
+			segment('next', 'free-layout', { boxes: [text('오른쪽 글', { x: 700, y: 676, width: 200, height: 24 })] }),
+			segment('clipped', 'tall-text', { clip: true }, { source: '출처' }),
+			segment('spill', 'tall-text', { clip: false }, { source: '출처' })
+		]
+	}));
+	const { report } = await check('footer-ink');
+	expect(report.issues.filter(({ message }) => message.includes('바닥글이 본문과 겹칩니다')).map(i => i.segment?.id)).toEqual(['spill']);
+});
 
 test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적는다', async () => {
 	// 둘째 구간의 글은 첫 멈춤점에서 나타난다. 셋째 구간은 16:10으로 만들어 줄여 놓았고, 만든 비율의 아래쪽(720~800)은 안에 든다

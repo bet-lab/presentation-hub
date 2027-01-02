@@ -12,6 +12,7 @@
 	import DeckScreenLink from './DeckScreenLink.svelte';
 	import { editorFinals } from './editor-finals.svelte.ts';
 	import { openEditorTab } from './editor-tab.svelte.ts';
+	import { redoTitle, undoTitle } from './editor-clipboard.client.ts';
 	import { savedTag, type EditorProps } from './editor.client.ts';
 	import EditorConflict from './EditorConflict.svelte';
 	import type { EditJson } from './edit.client.ts';
@@ -179,8 +180,8 @@
 					<ToggleGroup.Item value="big">크게</ToggleGroup.Item>
 				</ToggleGroup.Root>
 			{/if}
-			<Button bind:ref={undo} size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={!snapshot.canUndo} onclick={() => tab.run('undo')}><Undo2 aria-hidden="true" /></Button>
-			<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={!snapshot.canRedo} onclick={() => tab.run('redo')}><Redo2 aria-hidden="true" /></Button>
+			<Button bind:ref={undo} size="icon" variant="ghost" aria-label="되돌리기" title={undoTitle()} disabled={!snapshot.canUndo} onclick={() => tab.run('undo')}><Undo2 aria-hidden="true" /></Button>
+			<Button size="icon" variant="ghost" aria-label="다시 실행" title={redoTitle()} disabled={!snapshot.canRedo} onclick={() => tab.run('redo')}><Redo2 aria-hidden="true" /></Button>
 			<SaveStatus {snapshot} offline={tab.offline} />
 			{#if Keeper}<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={view.readOnly} variant="outline" />{/if}
 		</div>

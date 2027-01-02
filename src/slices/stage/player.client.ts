@@ -20,6 +20,7 @@ import {
 } from './deck.model.ts';
 import { readElementCommand } from './element-tool.wire.ts';
 import { checkLayout, type LayoutChecks } from './layout-check.client.ts';
+import { footerWarning } from './page-frame.client.ts';
 import { inspectStage } from './inspect.client.ts';
 import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
@@ -86,6 +87,7 @@ import type {
 	RememberPlace,
 	SceneMetaListJson
 } from './ports.ts';
+import { themePreview } from './theme-preview.client.ts';
 import { createThemeStyles, dropThemeFonts, themeFontLoaded, type PreparedTheme } from './theme.client.ts';
 import { cacheFile } from './warm-up.client.ts';
 
@@ -224,6 +226,10 @@ export function createPlayer(o: PlayerOptions): Player {
 	const reply = (message: PlayerReplyJson): void => {
 		if (message.type === 'font-unavailable') fontFailed = true;
 		if (embedded) o.win.parent.postMessage(message, o.win.location.origin);
+		// 대체 글꼴로 그렸어도 ready는 끝난다. 촬영할 때만 이 판정을 남긴다.
+		if (o.mode instanceof CaptureMode && (message.type === 'font-unavailable' || message.type === 'theme-unavailable')) {
+			o.root.dataset.captureFailure = message.type;
+		}
 	};
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호와 이동 번호를 돌려준다 */
 	const begin = (): Job => {
@@ -286,6 +292,7 @@ export function createPlayer(o: PlayerOptions): Player {
 			cover: (on) => decks.cover(on),
 			halt: () => decks.halt(),
 			pause: (on) => decks.pause(on),
+			loop: (ms, paused) => decks.loop(ms, paused),
 			canvas: () => decks.canvas()
 		},
 		zoom: {
@@ -324,7 +331,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,
 		sceneMode: page.sceneMode,
-		onlyCurrent,
+		onlyCurrent: onlyCurrent || (o.mode instanceof CaptureMode && o.mode.onlyAt !== null),
 		advances: page.advances,
 		retries: page.retries,
 		readiness,
@@ -332,8 +339,16 @@ export function createPlayer(o: PlayerOptions): Player {
 		reply,
 		watch: {
 			...page.watch,
-			arrived: (at) => {
-				page.watch.arrived(at);
+			arrived: (at, on) => {
+				if (o.mode instanceof CaptureMode) {
+					const stage = o.root.querySelector<HTMLElement>('.ph-stage:not([inert])');
+					if (stage) {
+						const warning = footerWarning(stage);
+						if (warning) stage.dataset.footerWarning = warning;
+						else delete stage.dataset.footerWarning;
+					}
+				}
+				page.watch.arrived(at, on);
 				pictures?.arrived(at);
 				stand?.arrived();
 			}
@@ -789,6 +804,7 @@ export function startPlayer(
 				stand: (deck) => standObjects(win, picker, deck),
 				check: (deck, fontFailed) => {
 					Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true });
+					Object.defineProperty(win, '__deckPreviewTheme', { value: themePreview(root.ownerDocument, deck, fontFailed), configurable: true });
 					Object.defineProperty(win, '__deckLayout', { value: (balance: boolean, measured?: (reading: object) => void) =>
 						fontFailed() ? '글꼴을 불러오지 못했습니다.' : checkLayout(deck.standing(), balance, ports.checks, measured), configurable: true });
 				}
@@ -806,7 +822,7 @@ export type BakedPresenterJson = {
 	baked?: { deck: string; revision: string };
 	title: string;
 	canvas: { w: 1280; h: 720 | 800 };
-	stops: { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } }[];
+	stops: { segment: number; beat: number; page?: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } }[];
 };
 
 /** 구운 덱의 ph-data.data. 원본 해시는 덱 안에 지키고, 주소를 줄 때만 aliases 에서 고른 해시로 바꾼다. */

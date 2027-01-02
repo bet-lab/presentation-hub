@@ -19,6 +19,8 @@ export type SlideJson = {
 	same: string;
 	whole: string;
 	kept?: number;
+	section?: string;
+	skip?: true;
 };
 
 /** 덱 하나와 그 차례의 슬라이드. derivedFrom 은 복제한 덱의 원본, since 는 이 이름의 덱이 생긴 커밋이다. 둘 다 id 를 이어 쓴 다른 덱을 가리는 데 쓴다. edited 는 덱을 마지막으로 고친 때(1970년부터의 ms)다. 모르면 없다 */
@@ -40,7 +42,9 @@ const SlideShape = v.object({
 	look: v.string(),
 	same: v.string(),
 	whole: v.string(),
-	kept: v.optional(Count)
+	kept: v.optional(Count),
+	section: v.optional(v.string()),
+	skip: v.optional(v.literal(true))
 });
 const ListShape = v.object({
 	generation: v.nullable(v.string()),

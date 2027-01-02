@@ -26,7 +26,7 @@ jobs:
   chrome:
     if: inputs.project == 'both' || inputs.project == 'chrome'
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

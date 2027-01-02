@@ -1,6 +1,6 @@
 /** 조상·라이브·실험의 덱에서 합치면 달라질 구간과 요청이 가리킬 구간을 공개 함수로 확인한다. */
 import { describe, expect, it } from 'vitest';
-import { deckChange, mismatched, returnedNotes, returnTarget, sameReviewPicture, type DeckSides, type ReturnNote } from './experiment-changes.wire.ts';
+import { deckChange, reviewPicture, mismatched, returnedNotes, returnTarget, sameReviewPicture, type DeckSides, type ReturnNote } from './experiment-changes.wire.ts';
 
 type Deck = NonNullable<DeckSides['base']>;
 type Segment = Deck['segments'][number];
@@ -408,4 +408,28 @@ describe('비교 그림에 남긴 고칠 점', () => {
 			expect(returnedNotes({ notes: [point, { ...point, ...bad }] })).toBeNull();
 		}
 	});
+});
+
+it('바닥글도 첫 쪽 번호도 없는 덱은 라이브에 장이 늘어 번호가 밀려도 뒤처졌다고 하지 않는다', () => {
+	const base = { ...deck(a, segment('b')), pageFrame: true };
+	const now = { ...base, segments: [segment('new'), ...base.segments] };
+	const next = { ...base, segments: [a, text('b', '새 글')] };
+	const merged = { ...next, segments: [segment('new'), ...next.segments] };
+	expect(compare({ base, now, next, merged })?.segments.map(({ id, behind }) => [id, behind])).toEqual([['b', false]]);
+	const numbered = [base, now, next, merged].map((side) => ({ ...side, firstPage: 11 }));
+	expect(compare({ base: numbered[0], now: numbered[1], next: numbered[2], merged: numbered[3] })?.segments.map(({ behind }) => behind)).toEqual([true]);
+});
+
+it('그림 식별값과 실험의 뒤처짐은 표시하는 바닥글·날짜·번호만 따른다', () => {
+	const base = { ...deck(a, segment('b', { pageFrame: false })), pageFrame: true };
+	const next = { ...base, segments: [text('a', '새 글'), text('b', '새 글', { pageFrame: false })] };
+	expect(reviewPicture(base, 0)).toBe('{"content":{"beats":[],"props":{"title":"a"},"scene":"title"},"id":"a","page":1,"settings":{"canvas":{"h":720,"w":1280},"pageFrame":true,"theme":"plain"}}');
+	for (const change of [{ firstPage: 11 }, { footer: { text: '강의' } }, { footer: { date: '12월' } }]) {
+		const now = { ...base, ...change };
+		expect(sameReviewPicture('a', base, now)).toBe(false);
+		expect(sameReviewPicture('b', base, now)).toBe(true);
+		for (const merged of [undefined, { ...next, ...change }]) {
+			expect(compare({ base, now, next, merged })?.segments.map(row => row.behind)).toEqual([true, false]);
+		}
+	}
 });

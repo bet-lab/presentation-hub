@@ -177,7 +177,8 @@ export class PageFrame {
 	declare private readonly nominal: void;
 	constructor(
 		readonly page: PageNumber | null,
-		readonly source: SourceText | NoSourceLine
+		readonly source: SourceText | NoSourceLine,
+		readonly footer: SourceText | null = null
 	) {}
 }
 

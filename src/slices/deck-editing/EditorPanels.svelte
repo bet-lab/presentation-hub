@@ -1,19 +1,21 @@
 <script lang="ts">
-	import { untrack, type Snippet } from 'svelte';
-	import { Pencil, Play, PanelLeftRightDashed, PanelRight, Redo2, Undo2 } from '@lucide/svelte';
+	import { onDestroy, untrack, type Snippet } from 'svelte';
+	import { Download, Layers, Maximize2, Minimize2, Pencil, Play, PanelRight, Redo2, RotateCcwClock, Undo2 } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Resizable from '$hub-ui/ui/resizable/index.ts';
 	import DeckScreenLink from './DeckScreenLink.svelte';
 	import { editorFinals } from './editor-finals.svelte.ts';
 	import { savedTag, type EditorActions } from './editor.client.ts';
+	import { redoTitle, undoTitle } from './editor-clipboard.client.ts';
 	import type { EditorSnapshot } from './editor-session.client.ts';
 	import { keepReopen, readReopen } from './list-look.client.ts';
 	import SaveStatus from './SaveStatus.svelte';
 	import PresentSetup from './PresentSetup.svelte';
 
-	let { snapshot, actions, offline, run, pause, rename, pinActive, pinExpanded, past, setPast, trips, outline, stage, details, overview }: {
+	let { snapshot, actions, exportFile, offline, run, pause, rename, pinActive, pinExpanded, past, setPast, trips, outline, stage, details, overview }: {
 		snapshot: EditorSnapshot;
 		actions: EditorActions;
+		exportFile(restore: () => void): void;
 		offline: boolean;
 		pause(): void;
 		rename(): void;
@@ -33,7 +35,27 @@
 		overview: Snippet<[stacked: boolean]> | null;
 	} = $props();
 
+	let setup: ReturnType<typeof PresentSetup>;
+	export function fromHere(current?: boolean) { setup.fromHere(current); }
 	const Keeper = editorFinals();
+	const life = new AbortController();
+	onDestroy(() => life.abort());
+	let savingExport = $state(false);
+	const iconClass = 'disabled:pointer-events-auto max-sm:size-11 [@media(hover:none)]:size-11';
+
+	async function download(opener: HTMLElement) {
+		if (savingExport) return;
+		savingExport = true;
+		const tag = await savedTag(actions, life.signal);
+		savingExport = false;
+		if (life.signal.aborted || pinActive || view?.peek) return;
+		if (tag === null) {
+			actions.notify('저장하지 못한 변경이 있어 내보내지 않았습니다.');
+			return;
+		}
+		exportFile(() => opener.focus({ preventScroll: true }));
+	}
+
 	let width = $state(0);
 	/** 머리줄의 높이. 폭에 따라 여러 줄이 된다 */
 	let bar = $state(0);
@@ -44,6 +66,8 @@
 	let wide = $state(false);
 	/** 넓게 보기 전에 내용 칸이 펼쳐져 있었다. 접은 배치처럼 브라우저에 남긴다 */
 	let reopen = readReopen();
+	/** 한 줄에 두면 터치 화면에서 저장이 길어진 동안 제목이 잘린다. 제목과 저장 상태 아래로 도구와 발표 단추를 내린다 */
+	const narrow = $derived(width < 900);
 	const small = $derived(width > 0 && width < 1024);
 	const view = $derived(snapshot.view);
 	const title = $derived((view?.peek?.now ?? view?.deck)?.title ?? '');
@@ -123,7 +147,7 @@
 
 <div class={['panels min-w-0', { small, covered: overview }]} style:--editor-bar="{bar}px" data-pin-active={pinActive ? true : undefined}>
 	<!-- 접을 때 높이가 달라지는 본문을 다시 관찰하지 않도록 같은 폭의 머리줄을 잰다. -->
-	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class={['bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2', { phone: small }]}>
+	<div bind:clientWidth={width} bind:offsetHeight={bar} data-editor-bar class={['bar sticky z-10 flex min-w-0 items-center gap-1 border-b bg-background px-3 py-2', { narrow }]}>
 		<h2 class="mr-auto min-w-0 text-sm font-semibold" aria-label={title} {title}>
 			{#if view?.writable && !view.peek}
 				<button type="button" class="-ml-1 flex max-w-[calc(100%+var(--spacing))] items-center gap-2 rounded-md px-1 py-1 hover:bg-muted hover:text-selected"
@@ -132,43 +156,50 @@
 				</button>
 			{:else}<span class="block truncate">{title}</span>{/if}
 		</h2>
-		<Button size="icon" variant="ghost" aria-label="되돌리기" title="되돌리기" disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
-			<Undo2 aria-hidden="true" />
-		</Button>
-		<Button size="icon" variant="ghost" aria-label="다시 실행" title="다시 실행" disabled={pinActive || !snapshot.canRedo} onclick={() => run('redo')}>
-			<Redo2 aria-hidden="true" />
-		</Button>
-		<Button variant={past ? 'secondary' : 'ghost'} class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']"
-			aria-pressed={past} data-history-open disabled={pinActive} onclick={togglePast}>이력</Button>
-		{#if view && choosable}
-			<DeckScreenLink {view} {actions} to="versions" segment={view.segment?.takes && view.segment.id} variant="ghost" disabled={pinActive}
-				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" data-choose-takes>버전 고르기</DeckScreenLink>
-		{/if}
-		{#if view && Keeper}
-			<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={pinActive || view.readOnly || !!view.peek || !view.deck.segments.length}
-				class="relative px-2 after:absolute after:-inset-x-[3px] after:-inset-y-[9px] after:content-['']" />
-		{/if}
-		{#if !small}
-			<Button variant={wide ? 'secondary' : 'ghost'} size="icon" aria-label="넓게 보기" title={wide ? '넓게 보기 끝내기' : '넓게 보기'}
-				aria-pressed={wide} disabled={pinActive || !!overview} onclick={widen}>
-				<PanelLeftRightDashed aria-hidden="true" />
+		<div class="tools flex items-center gap-1">
+			<Button size="icon-sm" variant="ghost" class={iconClass} aria-label="되돌리기" title={undoTitle()} disabled={pinActive || !snapshot.canUndo} onclick={() => run('undo')}>
+				<Undo2 aria-hidden="true" />
 			</Button>
-			<Button variant="ghost" size="icon" aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
-				aria-controls="editor-details" disabled={pinExpanded || !!overview} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
-				<PanelRight aria-hidden="true" />
+			<Button size="icon-sm" variant="ghost" class={iconClass} aria-label="다시 실행" title={redoTitle()} disabled={pinActive || !snapshot.canRedo} onclick={() => run('redo')}>
+				<Redo2 aria-hidden="true" />
 			</Button>
-		{/if}
+			<Button size="icon-sm" variant={past ? 'secondary' : 'ghost'} class="ml-1 {iconClass}" aria-label="이력" title="이력"
+				aria-pressed={past} data-history-open disabled={pinActive} onclick={togglePast}><RotateCcwClock aria-hidden="true" /></Button>
+			{#if view && choosable}
+				<DeckScreenLink {view} {actions} to="versions" segment={view.segment?.takes && view.segment.id} variant="ghost" disabled={pinActive}
+					size="icon-sm" class={iconClass} aria-label="버전 고르기" title="버전 고르기" data-choose-takes>
+					{#snippet icon()}<Layers aria-hidden="true" />{/snippet}
+				</DeckScreenLink>
+			{/if}
+			{#if view && Keeper}
+				<Keeper deck={view.deck} tag={(signal) => savedTag(actions, signal)} disabled={pinActive || view.readOnly || !!view.peek || !view.deck.segments.length}
+					icon class={iconClass} />
+			{/if}
+			<Button size="icon-sm" variant="ghost" class={iconClass} aria-label="내보내기" aria-haspopup="dialog" aria-busy={savingExport || undefined}
+				title={savingExport ? '저장이 끝나면 내보냅니다' : '내보내기'} disabled={pinActive || !!view?.peek}
+				onclick={(event) => download(event.currentTarget)}><Download aria-hidden="true" /></Button>
+			{#if !small}
+				<Button variant={wide ? 'secondary' : 'ghost'} size="icon-sm" class="ml-1 {iconClass}" aria-label="넓게 보기" title={wide ? '넓게 보기 끝내기' : '넓게 보기'}
+					aria-pressed={wide} disabled={pinActive || !!overview} onclick={widen}>
+					{#if wide}<Minimize2 aria-hidden="true" />{:else}<Maximize2 aria-hidden="true" />{/if}
+				</Button>
+				<Button variant="ghost" size="icon-sm" class={iconClass} aria-label={collapsed ? '내용 펼치기' : '내용 접기'} aria-expanded={!collapsed}
+					aria-controls="editor-details" disabled={pinExpanded || !!overview} title={collapsed ? '내용 펼치기' : '내용 접기'} onclick={toggle}>
+					<PanelRight aria-hidden="true" />
+				</Button>
+			{/if}
+		</div>
 		<SaveStatus {snapshot} {offline} />
 		{#if snapshot.savedAt && width >= 1180}
 			<span class="text-xs tabular-nums text-muted-foreground" title="이 탭에서 마지막으로 저장한 시각">{new Date(snapshot.savedAt).toLocaleTimeString('ko-KR')}</span>
 		{/if}
 		<!-- 첫 버전을 만들 때 ‘버전 고르기’가 생겨도 발표 단추와 아래 슬라이드 목록이 밀리지 않게 한 줄로 묶는다. -->
-		<div class={width < 544 ? 'flex w-full flex-wrap items-center justify-end gap-1' : 'contents'}>
-			<PresentSetup {snapshot} {actions} {pause} />
-			<Button class="gap-1 px-2"
+		<div class={narrow ? 'order-2 flex flex-wrap items-center justify-end gap-1' : 'contents'}>
+			<PresentSetup bind:this={setup} {snapshot} {actions} {pause} />
+			<Button class="touch-target gap-1 px-2"
 				aria-label="슬라이드 쇼 · 여기부터 (새 탭)" title="이 장면부터 발표 (새 탭) · 발표자 보기 P · 전체화면 F · 첫 넘김에 시계 시작" data-present
 				disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length} onclick={() => run('present')}><Play aria-hidden="true" />슬라이드 쇼<span class="max-lg:hidden"> · 여기부터</span></Button>
-			<Button variant="ghost" size="sm" title="첫 슬라이드부터 슬라이드 쇼 시작" aria-label="처음부터 발표 (새 탭)" disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length}
+			<Button variant="ghost" class="touch-target" size="sm" title="첫 슬라이드부터 슬라이드 쇼 시작" aria-label="처음부터 발표 (새 탭)" disabled={!!snapshot.view?.peek || !snapshot.view?.deck.segments.length}
 				onclick={() => run('presentAll')}>처음부터</Button>
 		</div>
 	</div>
@@ -203,10 +234,12 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 	.bar { top: var(--spacing-bar); flex-wrap: wrap; }
-	/* 좁은 화면의 첫 줄에는 제목과 되돌리기 두 단추만 둔다. */
-	.bar:not(.phone) h2 { flex: 1 1 8rem; }
-	.phone h2 { flex-basis: calc(100% - var(--spacing) * 16); }
-	.phone :global([data-save-status]) { margin-left: auto; }
+	.bar h2 { flex: 1 1 0; }
+	/* 좁으면 제목 줄을 끊고 도구와 발표 단추를 오른쪽에 모은다. 휴대폰처럼 둘이 한 줄에 들지 않으면 발표 단추가 다시 내려간다. */
+	.narrow { justify-content: flex-end; row-gap: 0; padding-bottom: var(--spacing); }
+	.narrow::before { content: ''; order: 1; flex-basis: 100%; }
+	.narrow .tools { order: 1; }
+	.narrow .tools, .narrow .tools ~ .order-2 { margin-block: var(--spacing); }
 	/* 칸 속의 숨긴 선택 상자(position: absolute)가 문서 높이를 늘리면, 칸으로 갈 때 페이지까지 밀린다. */
 	.scroll { position: relative; height: 100%; overflow: auto; }
 	/* 무대가 칸의 남은 높이를 채워, 슬라이드가 그 안에 다 들어온다. */

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { MousePointerClick } from '@lucide/svelte';
+	import { MessageSquarePlus, MousePointerClick, SquareDashedMousePointer } from '@lucide/svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Button, buttonVariants } from '$hub-ui/ui/button/index.ts';
@@ -250,29 +250,27 @@
 			<Button variant="ghost" size="sm" onclick={cancel}>선택 취소</Button>
 		{:else}
 			{#if pointing || !active}
-				<Button bind:ref={draft.pointEntry} class={touch} size="sm" variant="outline" data-pin-point aria-pressed={pointing}
+				<Button bind:ref={draft.pointEntry} class="{touch} disabled:pointer-events-auto" size={pointing ? 'sm' : 'icon-sm'} variant={pointing ? 'secondary' : 'ghost'}
+					aria-label={pointing ? undefined : '가리켜 적기'} data-pin-point aria-pressed={pointing}
 					disabled={!pointing && !ready || !!draft.sending} aria-keyshortcuts={pointing ? 'Escape' : 'R'}
 					title={replacing ? markName(replacing) + '의 원래 위치를 유지합니다 (Esc)' : pointing ? '가리키기 취소 (Esc)' :
-						stop ? '대상을 누르거나 영역을 드래그하세요 (R)' : '멈춘 장면을 먼저 고르세요.'}
+						stop ? '가리켜 적기 (R)' : '멈춘 장면을 먼저 고르세요.'}
 					onclick={() => pointing ? cancel() : beginPointing()}>
 					{#if replacing}{markName(replacing)} 고르기 취소
 					{:else if pointing}가리키기 취소
-					{:else if compact.current}
-						<MousePointerClick aria-hidden="true" class="size-4 @min-[24rem]:hidden" />
-						<span class="@max-[24rem]:sr-only">가리켜 적기</span>
-					{:else}가리켜 적기{/if}
+					{:else}<MousePointerClick aria-hidden="true" />{/if}
 				</Button>
 			{/if}
 			{#if pointing}
 				<Button variant="ghost" class={touch} size="sm" onclick={focusField}>글 쓰기{draft.marks.length ? ' · ' + draft.marks.length : ''}</Button>
 			{:else}
 				{#if !compact.current}
-					<Button bind:ref={draft.entry} variant="outline" size="sm" data-pin-entry disabled={!stageAllowed || !picture || active}
-						title={lock?.message ?? (stop ? '이 장면에서 영역 선택' : '멈춘 장면을 먼저 고르세요.')} onclick={beginArea}>영역 선택</Button>
+					<Button bind:ref={draft.entry} variant="ghost" size="icon-sm" class="disabled:pointer-events-auto" aria-label="영역 선택" data-pin-entry disabled={!stageAllowed || !picture || active}
+						title={lock?.message ?? (stop ? '영역 선택' : '멈춘 장면을 먼저 고르세요.')} onclick={beginArea}><SquareDashedMousePointer aria-hidden="true" /></Button>
 				{/if}
 				<Menu.Root>
-					<Menu.Trigger bind:ref={draft.trigger} class={buttonVariants({ variant: 'ghost', size: 'sm' })}
-						disabled={active || busy} aria-label="요청 남기기" title={lock?.message} data-pin-menu>요청</Menu.Trigger>
+					<Menu.Trigger bind:ref={draft.trigger} class={buttonVariants({ variant: 'ghost', size: 'icon-sm', class: 'disabled:pointer-events-auto' })}
+						disabled={active || busy} aria-label="요청 남기기" title={lock?.message ?? '요청'} data-pin-menu><MessageSquarePlus aria-hidden="true" /></Menu.Trigger>
 					<PinMenu {draft} {view} {rows} {show} {stageAllowed} compact={compact.current} picture={!!picture} />
 				</Menu.Root>
 			{/if}

@@ -15,6 +15,9 @@ export const LIMIT = 1024 * 1024;
 export const onApple = () => /mac|iphone|ipad|ipod/i.test(navigator.platform);
 /** 단축키를 적는 글. 맥이 아니면 Ctrl+로 적는다. */
 export const shortcut = (key: string) => (onApple() ? '⌘' : 'Ctrl+') + key;
+/** 되돌리기와 다시 실행 단추의 이름표. 편집 화면과 버전 고르기 화면이 같은 키를 받는다. */
+export const undoTitle = () => `되돌리기 (${shortcut('Z')})`;
+export const redoTitle = () => `다시 실행 (${onApple() ? '⇧⌘Z' : 'Ctrl+Shift+Z'})`;
 
 type Unstored = (ref: string) => boolean;
 
@@ -26,12 +29,14 @@ export const unsavedMedia = ({ savedTag }: EditorView, segments: readonly unknow
 export const clipSource = ({ workspace }: EditorView, unsaved: string[]) => ({ origin: location.origin, workspace: workspace ?? null, unsaved });
 
 /** 함께 고른 구간을 덱 차례로 담은 글이다. source는 담은 허브와 작업 공간, 그때 저장되지 않은 매체다. */
-export function copyText(view: EditorView, unstored: Unstored = () => false) {
+export function copyText(view: EditorView, unstored: Unstored = () => false, cut = false) {
 	const { deck, chosen, peek } = view;
 	const result = copySegments(deck, chosen);
 	// 지난 판의 매체는 지금 작업 공간에 없을 수 있어 붙일 때 묻게 한다.
 	if (!result.ok) return null;
-	const clip = { ...result.clip, ...(deck.language && { language: deck.language }) };
+	const cutSections = cut && result.clip.sections?.filter(({ id }) =>
+		deck.segments.every(row => row.section !== id || chosen.includes(row.id))).map(item => item.id);
+	const clip = { ...result.clip, ...(cutSections && { cutSections }), ...(deck.language && { language: deck.language }) };
 	if (peek) return prefix + JSON.stringify(clip);
 	const { unsaved, ...from } = clipSource(view, unsavedMedia(view, result.clip.segments, unstored));
 	// source를 모르는 앞 판의 탭은 바깥의 origin과 workspace가 같으면 묻지 않고 붙인다. 저장되지 않은 매체가 있으면 적지 않아 묻게 한다.
@@ -53,7 +58,7 @@ export type Taken = Clipped & { text: string; unsaved: string[] };
 
 /** 붙일 수 없는 크기면 담지 않는 까닭을, 담을 것이 없으면 null을 돌려준다. */
 export function clipChosen(view: EditorView, cut: boolean, unstored: Unstored = () => false): Taken | string | null {
-	const text = copyText(view, unstored);
+	const text = copyText(view, unstored, cut);
 	if (!text) return null;
 	if (text.length > LIMIT) return `슬라이드가 너무 커서 ${cut ? '잘라내지' : '복사하지'} 않았습니다. 나누어 담으세요.`;
 	const { deck, chosen } = view;
@@ -152,11 +157,13 @@ export function pastedEdit(text: string, view: EditorView, freshId: () => string
 	}
 	if (!isJsonObject(value) || typeof value.deckId !== 'string') return '복사한 덱을 알 수 없습니다.';
 	const { deck, generation } = view;
-	const read = validateDeck({ ...deck, id: value.deckId, canvas: value.canvas ?? deck.canvas, segments: value.segments }, {
+	const read = validateDeck({ ...deck, id: value.deckId, canvas: value.canvas ?? deck.canvas, segments: value.segments, ...(value.sections !== undefined && { sections: value.sections }) }, {
 		id: value.deckId, scenes: generation.sceneMetas
 	});
 	if (!read.ok) return read.errors[0]?.message ?? '붙여넣을 수 없는 슬라이드입니다.';
 	const { segments, canvas, id: deckId } = withoutTakes(read.deck);
 	if (!segments.length) return '복사한 슬라이드가 없습니다.';
-	return placeClip(deck, { deckId, canvas, segments }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
+	const cutSections = Array.isArray(value.cutSections) ? value.cutSections.filter((id): id is string => typeof id === 'string') : [];
+	const names = value.sections && deckId === deck.id ? { sections: read.deck.sections, ...(cutSections.length && { cutSections }) } : {};
+	return placeClip(deck, { deckId, canvas, segments, ...names }, deck.segments.findIndex((row) => row.id === after) + 1, freshId);
 }

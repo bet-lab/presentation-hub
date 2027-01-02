@@ -35,6 +35,7 @@ async function choose(page: Page, text: string) {
 async function lettered(repo: ContentRepo) {
 	const path = join(repo.root, 'decks/pages/deck.json');
 	const deck = JSON.parse(await readFile(path, 'utf8'));
+	deck.footer = { text: '겨울 강의', date: '12월 31일' };
 	deck.type = { scale: 1.25, title: { weight: 600 } };
 	const segment = deck.segments.find(({ id }: { id: string }) => id === 'rule-30');
 	segment.adjust = [{ at: '/points/1', text: segment.props.points[1], size: 40, weight: 700 }];
@@ -46,7 +47,7 @@ async function lettered(repo: ContentRepo) {
 const drawn = (root: Locator) => root.evaluate((theme) => {
 	const outer = theme.getBoundingClientRect();
 	const scale = outer.width / 1280;
-	return [...theme.querySelectorAll('h2, li, figcaption')].map((node) => {
+	return [...theme.querySelectorAll('h2, li > span, figcaption')].map((node) => {
 		const range = document.createRange();
 		range.selectNodeContents(node);
 		const css = getComputedStyle(node);
@@ -147,14 +148,26 @@ test('확대율이 달라도 같은 값을 재고, 두 기준의 출처를 가�
 		for (const id of ['size', 'weight']) await expect(source(page, id)).toHaveText('요소에 따로 정한 값');
 	}
 
-	// 무대가 그리는 쪽 번호와 빈 자리는 잴 수 없다고 알린다.
+	// 무대가 그린 줄의 글자를 누를 때만 쪽 틀이라고 알린다.
 	await layer(page).scrollIntoViewIfNeeded();
-	const [picture, number] = await Promise.all([layer(page).boundingBox(), (await readyStage(page, PAPER, RULE)).locator('.ph-page-number').boundingBox()]);
-	if (!picture || !number) throw new Error('쪽 번호를 찾지 못했다');
-	await page.mouse.click(number.x + number.width / 2, number.y + number.height / 2);
-	await expect(page.locator('[data-inspect-missed="page-frame"]')).toBeVisible();
-	await page.mouse.click(picture.x + 4, picture.y + 4);
-	await expect(page.locator('[data-inspect-missed="empty"]')).toBeVisible();
+	const picture = await layer(page).boundingBox();
+	if (!picture) throw new Error('그림을 찾지 못했다');
+	const theme = await readyStage(page, PAPER, RULE);
+	for (const name of ['number', 'footer', 'source']) {
+		const place = await theme.locator('.ph-page-' + name).evaluate(line => {
+			const range = document.createRange();
+			range.selectNodeContents(line);
+			const rect = range.getClientRects()[0];
+			const stage = line.closest('.ph-stage') ?? line.ownerDocument.querySelector('.ph-stage:not([inert])');
+			if (!stage) throw new Error('무대를 찾지 못했다');
+			const box = stage.getBoundingClientRect();
+			return { x: (rect.left + rect.width / 2 - box.left) / box.width, y: (rect.top + rect.height / 2 - box.top) / box.height };
+		});
+		await page.mouse.click(picture.x + picture.width * place.x, picture.y + picture.height * place.y);
+		await expect(page.locator('[data-inspect-missed="page-frame"]')).toBeVisible();
+		await page.mouse.click(picture.x + 4, picture.y + 4);
+		await expect(page.locator('[data-inspect-missed="empty"]')).toBeVisible();
+	}
 
 	// 재는 동안 바꿔 본 값은 남지 않는다.
 	expect(await (await readyStage(page, PAPER, RULE)).evaluate((node) => node.outerHTML)).toBe(markup);

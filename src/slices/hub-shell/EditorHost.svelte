@@ -5,10 +5,11 @@
 	import { navigating, page } from '$app/state';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { currentEditor, type EditorAction, type EntryProps } from './editor-commands.svelte.ts';
+	import { keepMove } from './detail-view.svelte.ts';
 	import LostScreen from './LostScreen.svelte';
-	import { leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
+	import { failureOf, leavingEditor, positionSearch, readPosition, watchEditor, type Position } from './editor-entry.client.ts';
 
-	let { id, workspace, eventsUrl, openEvents, Editor, screen, missing = false }: EntryProps<G, P> = $props();
+	let { id, workspace, eventsUrl, openEvents, Editor, specimenScenes, screen, unbuilt = null, missing = false }: EntryProps<G, P> = $props();
 	const editor = currentEditor();
 	const url = $derived(page.shallow?.url ?? page.url);
 	let current = $state.raw(untrack(() => screen));
@@ -16,6 +17,10 @@
 	let absent = $state(untrack(() => missing));
 	let dirty = $state(false);
 	let notice = $state<string | null>(null);
+	/** 편집기를 아직 열지 못한 동안에만 보인다. 빌드가 끝나면 감시가 화면 자료를 받아 편집기를 연다 */
+	let failure = $derived(unbuilt && failureOf(unbuilt));
+	let connected = $state(true);
+	const SHOWN_ERRORS = 3;
 	let retry = $state(0);
 	let serial = 0;
 	let command = $state.raw<{ name: EditorAction; serial: number } | null>(null);
@@ -39,7 +44,14 @@
 	/** 보낸 주소에 구간이 없으면 덱의 끝에 넣는다. 편집기는 열리면서 첫 구간을 주소에 적으므로 처음 온 주소로 정한다 */
 	const atEnd = untrack(() => !readPosition(url.search));
 	const leaving = $derived(!!navigating.to && navigating.to.url.pathname !== url.pathname);
-	const scene = $derived(url.searchParams.get('scene'));
+	const requested = $derived(url.searchParams.get('template'));
+	// 견본의 주소에 장면이나 애셋이 함께 붙어도 자동으로 넣는 길로 보내지 않는다.
+	const scene = $derived(requested === null ? url.searchParams.get('scene') : null);
+	const template = $derived(requested !== null && !taken && !leaving ? {
+		scene: specimenScenes?.includes(requested) && url.searchParams.getAll('template').length === 1 &&
+			!url.searchParams.has('scene') && !url.searchParams.has('asset') ? requested : null,
+		taken: take, back: page.state.opened ? () => history.back() : undefined
+	} : undefined);
 	const asset = $derived(url.searchParams.get('asset') ?? undefined);
 	const arrival = $derived(scene && !taken && !leaving ? { scene, asset, atEnd, taken: take } : undefined);
 	function take() {
@@ -68,6 +80,8 @@
 				saved = { tag };
 				if (absent) void refreshAll();
 			},
+			unbuilt: (reason) => { failure = reason; },
+			connected: (on) => { connected = on; },
 			failed: (message) => { notice = message; }
 		});
 	});
@@ -103,23 +117,45 @@
 		if (leaving) return;
 		const search = positionSearch(url, position, taken);
 		if (search === null) return;
-		const options = { reset: false, shallow: true, replace: true, state: page.state };
+		const options = keepMove();
 		void goto(workspace === undefined
 			? resolve(`/(hub)/(live)/decks/[id]/edit${search}`, { id })
 			: resolve(`/(hub)/w/[name]/decks/[id]/edit${search}`, { name: workspace, id }), options);
 	}
 </script>
 
-{#if notice || !current}
+{#if !notice && !current && !absent && (failure || !connected)}
+	{#if !connected}
+		<p class="border-b px-page py-2 text-balance" role="status">연결이 끊겼습니다. 다시 연결되면 슬라이드를 불러옵니다.</p>
+	{:else if failure && 'retrying' in failure}
+		<p class="border-b px-page py-2 text-balance" role="status">
+			{failure.retrying} 허브가 다시 시도하고 있습니다. 준비되면 화면이 저절로 열립니다.
+		</p>
+	{:else if failure}
+		<div class="grid gap-1 border-b px-page py-2 wrap-anywhere" role="alert">
+			<p class="text-balance">오류가 있어 슬라이드를 준비하지 못했습니다. 오류를 고치면 화면이 저절로 열립니다.</p>
+			{#if failure.errors.length}
+				<ul class="grid gap-1">
+					{#each failure.errors.slice(0, SHOWN_ERRORS) as error, i (i)}
+						<li><pre class="font-mono text-2xs whitespace-pre-wrap">{error.scene ? `${error.scene}: ` : ''}{error.message}</pre></li>
+					{/each}
+				</ul>
+			{/if}
+			{#if failure.errors.length > SHOWN_ERRORS}
+				<p class="text-2xs text-muted-foreground">그 밖의 오류 {failure.errors.length - SHOWN_ERRORS}건</p>
+			{/if}
+		</div>
+	{/if}
+{:else if notice || (!current && !absent)}
 	<div class="flex items-center gap-2 border-b px-page py-2" role="alert">
 		{notice ?? '편집할 슬라이드를 불러오지 못했습니다.'}
-		<Button variant="outline" onclick={reopen}>다시 연결</Button>
+		<Button variant="outline" class="touch-target" onclick={reopen}>다시 연결</Button>
 	</div>
 {/if}
 {#if absent}
 	<LostScreen deck />
 {:else if current}
-	<Editor {id} {workspace} asset={scene ? undefined : asset} {arrival} {...current}
+	<Editor {id} {workspace} asset={scene || template ? undefined : asset} {arrival} {template} {...current}
 		position={readPosition(url.search)} onposition={select} ondirty={(value) => dirty = value}
 		{reread} {command} {saved} {...changes} />
 {/if}

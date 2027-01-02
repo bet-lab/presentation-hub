@@ -86,6 +86,7 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 		// $state 는 객체를 넣을 때마다 새 프록시로 감싸 바뀐 것으로 센다. 같은 객체면 넣지 않아야
 		// props·canvas 를 읽는 효과(영상 src, 텍스처 올리기)가 프레임마다 다시 돌지 않는다
 		let lastProps = input.props;
+		let lastMarks = input.marks;
 
 		// 입력을 넣고 효과까지 흘려 DOM 을 맞추는 동안만 등록을 연다
 		const render = (run: () => void): Promise<void> | undefined => {
@@ -160,6 +161,11 @@ export function svelteScene<P>(component: Component<SceneInput<P>>): Mount<P> {
 					if (next.props !== lastProps) {
 						lastProps = next.props;
 						state.props = next.props;
+					}
+					if (next.marks !== lastMarks) {
+						lastMarks = next.marks;
+						if (next.marks) state.marks = next.marks;
+						else delete state.marks;
 					}
 					state.phase = next.phase;
 					state.mode = next.mode;

@@ -4,12 +4,22 @@
  */
 import { deckDifference, settingNames } from './deck-difference.wire.ts';
 import { historyOf, inverseOf, stacksOf, type EditHistory, type HistoryStack, type InverseJson } from './edit.client.ts';
+import { carriesChanges, textStep, type TextStep } from './emphasis.values.ts';
+import { formats, moveMarks } from './emphasis.client.ts';
+import { propAt, replace, stepsOf } from './inspector.client.ts';
 import { canonical } from './edit.values.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 
 type Rows = ReadonlyMap<string, SegmentJson>;
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b) || canonical(a) === canonical(b);
+
+/** 처음 다른 구간에서 멈춘다. 되돌릴 칸마다 부르므로 덱 전체를 글로 쓰지 않는다. */
+function sameDeck(a: DeckJson, b: DeckJson) {
+	const { segments: left, ...one } = a, { segments: right, ...other } = b;
+	return a === b || (left.length === right.length && same(one, other) && left.every((row, index) => same(row, right[index])));
+}
+
 const rowsOf = ({ segments }: DeckJson): Rows => new Map(segments.map((segment) => [segment.id, segment]));
 
 /** 한쪽만 바꿨으면 그쪽 값이고, 둘이 다르게 바꿨으면 null이다. 없는 값은 undefined다 */
@@ -123,27 +133,133 @@ export function compareDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
 	return { was, here, there, groups, overlaps, canvas, fonts, moved: new Set(moved), gone, order, arrange };
 }
 
+type LocalSteps = (id: string, at: string, before: string) => TextStep[] | undefined;
+
+/** 한쪽은 강조만, 다른 쪽은 그 칸의 문장 하나만 고친 경우다. 목록 이동이나 서로 다른 서식 편집은 사람이 고른다. */
+function combineMarks(base: SegmentJson, styled: SegmentJson, edited: SegmentJson, local?: LocalSteps) {
+	if (base.part || base.takes || same(base.marks, styled.marks) ||
+		!same({ ...base, marks: styled.marks }, styled) || !same({ ...base, props: edited.props, marks: edited.marks }, edited)) return;
+	for (const { at } of styled.marks ?? base.marks ?? []) {
+		const path = stepsOf(at);
+		if (!path) continue;
+		const before = propAt(base.props, path), after = propAt(edited.props, path);
+		if (typeof before !== 'string' || typeof after !== 'string' || before === after ||
+			!same(replace(base.props, path, after), edited.props)) continue;
+		const steps = local?.(base.id, at, before);
+		const original = formats(base.marks ?? [], at, before);
+		// 같은 서식을 한쪽에서 빼고 옆에 넣은 경우도 서로 다른 변경이다.
+		const changes = formats(styled.marks ?? [], at, before).map((style, i) =>
+			(style & ~original[i]) | ((original[i] & ~style) << 2));
+		if (!carriesChanges(before, after, changes, steps)) return;
+		if (!same(moveMarks(base.marks ?? [], at, before, after, steps), edited.marks ?? [])) return;
+		// 같은 글이 이어지면 앞을 먼저 맞춘 경우와 뒤를 먼저 맞춘 경우가 다를 수 있다.
+		const marks = moveMarks(styled.marks ?? [], at, before, after, steps);
+		if (!steps) {
+			const { start, end, insert } = textStep(before, after);
+			let left = start;
+			while (left > 0 && before[end - start + left - 1] === after[left + insert.length - 1]) left--;
+			if (left < start) {
+				const step = { start: left, end: end - start + left, insert: after.slice(left, left + insert.length) };
+				if (changes.subarray(step.start, step.end).some(Boolean) ||
+					!same(marks, moveMarks(styled.marks ?? [], at, before, after, [step]))) return;
+			}
+		}
+		return { ...edited, marks: marks.length ? marks : undefined };
+	}
+}
+
+/** 자동 합치기와 충돌 창 모두 같은 소속과 제외 상태에서 내용과 묶음을 비교한다. */
+export function compareForMerge(base: DeckJson, mine: DeckJson, theirs: DeckJson, localSteps?: LocalSteps) {
+	// 소속과 제외 여부는 모습과 독립이다. 세 판 모두에 남은 구간만 먼저 같은 값으로 맞춘다.
+	const [before, local, outside] = [base, mine, theirs].map(rowsOf);
+	const align = (deck: DeckJson) => ({ ...deck, segments: deck.segments.map((row) => {
+		const a = before.get(row.id), b = local.get(row.id), c = outside.get(row.id);
+		if (!a || !b || !c) return row;
+		const section = pick(a.section, b.section, c.section);
+		const skip = pick(a.skip, b.skip, c.skip);
+		let merged = row;
+		if (deck !== base && (a.marks || b.marks || c.marks)) {
+			// 소속이나 제외 여부까지 바꾼 판에서도 글과 강조만 떼어 합친다.
+			const [x, y] = [b, c].map((side) => ({ ...side, section: a.section, skip: a.skip }));
+			merged = combineMarks(a, x, y) ?? combineMarks(a, y, x, localSteps) ?? row;
+		}
+		if (merged === row && (!section || section.value === row.section) && skip?.value === row.skip) return row;
+		return { ...merged, section: section ? section.value : row.section, skip: skip?.value };
+	}) });
+	return compareDecks(align(base), align(mine), align(theirs));
+}
+
+/** 같은 구성의 편집이 겹칠 때만 양쪽 후보에 차이를 남긴다. */
+export function mergeRuns(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
+	// 한쪽에서만 나눈 원본은 다른 쪽이 고친 순서에서도 두 조각이 한 자리다.
+	const old = rowsOf(base);
+	const splits = new Map<string, string[]>();
+	for (const [side, other] of [[mine, theirs], [theirs, mine]]) {
+		const opposite = rowsOf(other);
+		for (const [index, row] of side.segments.entries()) {
+			if (!old.has(row.id) || !row.part || !row.range || opposite.get(row.id)?.part !== old.get(row.id)?.part ||
+				!same(opposite.get(row.id)?.range, old.get(row.id)?.range) || same(row.range, old.get(row.id)?.range)) continue;
+			const tail: string[] = [];
+			let end = row.range[1];
+			for (let i = index + 1; i < side.segments.length; i++) {
+				const part = side.segments[i];
+				if (old.has(part.id) || part.part !== row.part || !part.range || part.range[0] !== end) break;
+				tail.push(part.id);
+				end = part.range[1];
+			}
+			if (tail.length) splits.set(row.id, tail);
+		}
+	}
+	const align = (deck: DeckJson) => {
+		if (!splits.size || !deck.runs) return deck;
+		const own = rowsOf(deck);
+		return { ...deck, runs: deck.runs.map(run => {
+			const used = new Set(run.segments);
+			const segments = run.segments.flatMap(id => [id, ...(splits.get(id) ?? []).filter(next => !own.has(next) && !used.has(next))]);
+			return { ...run, segments };
+		}) };
+	};
+	[base, mine, theirs] = [base, mine, theirs].map(align);
+	const direct = pick(base.runs, mine.runs, theirs.runs);
+	if (direct) return { mine: direct.value, theirs: direct.value };
+	const [before, local, outside] = [base, mine, theirs].map(deck => new Map(deck.runs?.map(row => [row.id, row])));
+	const ids = [...new Set([...before.keys(), ...local.keys(), ...outside.keys()])];
+	const candidate = (side: typeof local) => {
+		const runs = ids.flatMap(id => {
+			const found = pick(before.get(id), local.get(id), outside.get(id));
+			return (found ? found.value : side.get(id)) ?? [];
+		});
+		return runs.length ? runs : undefined;
+	};
+	return { mine: candidate(local), theirs: candidate(outside) };
+}
+
 /** 겹치지 않으면 합친 덱, 사람이 골라야 하면 null이다. 덱 검사는 부르는 쪽이 한다 */
-export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): DeckJson | null {
+export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson, localSteps?: LocalSteps): DeckJson | null {
+	// 같은 판을 다시 합치면 구역의 차례와 빈 이름까지 그 판 그대로여야 한다.
+	if (sameDeck(mine, base)) return theirs;
+	if (sameDeck(theirs, base) || sameDeck(mine, theirs)) return mine;
 	const keys = [...new Set([base, mine, theirs].flatMap((deck) => Object.keys(deck)))].filter((key) => key !== 'segments');
 	const settings: [string, unknown][] = [];
+	const runs = mergeRuns(base, mine, theirs);
 	for (const key of keys) {
+		if (key === 'sections') {
+			const names = sectionNames(base, mine, theirs);
+			if (!same(names.mine, names.theirs)) return null;
+			settings.push([key, names.mine]);
+			continue;
+		}
+		if (key === 'runs') {
+			if (!same(runs.mine, runs.theirs)) return null;
+			settings.push([key, runs.mine]);
+			continue;
+		}
 		const found = pick<unknown>(Reflect.get(base, key), Reflect.get(mine, key), Reflect.get(theirs, key));
 		if (!found) return null;
 		settings.push([key, found.value]);
 	}
 
-	// 제외 여부는 모습과 독립이다. 세 판 모두에 남은 구간만 먼저 같은 값으로 맞춘다.
-	const [before, local, outside] = [base, mine, theirs].map(rowsOf);
-	const align = (deck: DeckJson) => ({ ...deck, segments: deck.segments.map((row) => {
-		const a = before.get(row.id), b = local.get(row.id), c = outside.get(row.id);
-		if (!a || !b || !c || (a.skip === b.skip && b.skip === c.skip)) return row;
-		return { ...row, skip: pick(a.skip, b.skip, c.skip)?.value };
-	}) });
-	mine = align(mine);
-	theirs = align(theirs);
-	base = align(base);
-	const { was, here, there, groups, overlaps, canvas, fonts, arrange } = compareDecks(base, mine, theirs);
+	const { was, here, there, groups, overlaps, canvas, fonts, arrange } = compareForMerge(base, mine, theirs, localSteps);
 	if (canvas || fonts || groups.some(overlaps)) return null;
 	const contents = new Map<string, SegmentJson>();
 	for (const id of new Set([...was.keys(), ...here.keys(), ...there.keys()])) {
@@ -154,7 +270,69 @@ export function mergeDecks(base: DeckJson, mine: DeckJson, theirs: DeckJson): De
 
 	const ids = arrange(new Set(contents.keys()));
 	const segments = ids?.map((id) => contents.get(id));
-	return segments ? JSON.parse(JSON.stringify({ ...Object.fromEntries(settings), segments })) : null;
+	if (!segments) return null;
+	return joinedSections([base, mine, theirs], JSON.parse(JSON.stringify({ ...Object.fromEntries(settings), segments })));
+}
+
+// 이름은 구역별로 대조한다. 서로 다른 구역을 만들거나 고친 경우에는 둘 다 남긴다.
+export function sectionNames(base: DeckJson, mine: DeckJson, theirs: DeckJson) {
+	const direct = pick(base.sections, mine.sections, theirs.sections);
+	if (direct) return { mine: direct.value, theirs: direct.value };
+	const [before, left, right] = [base, mine, theirs].map(deck => new Map(deck.sections?.map(item => [item.id, item])));
+	const order = pick([...before.keys()], [...left.keys()], [...right.keys()]);
+	const ids = order?.value ?? [...new Set([...left.keys(), ...right.keys()])];
+	const names = (side: typeof left) => {
+		const result = ids.flatMap(id => {
+			const name = pick(before.get(id), left.get(id), right.get(id));
+			// 한쪽이 풀고 다른 쪽이 이름을 고쳤으면 남는 장이 있을 때만 새 이름이 필요하다.
+			return (name ? name.value : side.get(id) ?? left.get(id) ?? right.get(id)) ?? [];
+		});
+		return result.length ? result : undefined;
+	};
+	return { mine: names(left), theirs: names(right) };
+}
+
+/** 한쪽에서 이미 떨어져 있던 구역은 복제나 이동으로 생긴 정상적인 소속이다. */
+function separated(deck: DeckJson) {
+	const seen = new Set<string>(), split = new Set<string>();
+	for (const [i, { section }] of deck.segments.entries()) {
+		if (!section || deck.segments[i - 1]?.section === section) continue;
+		if (seen.has(section)) split.add(section);
+		seen.add(section);
+	}
+	return split;
+}
+
+/** 합치면서 처음 끊긴 구역만 알린다. 원래 비어 있던 이름과 기존 목록의 차례는 그대로 둔다. */
+export function joinedSections(decks: DeckJson[], joined: DeckJson, detached?: number[]) {
+	const names = new Map(decks.flatMap(deck => deck.sections ?? []).map(item => [item.id, item]));
+	if (!names.size) return joined;
+	const fresh = separated(joined);
+	for (const side of decks.slice(1)) for (const id of separated(side)) fresh.delete(id);
+	const used = new Set<string>();
+	for (const [index, row] of joined.segments.entries()) {
+		const id = row.section;
+		if (!id || !names.has(id)) continue;
+		if (fresh.has(id) && used.has(id) && joined.segments[index - 1]?.section !== id) {
+			if (!detached) return null;
+			detached.push(index + 1);
+			delete row.section;
+		} else used.add(id);
+	}
+	const was = new Set(decks.flatMap(deck => deck.segments.map(row => row.section)));
+	const sections = (joined.sections ?? []).filter(({ id }) => used.has(id) || !was.has(id));
+	const listed = new Set(sections.map(item => item.id));
+	// 이름이 사라진 슬라이드를 남겼으면 다음 구역 앞에 이름만 되살린다.
+	const order = [...names.values()].filter(item => used.has(item.id));
+	for (const [index, name] of order.entries()) {
+		if (listed.has(name.id)) continue;
+		const next = order.slice(index + 1).find(item => listed.has(item.id));
+		const at = sections.findIndex(item => item.id === next?.id);
+		sections.splice(at < 0 ? sections.length : at, 0, name);
+	}
+	if (sections.length) joined.sections = sections;
+	else delete joined.sections;
+	return joined;
 }
 
 /**
@@ -227,7 +405,7 @@ export function leavesView(mine: DeckJson, joined: DeckJson, segment: string | n
 	const { added, removed, moved, changed, settings } = deckDifference(mine, joined);
 	const at = joined.segments.findIndex(({ id }) => id === segment);
 	return !added.length && !removed.length && !moved.length && settings.every((key) =>
-		['title', 'language', 'sections', 'runs', 'footer', 'firstPage'].includes(key)) &&
+		['title', 'language', 'sections', 'runs'].includes(key) || (!joined.pageFrame && (key === 'footer' || key === 'firstPage'))) &&
 		(at < 0 || joined.segments.slice(Math.max(0, at - 1), at + 1).every(({ id }) => !changed.includes(id)));
 }
 

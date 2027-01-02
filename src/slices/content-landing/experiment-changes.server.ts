@@ -50,7 +50,8 @@ function mergeBlocks({ base, decks, conflict, build, finals }: Compared, owner: 
 	// 공통 커밋이 없으면 모두 양쪽에서 고친 것이 되고, 라이브를 따라잡아도 풀리지 않는다.
 	const names = base ? crossedNames(decks) : [];
 	return [
-		...(build ? [{ code: 'build' as const, message: build === 'failed' ? blockMessages.build[owner] : blockMessages.unopened }] : []),
+		...(build === 'failed' ? [{ code: 'build' as const, message: blockMessages.build[owner] }] : []),
+		...(build === 'unopened' ? [{ code: 'build' as const, message: blockMessages.unopened, waiting: true as const }] : []),
 		...(names.length ? [{ code: 'both' as const, message: bothMessage(owner, names) }] : []),
 		...(conflict && !names.length ? [{ code: 'conflict' as const, message: conflictMessage(owner, base, conflict) }] : []),
 		...(finals.length ? [{ code: 'finals' as const, message: finalsMessage(owner, finals) }] : [])

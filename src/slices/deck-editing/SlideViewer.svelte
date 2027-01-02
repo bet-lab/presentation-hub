@@ -6,7 +6,8 @@
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { FoundSlide, Slide } from './slide-find.client.ts';
-	import { presentUrl } from './present-link.client.ts';
+	import { ALL_SKIPPED } from './output.client.ts';
+	import { presentUrl, startFrom, startGuidance } from './present-link.client.ts';
 	import { slideShot } from './slide-view.client.ts';
 	import SlidePicture from './SlidePicture.svelte';
 
@@ -58,8 +59,8 @@
 	}
 
 	/** 목록의 정렬과 무관하게 원래 덱에서 이 장의 첫 장면으로 간다. */
-	function present(place: Slide) {
-		const at = place.deck.slides.slice(0, place.index).reduce((total, item) => total + 1 + item.stops, 0);
+	function present(place: Slide, start: number) {
+		const at = place.deck.slides.slice(0, start).reduce((total, item) => total + 1 + item.stops, 0);
 		window.open(presentUrl(place.deck.id, workspace, at), '_blank', 'noopener');
 	}
 
@@ -90,15 +91,19 @@
 						<h3 class={HEAD}>이 슬라이드가 있는 덱</h3>
 						<ul class="grid gap-3">
 							{#each now.places as place (place.key)}
-								{@const title = place.deck.title + ' · ' + (place.index + 1) + '번'}
+								{const title = $derived(place.deck.title + ' · ' + (place.index + 1) + '번')}
+								{const start = $derived(startFrom(place.deck.slides, place.index))}
 								<li class="grid min-w-0 gap-1.5">
 									<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- editUrl 이 resolve() 로 짓는다 -->
 									<a href={editUrl(place)} class="flex min-w-0 items-center gap-2 rounded-sm hover:underline focus-visible:ring-2 focus-visible:ring-ring">
 										<span class="line-clamp-2 min-w-0 text-muted-foreground">{title}</span>
 										<span class="ml-auto shrink-0 text-xs font-medium underline underline-offset-4">덱 편집</span>
 									</a>
-									<Button variant="outline" class="w-full gap-1 [@media(hover:none)]:min-h-11"
-										aria-label={'여기부터 슬라이드 쇼 · ' + title + ' (새 탭)'} onclick={() => present(place)}>
+									{#if place.skip}
+										<p class="text-xs break-keep wrap-anywhere">{start < 0 ? ALL_SKIPPED : startGuidance(place.index, start, place.deck.slides[start].title)}</p>
+									{/if}
+									<Button variant="outline" disabled={start < 0} class="w-full gap-1 [@media(hover:none)]:min-h-11"
+										aria-label={'여기부터 슬라이드 쇼 · ' + title + ' (새 탭)'} onclick={() => present(place, start)}>
 										<Play aria-hidden="true" />여기부터 슬라이드 쇼
 									</Button>
 								</li>

@@ -45,7 +45,11 @@ export class Stop {
 /** 덱의 정지 자리들. 덱 차례다 */
 export class Deck {
 	declare private readonly nominal: void;
-	constructor(readonly stops: readonly Stop[]) {}
+	constructor(
+		readonly stops: readonly Stop[],
+		/** 이번 발표에서만 쓰는 기본 표시 시간. 일반 발표에는 없다. */
+		readonly loop: Millis | null = null
+	) {}
 
 	/** 그 번호의 정지 자리. 덱 밖이면 null 이다 */
 	stopAt(index: StopIndex): Stop | null {

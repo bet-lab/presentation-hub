@@ -20,7 +20,7 @@ import type { PreviewTargetJson } from './preview.client.ts';
 import { REMOVED } from './removal.svelte.ts';
 import { chooseAll } from './segment-list.client.ts';
 import { MERGED } from './segment-merge.svelte.ts';
-import { segmentName } from './segment-reference.client.ts';
+import { segmentName, segmentReference } from './segment-reference.client.ts';
 import { LANGUAGE_NOTICE, showLanguage, themeLanguages } from './theme-languages.svelte.ts';
 
 type Controls = {
@@ -36,6 +36,7 @@ type Controls = {
 	formats?: MediaFormats;
 	/** 무대를 덮은 전체 보기. 보이지 않는 무대를 재생하지 않고, 단축키는 전체 보기에 보이는 것만 고친다 */
 	overview?(): Overview | null;
+	fromHere?(current?: boolean): void;
 	/** 보던 지난 판에서 지금 판으로 돌아간다 */
 	leave(): void;
 	/** 되돌리거나 다시 실행했다 */
@@ -67,6 +68,10 @@ export function showReshaped(actions: EditorActions, ids: string[], canvas: Deck
 		id: 'deck-ratio', action: { label: '다시 그리기', run: redraw }
 	});
 }
+
+/** 무대와 슬라이드 메뉴에서 같은 선택을 복사한다. */
+export const copySlides = (actions: EditorActions) =>
+	copyReference(segmentReference(actions.current(), location.origin + location.pathname));
 
 /** 에이전트 대화에 붙여 넣을 글을 담는다. */
 export async function copyReference(text: string) {
@@ -156,6 +161,8 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		if (name === 'present' || name === 'presentAll') {
 			// 재생 중이면 새 탭이 보던 위치를 읽기 전에 시간축을 멈춘다.
 			session.pause();
+			if (snapshot.view.deck.runs?.length && controls.fromHere) return controls.fromHere(name === 'present');
+			if (name === 'present' && snapshot.view.segment?.skip && controls.fromHere) return controls.fromHere();
 			void openPresent(session.actions, name === 'present' ? 'here' : 'start');
 			return;
 		}

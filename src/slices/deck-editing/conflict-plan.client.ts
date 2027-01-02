@@ -1,6 +1,7 @@
 /** 편집 중 갈라진 세 판에서 사람이 고를 구간과 덱 설정을 찾는다. */
+import { segmentTitle } from './segment-title.wire.ts';
 import { settingName } from './deck-difference.wire.ts';
-import { compareDecks, connected, pick } from './deck-merge.client.ts';
+import { compareForMerge, connected, joinedSections, mergeRuns, pick, sectionNames } from './deck-merge.client.ts';
 import { canonical } from './edit.values.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { kept, labelOf, lookOf, usedId, useTakes, type TakeCode } from './takes.client.ts';
@@ -19,7 +20,7 @@ export type MergeChoice = {
 /** 양쪽을 함께 담은 구간과 사람이 고를 항목. 고를 수 없거나 덜 골랐으면 덱을 내지 않는다. */
 export type MergePlan = {
 	choices: MergeChoice[]; combined: string[]; blocked?: string;
-	resolve(picks: ReadonlyMap<string, MergeSide>): DeckJson | null;
+	resolve(picks: ReadonlyMap<string, MergeSide>, detached?: number[]): DeckJson | null;
 };
 
 /** 원문 한쪽을 선택하는 것 외에는 안전한 배치가 없다. */
@@ -92,7 +93,12 @@ function settingValue(deck: DeckJson, key: string) {
 	if (key === 'canvas') return deck.canvas.w + ' × ' + deck.canvas.h;
 	if (key === 'pageFrame') return deck.pageFrame ? '표시' : '숨김';
 	if (key === 'language') return deck.language ? { ko: '한국어', en: '영어', mixed: '혼합' }[deck.language] : '없음';
-	if (key === 'sections' || key === 'runs') return deck[key]?.map(({ name }) => name).join(', ') ?? '없음';
+	if (key === 'runs') {
+		const names = new Map(deck.segments.map((row, at) => [row.id, (at + 1) + '번 ' + segmentTitle(row, undefined)]));
+		return deck.runs?.map(({ name, segments }) =>
+			name + ' (' + segments.map(id => names.get(id) ?? '삭제된 슬라이드').join(', ') + ')').join(' · ') ?? '없음';
+	}
+	if (key === 'sections') return deck[key]?.map(({ name }) => name).join(', ') ?? '없음';
 	if (key === 'footer') return [deck.footer?.text, deck.footer?.date].filter(Boolean).join(' · ') || '없음';
 	if (key === 'type') {
 		const { scale, title, body } = deck.type ?? {};
@@ -109,9 +115,15 @@ function settingValue(deck: DeckJson, key: string) {
  * 모든 항목을 고른 뒤에도 호출자가 지금 세대의 장면과 덱 규칙으로 결과를 검사해야 한다.
  */
 export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, code: TakeCode): MergePlan {
+	const runs = mergeRuns(base, mine, theirs);
+	mine = { ...mine, runs: runs.mine };
+	theirs = { ...theirs, runs: runs.theirs };
 	const decks = [base, mine, theirs];
+	const names = sectionNames(base, mine, theirs);
+	mine = { ...mine, sections: names.mine };
+	theirs = { ...theirs, sections: names.theirs };
 	if (decks.some((deck) => deck.id !== base.id || deck.v !== base.v)) return blocked('서로 다른 덱은 합칠 수 없습니다.');
-	const { was, here, there, groups, overlaps, canvas, fonts, moved, gone, order, arrange } = compareDecks(base, mine, theirs);
+	const { was, here, there, groups, overlaps, canvas, fonts, moved, gone, order, arrange } = compareForMerge(base, mine, theirs);
 	if (canvas) return blocked('화면 비율과 슬라이드가 서로 다른 곳에서 바뀌어 합칠 수 없습니다.');
 	if (fonts) return blocked('테마와 덱 전체 글자가 서로 다른 곳에서 바뀌어 합칠 수 없습니다.');
 	if (gone) return blocked('한쪽에서 옮긴 슬라이드를 다른 쪽에서 삭제해 자리를 정할 수 없습니다.');
@@ -172,7 +184,7 @@ export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, c
 	if (!positions) return blocked('새 슬라이드를 넣을 자리가 겹치거나 앞뒤 순서가 바뀌어 합칠 수 없습니다.');
 	return {
 		choices, combined,
-		resolve(picks) {
+		resolve(picks, detached = []) {
 			if (picks.size !== choices.length) return null;
 			const values = new Map(settings);
 			const selected = new Map(rows);
@@ -183,7 +195,7 @@ export function planConflict(base: DeckJson, mine: DeckJson, theirs: DeckJson, c
 				else for (const row of choice[side]) selected.set(row.id, row);
 			}
 			const segments = positions.flatMap((id) => selected.get(id) ?? []);
-			return JSON.parse(JSON.stringify({ ...Object.fromEntries(values), segments }));
+			return joinedSections(decks, JSON.parse(JSON.stringify({ ...Object.fromEntries(values), segments })), detached);
 		}
 	};
 }

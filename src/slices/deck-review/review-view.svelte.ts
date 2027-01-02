@@ -390,6 +390,7 @@ export function createReviewView({ name, base, query, move, afterNavigate, scene
 			if (review.reading || review.doing || review.landed) return;
 			if (review.stale || review.failure || review.changes?.tag !== tag) void session?.refresh();
 		},
+		recheck() { session?.recheck(); },
 		get decks() { return decks; },
 		get deck(): DeckChange | undefined { return deck; },
 		get seen() { return seen; },

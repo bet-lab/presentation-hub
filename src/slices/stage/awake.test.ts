@@ -297,3 +297,26 @@ describe('브라우저의 켜 두기', () => {
 		expect(navigatorWake(navigator).supported()).toBe(false);
 	});
 });
+
+it('자동 반복은 오래 머물러도 화면을 켜 두고 일시정지나 종료 뒤에는 원래 한도를 쓴다', async () => {
+	const prior = location.href;
+	try {
+		history.replaceState(null, '', '?loop=5');
+		const fake = fakeWake();
+		const h = await present({ wake: fake.wake });
+		h.fire(SCREEN_AWAKE_MS);
+		expect(fake.live()).toBe(1);
+		tap('KeyK');
+		h.fire(SCREEN_AWAKE_MS);
+		expect(fake.live()).toBe(0);
+		tap('KeyK');
+		await flush();
+		expect(fake.live()).toBe(1);
+		tap('KeyX');
+		expect(location.search).toBe('');
+		h.fire(SCREEN_AWAKE_MS);
+		expect(fake.live()).toBe(0);
+	} finally {
+		history.replaceState(null, '', prior);
+	}
+});

@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { edit, startHistory, undo } from './edit.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import type { FieldJson, SceneMetaJson } from './ports.ts';
-import { continuation, contextOf, findText, locate, replacement, type ReplaceText } from './replace-text.client.ts';
+import { continuation, contextOf, findText, locate, previewMarks, replacement, type ReplaceText } from './replace-text.client.ts';
 
 const text: FieldJson = { kind: 'text', label: '글', description: null };
 const scene: SceneMetaJson = {
@@ -186,4 +186,25 @@ it('문맥 밖에서 시작한 강조도 표시만 걷고 원문 위치와 짝 �
 	expect(hit).toMatchObject({ start: 28, end: 32, cell: { text: title } });
 	const [symbol] = findText(input, scenes, { ...op, query: '**' });
 	expect(contextOf(symbol).match).toBe('**');
+});
+
+it('두 숫자를 모두 바꿔도 두 번째의 굵기와 강조색만 버전마다 미리 보고 그대로 저장한다', () => {
+	const props = { ...first.props, title: '15분 발표 뒤 15분 토론' };
+	const marks = [{ at: '/title', text: '15분', nth: 2, bold: true, accent: true }] as const;
+	const row: SegmentJson = { ...first, props, marks: [...marks] };
+	delete row.part;
+	const takes = [{ id: 'a', name: '사용', use: true as const },
+		{ id: 'b', name: '비교', scene: 'board', sceneVersion: 1, seed: 0, props, beats: row.beats, marks: [...marks] }];
+	const input = { ...deck, segments: [{ ...row, takes }] };
+	const change = { ...op, query: '15', to: '20', followers: { word: { b: 'board' } } };
+	const preview = previewMarks(input, replacement(findText(input, scenes, change), change));
+	expect(preview).toHaveLength(2);
+	for (const { runs } of preview) {
+		expect(runs.filter(run => run.bold || run.accent)).toMatchObject([{ text: '20분', bold: true, accent: true }]);
+	}
+	const done = edit(startHistory(input), change, scenes);
+	if (!done.ok) throw new Error(JSON.stringify(done.errors));
+	const changed = done.history.deck.segments[0];
+	expect(changed.marks).toEqual([{ ...marks[0], text: '20분' }]);
+	expect(changed.takes?.[1]).toMatchObject({ marks: changed.marks });
 });

@@ -192,8 +192,8 @@ export function specimenDeck(height: 720 | 800, images: SpecimenPictures, langua
 				source: words.growth.source
 			},
 			{
-				id: 'sum', scene: 'free-layout', sceneVersion: 2, seed: 6, beats: [{ at: 0.5 }, { at: 1 }],
-				props: { boxes }, source: words.sum.source
+				id: 'sum', scene: 'free-layout', sceneVersion: 3, seed: 6, beats: [{ at: 0.5 }, { at: 1 }],
+				props: { boxes: boxes.map((box) => ({ ...box, group: 0 })) }, source: words.sum.source
 			},
 			{
 				id: 'figure', scene: 'full-image', sceneVersion: 3, seed: 7, beats: [],

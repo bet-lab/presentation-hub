@@ -297,6 +297,9 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await page.keyboard.press(tabKey(page));
 		await expect(title).toBeFocused();
 		await page.keyboard.press(tabKey(page));
+		// 읽기 전용 목록에서는 복제는 건너뛰고 내보내기부터 고른다.
+		await expect(card.getByRole('button', { name: / 내보내기$/ })).toBeFocused();
+		await page.keyboard.press(tabKey(page));
 		await expect(card.locator('[data-deck-menu]')).toBeFocused();
 		await page.keyboard.press(tabKey(page));
 		await expect(card.getByTestId('deck-edit-button')).toBeFocused();
@@ -313,6 +316,8 @@ test('키보드만으로 사이드바 → 페이지 → 동작 → 대화창 열
 		await expect(present).toBeFocused();
 		await page.keyboard.press(tabKey(page, true));
 		await page.keyboard.press(tabKey(page, true));
+		await page.keyboard.press(tabKey(page, true));
+		await expect(card.getByRole('button', { name: / 내보내기$/ })).toBeFocused();
 		await page.keyboard.press(tabKey(page, true));
 		await expect(title).toBeFocused();
 		await page.keyboard.press('Enter');

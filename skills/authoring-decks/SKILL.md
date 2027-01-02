@@ -9,7 +9,11 @@ Edit `decks/<id>/deck.json` in the content checkout, or edit the deck in the hub
 
 To study the colors, typography or layout of another presentation, use `ref:deck` in the `presentation-hub-collecting-references` skill. Compare the measurements with the corresponding page images.
 
-Preserve any existing segment-level `"skip": true` when editing a deck. Do not add or toggle this field yet. All hubs sharing a checkout must support exclusion from presentations and exports before authors can use it. A skipped slide still owns its notes, versions and media.
+Before writing `skip`, verify that every hub sharing the content supports exclusion from presentations and exports. To exclude a slide, set `"skip": true` on its segment. Remove the key to include it again. All versions share this setting. Keep the slide in place with its notes, transitions and media. An editor can still preview it. If every slide is excluded, the deck can be saved but cannot be presented, exported or archived as a new final.
+
+Before writing `links`, verify that all hubs sharing the deck can read them. Follow [the deck format](references/format.md) to link an entire title, text box or picture. A missing or excluded target stays disabled. HTML and ZIP preserve slide navigation offline. PDF preserves appearance only.
+
+Before writing `runs`, verify that all hubs sharing the deck support the optional key. Use [the deck format](references/format.md) to save named orders. Presentations skip deleted and excluded slides. The export dialog follows the selected run and skips excluded slides. Command-line exports follow the full deck order with exclusions applied.
 
 ## Choose a checkout
 
@@ -29,11 +33,11 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 
 ## Choose the task
 
-- **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, the built-in scenes, free-layout boxes, charts, morph transitions and validation errors.
+- **Write or repair a deck.** Read [Deck format and diagnostics](references/format.md) for key order, partial text emphasis with `marks`, the built-in scenes, free-layout version 3 boxes and groups, charts, morph transitions and validation errors.
 - **Edit in the browser or resolve a changed deck.** Follow [Edit and verify a deck in the browser](references/editor.md) for editor addresses, saving, assets and HTTP 412 conflicts.
 - **Add an image or video, or restore missing files.** Follow [Media imports](references/media.md) before filling any media field.
 - **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, frame timing, session links and recovery.
-- **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Export HTML unless the person names another format. HTML and ZIP expose speaker notes to recipients unless you leave them out.
+- **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Export HTML unless the person names another format. Use `hub pdf <id> --pages script` only for a requested speaker copy. It includes segment and beat notes. HTML and ZIP expose speaker notes to recipients unless you leave them out.
 - **Check several themes on the same deck.** Follow [Compare themes on the same deck](references/exports.md#compare-themes-on-the-same-deck) to hold the deck version still while only the theme changes, on a content deck or the built-in specimen.
 
 ## Choose a theme
@@ -67,7 +71,7 @@ Choose how to use an SVG by what must happen to it.
 
 ## Count beats and stops
 
-Use the hub's terminology when interpreting a request, including Korean requests. A **segment** is `슬라이드` on screen and `구간` in command output. A **beat** is an authored entry in `beats`, `멈춤 지점` on screen and `멈춤점` in command output. A **stop** is a playable frame in the expanded timeline, `장면` on screen and `정지 자리` in command output. A **scene** is `컴포넌트` on screen and `장면` in command output, and the scenes built into the hub are `템플릿` on screen. Every segment adds an arrival before its beats, even when resuming a scene. Count one PDF page per stop and one frame number per segment.
+Use the hub's terminology when interpreting a request, including Korean requests. A **segment** is `슬라이드` on screen and `구간` in command output. A **beat** is an authored entry in `beats`, `멈춤 지점` on screen and `멈춤점` in command output. A **stop** is a playable frame in the expanded timeline, `장면` on screen and `정지 자리` in command output. A **scene** is `컴포넌트` on screen and `장면` in command output, and the scenes built into the hub are `템플릿` on screen. Every segment adds an arrival before its beats, even when resuming a scene. For the default PDF command, count one PDF page per stop and one frame number per segment.
 
 People use the words they see on screen, so `장면` in a request usually means a stop, not a scene. In `3번 슬라이드의 2번째 장면`, the work is at the first beat of the third segment. When someone asks for a new `슬라이드` or a new `모양` that no existing scene can draw, author a scene. If the request could mean either and the difference changes what you edit, ask.
 
@@ -88,7 +92,7 @@ Change it in an experiment, as you would the deck. A hand edit in live `main` st
 1. Read `decks/<id>/record.md` if there is one. Inspect the existing deck and its scene declarations. Choose an ID made of lowercase letters and digits in groups separated by single hyphens. Match the folder name exactly.
 2. Write one JSON object with two-space indentation and a final newline. Use `v: 1`. Start with the example below or adapt an existing segment. Keep segment IDs stable when moving segments. Give copies new IDs and retain their seeds. `hub deck segment` does this for you.
 3. Supply every declared prop using the scene's current version. Use `beats: []` for a still slide. The arrival uses the start of the range. For a split scene, keep the same `part`, `scene`, `seed`, props and source across the pieces.
-4. For numbering, enable `pageFrame` on the deck. Set it to `false` on a cover to hide the number and source there. Put `source` on each cited segment. Numbers count segments from one, including hidden frames. For example, a still cover followed by a segment with two beats yields four PDF pages. All three stops after the cover display the number 2.
+4. For numbering, enable `pageFrame` on the deck. Set it to `false` on a cover to hide its entire frame. Keep citations in each segment’s `source`. For a common line, add `"footer": {"text": "겨울 강의", "date": "12월 31일"}` to the deck. Omit either field if unused. The date is fixed text. Leave room for the common line beside the citation or above it if they do not fit together. Set `firstPage` to a positive integer to continue numbering. Count from 1 by default, including hidden frames and excluding skipped slides. For example, a still cover followed by a segment with two beats yields four PDF pages. All three stops after the cover display the number 2.
 5. Close on what the audience should take away. The last segment states the message of the work or the trait that sets it apart, in words that fit only this deck. Never end on "Thank you", "Q&A" or "Questions?". The last slide stays up through the discussion, and thanks are spoken. Answer the question the talk opened with, name the trait, or say what the result lets people do. Use only numbers and claims from earlier segments. A contact line and a reference may sit beside the message in small type.
 
 ## Rearrange segments and restore versions

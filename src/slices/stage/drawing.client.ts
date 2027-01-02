@@ -34,7 +34,7 @@ export function createDrawing(root: HTMLElement, o: {
 	buttons.className = 'ph-ink-tools';
 	const toggle = (tool: DrawingTool) => () => o.select(active === tool ? 'off' : tool);
 	const controls = [
-		['ph-laser', 'L', '레이저 포인터', toggle('laser'), 'M5 12a7 7 0 1 1 14 0a7 7 0 1 1-14 0M10 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0M12 2v3m0 14v3M2 12h3m14 0h3'],
+		['ph-laser', 'L', '레이저 포인터', toggle('laser'), 'm2.5 19.5 6-6 2 2-6 6a1.41 1.41 0 0 1-2-2z M11.5 12.5l1.5-1.5 M17 1.8v.9M22.2 7h-.9M13.3 3.3l.7.7M20.7 3.3l-.7.7M20.7 10.7l-.7-.7'],
 		['ph-pen', 'D', '펜', toggle('pen'), 'M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1 1-5ZM14 6l4 4'],
 		['ph-undo-line', 'E', '마지막 선 지우기', () => o.send({ kind: 'undo' }), 'M9 4 3 10l6 6M3 10h11a6 6 0 0 1 0 12h-2'],
 		['ph-clear-lines', 'C', '이 장의 필기 비우기', () => o.send({ kind: 'clear' }), 'M3 13 13 3q1-1 2 0l6 6q1 1 0 2L11 21H8l-5-5q-1-1 0-3ZM7 9l8 8M10 21h11']
@@ -42,6 +42,13 @@ export function createDrawing(root: HTMLElement, o: {
 	const items = controls.map(([className, key, name, press, icon]) => {
 		const button = createControlButton(doc, { className, key, press });
 		button.show(name, icon);
+		if (className === 'ph-laser') {
+			const point = doc.createElementNS('http://www.w3.org/2000/svg', 'circle');
+			point.setAttribute('cx', '17');
+			point.setAttribute('cy', '7');
+			point.setAttribute('r', '2.2');
+			button.element.querySelector('svg')?.append(point);
+		}
 		buttons.append(button.element);
 		return button;
 	});

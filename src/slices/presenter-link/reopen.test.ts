@@ -58,6 +58,22 @@ function presenter(bus: Bus, token = TOKEN, query = '') {
 }
 
 describe('닫힌 발표 화면을 다시 연다', () => {
+	it.each([true, false])('마지막 상태의 자동 반복 시간과 발표 구성을 복구한다 (끝냄 %s)', async ended => {
+		const bus = fakeBus();
+		const v = presenter(bus, TOKEN, '?run=short');
+		const channel = bus.sent.find(({ name }) => name.endsWith(TOKEN))?.name;
+		if (!channel) throw new Error('발표 채널을 열지 않았다');
+		const state = { restart: 'live', rev: 1, at: 1, total: 2, time: 0, elapsedMs: 0 };
+		bus.inject(channel, { t: 'state', state: { ...state, looping: true, loopSeconds: 2.5, loopPaused: true } });
+		if (ended) bus.inject(channel, { t: 'state', state: { ...state, rev: 2 } });
+		bus.inject(channel, { t: 'gone', restart: 'live' });
+		await run(4000);
+		v.link.reopen();
+		const url = new URL(v.opened.at(-1) ?? '');
+		expect(url.searchParams.get('run')).toBe('short');
+		expect(url.searchParams.get('loop')).toBe(ended ? null : '2.5');
+	});
+
 	it.each([
 		{ at: 1, original: 5, marker: '&shown=1' },
 		{ at: 2, original: 6, marker: '' }
@@ -300,6 +316,9 @@ describe('짝을 찾는 발표자 주소', () => {
 
 	it.each([
 		[PRESENTER + '?source=saved', PRESENTER, false],
+		[PRESENTER + '?run=short', PRESENTER + '?run=long', false],
+		[PRESENTER + '?run=short&order=first', PRESENTER + '?run=short&order=next', false],
+		[PRESENTER + '?run=short&source=saved', PRESENTER + '?saved=tag&run=short', true],
 		[PRESENTER, PRESENTER + '?layout=focus', true],
 		[PRESENTER + '?saved=tag', PRESENTER + '?source=saved', true],
 		[PRESENTER + copy, PRESENTER + copy + '&layout=pair#presenter&s=' + TOKEN, true],

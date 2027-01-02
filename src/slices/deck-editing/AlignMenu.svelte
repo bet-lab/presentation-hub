@@ -9,9 +9,9 @@
 	import type { AlignBase, Edge } from './free-layout-align.client.ts';
 	import type { Axis } from './free-layout.client.ts';
 
-	let { count, align, distribute }: {
+	let { count, grouped, align, distribute }: {
 		/** 지금 옮길 수 있는 상자의 수. 0이면 정렬할 수 없다 */
-		count: number; align(edge: Edge, base: AlignBase): void; distribute(axis: Axis): void;
+		count: number; grouped: boolean; align(edge: Edge, base: AlignBase): void; distribute(axis: Axis): void;
 	} = $props();
 	let chosen = $state<AlignBase>('picks');
 	const base = $derived(count > 1 ? chosen : 'slide');
@@ -26,12 +26,13 @@
 <DropdownMenu.Root>
 	<DropdownMenu.Trigger>
 		{#snippet child({ props })}
-			<Button {...props} variant="outline" class="[@media(hover:none)]:h-11" disabled={!count} title={count ? '고른 상자 정렬' : '상자를 고르면 정렬할 수 있습니다'}>
-				<AlignStartVertical />정렬<ChevronDown class="text-muted-foreground" />
+			<Button {...props} variant="ghost" size="icon-sm" class="disabled:pointer-events-auto [@media(hover:none)]:size-11" aria-label="정렬"
+				disabled={!count} title={count ? '정렬' : grouped ? '묶음을 풀면 정렬할 수 있습니다' : '상자를 고르면 정렬할 수 있습니다'}>
+				<AlignStartVertical aria-hidden="true" /><ChevronDown class="size-2.5 text-muted-foreground" aria-hidden="true" />
 			</Button>
 		{/snippet}
 	</DropdownMenu.Trigger>
-	<DropdownMenu.Content align="start" class="w-52" collisionPadding={8} aria-label="고른 상자 정렬">
+	<DropdownMenu.Content align="end" class="w-52" collisionPadding={8} aria-label="고른 상자 정렬">
 		<DropdownMenu.RadioGroup value={base} onValueChange={(value) => { chosen = value === 'slide' ? 'slide' : 'picks'; }} aria-label="정렬 기준">
 			<DropdownMenu.RadioItem class={touch} value="picks" disabled={count < 2}>고른 상자끼리</DropdownMenu.RadioItem>
 			<DropdownMenu.RadioItem class={touch} value="slide">슬라이드 기준</DropdownMenu.RadioItem>

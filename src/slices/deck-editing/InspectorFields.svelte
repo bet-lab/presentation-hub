@@ -6,10 +6,11 @@
 	import InspectorList from './InspectorList.svelte';
 	import InspectorMedia from './InspectorMedia.svelte';
 	import InspectorToggle from './InspectorToggle.svelte';
-	import { changeProp, initialValue, mediaKind, optionName, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
+	import { changeProp, initialValue, mediaKind, optionName, propAt, replace, sameSelection, type FieldPath, type InspectorContext } from './inspector.client.ts';
 	import type { PasteEdit } from './editor.client.ts';
 	import type { CopiedCells } from './paste-table.client.ts';
 	import { planPaste, type CellField, type PasteSelection } from './paste.client.ts';
+	import type { TextSteps } from './emphasis.values.ts';
 	import type { ItemShift } from './edit.client.ts';
 	import type { JsonObject, JsonValue } from './format.wire.ts';
 	import { pointerOf } from './overlay.values.ts';
@@ -22,7 +23,7 @@
 	} = $props();
 	const disabled = $derived(!context.view.writable);
 	const beats = $derived(context.view.segment?.beats ?? []);
-	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift) => changeProp(context, path, value, preview, shift);
+	const update = (path: FieldPath) => (value: JsonValue, preview = false, shift?: ItemShift, edits?: TextSteps) => changeProp(context, path, value, preview, shift, edits);
 	// 항목 수가 바뀌면 입력 부품이 다시 생긴다. 초점과 합치기 선택은 그 위에서 붙인 자리에만 남긴다.
 	type Landing = { at: string; revision: number; op?: PasteEdit; takeCaret: () => number | undefined };
 	let landing = $state.raw<Landing | null>(null);
@@ -44,15 +45,20 @@
 		if (!segment || !actions.paste || !sameSelection(view, actions.current())) return '편집하던 칸이 바뀌었습니다.';
 		const plan = planPaste(segment.props, path, field, cells, selection);
 		if (typeof plan === 'string') return plan;
-		const { props, list, message, caret } = plan;
-		const op: PasteEdit | undefined = props === segment.props ? undefined : { kind: 'setProps', id: segment.id, props, ...(list && { list }) };
+		const { props, list, message, caret, edits } = plan;
+		const op: PasteEdit | undefined = props === segment.props ? undefined : { kind: 'setProps', id: segment.id, props, ...(list && { list }), ...(edits && { edits }) };
 		const issue = op ? actions.paste(op) : '';
 		if (issue) return issue;
 		place(pointerOf(path), caret, op);
 		if (field.kind === 'text') {
-			const joined = selection.before + cells.rows.map((row) => row.join(' ')).join('\n');
+			const insert = cells.rows.map((row) => row.join(' ')).join('\n');
+			const joined = selection.before + insert;
 			const all = replace(segment.props, path, joined + selection.after);
-			if (isJsonObject(all)) choice = { single: { kind: 'setProps', id: segment.id, props: all }, caret: joined.length };
+			const original = propAt(segment.props, path);
+			if (isJsonObject(all) && typeof original === 'string') {
+				const steps = [{ start: selection.before.length, end: original.length - selection.after.length, insert }];
+				choice = { single: { kind: 'setProps', id: segment.id, props: all, edits: { at: pointerOf(path), steps } }, caret: joined.length };
+			}
 		}
 		actions.notify(message);
 		return '';
@@ -84,8 +90,9 @@
 
 {#snippet group(declarations: Record<string, FieldJson>, object: JsonObject, path: FieldPath, samples: JsonObject[], branch?: string)}
 	{@const crop = cropItem(declarations, object, path)}
+	{@const box = context.view.segment?.scene === 'free-layout' && path.length === 2 && path[0] === 'boxes'}
 	{#each groupNames as section (section.id)}
-		{@const entries = Object.entries(declarations).filter(([key, field]) => section.kinds.includes(field.kind) && !(crop && CROP_NUMBERS.includes(key)))}
+		{@const entries = Object.entries(declarations).filter(([key, field]) => section.kinds.includes(field.kind) && !(box && key === 'group') && !(crop && CROP_NUMBERS.includes(key)))}
 		{#if entries.length}
 			<div class={['grid min-w-0 gap-2', !path.length && 'group-block']} data-field-group={section.id}>
 				{#if section.title}<h3 class="font-semibold">{section.title}</h3>{/if}
@@ -129,7 +136,7 @@
 			landing={placed?.at === pointerOf(path) ? placed : undefined}
 			grid={typeof path.at(-2) === 'number'} combine={choice && placed?.at === pointerOf(path) ? combine : undefined}
 			label={textLabel(field.label, path)} hideLabel={typeof path.at(-1) === 'number'}
-			placeholder={typeof path.at(-1) === 'number' ? '내용 입력' : undefined} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks
+			placeholder={typeof path.at(-1) === 'number' ? '내용 입력' : undefined} description={field.description} {name} at={pointerOf(path)} {value} {change} breaks emphasis={field.emphasis}
 			multiline={!heading && (value.includes('\n') || name === 'text' || name === 'description' || name === 'note')} />
 	{:else if field.kind === 'number' && typeof value === 'number'}
 		<InspectorInput part={context} paste={typeof path.at(-1) === 'number' ? (cells, selection) => paste(path, field, cells, selection) : undefined}

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { EditorView } from './editor.client.ts';
+import type { EditorActions, EditorView } from './editor.client.ts';
+import { isBox } from './free-layout.client.ts';
 import { bindLayoutTools } from './free-layout-input.client.ts';
 import type { LayoutCommandJson } from './free-layout.wire.ts';
 
-const generation = { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{ id: 'free-layout', version: 2, name: '자유 배치', kind: 'slide' as const, fields: {}, anchors: [], beats: [], beatDur: 400, continuable: false, variantOf: null }] } };
+const generation = { id: 'a'.repeat(16), player: '', scenes: {}, themes: {}, sceneMetas: { scenes: [{ id: 'free-layout', version: 3, name: '자유 배치', kind: 'slide' as const, fields: {}, anchors: [], beats: [], beatDur: 400, continuable: false, variantOf: null }] } };
 const box = { x: 40, y: 60, width: 120, height: 80, rotation: 5, kind: 'shape', appear: 0, fill: '--color-accent' };
-const segment = { id: 'one', scene: 'free-layout', sceneVersion: 2, props: { boxes: [box] }, beats: [], seed: 1 };
+const segment = { id: 'one', scene: 'free-layout', sceneVersion: 3, props: { boxes: [box] }, beats: [], seed: 1 };
 const layout = { width: 1280, height: 720, s: 1, ox: 0, oy: 0, batch: 2, dpr: 1.25 };
 const stamp = { generation: generation.id, document: 'b'.repeat(32), seq: 5, load: 4, segment: segment.id };
 const cleanup: (() => void)[] = [];
@@ -42,7 +43,7 @@ function start() {
 		preview: { pending: false, error: null, result: { type: 'preview-drawn', ...stamp, layout,
 			at: 0, time: 0, progress: 0, warnings: [], transition: null } }
 	};
-	const commit = vi.fn(() => true), notify = vi.fn(), publish = vi.fn(), write = vi.fn();
+	const commit = vi.fn<EditorActions['commit']>(() => true), notify = vi.fn(), publish = vi.fn(), write = vi.fn();
 	const tools = bindLayoutTools(frame, { commit, notify, current: () => view }, publish, undefined, write);
 	if (!tools) throw new Error('편집 도구가 없다');
 	cleanup.push(tools.dispose);
@@ -870,4 +871,95 @@ describe('끄는 동안의 안내선', () => {
 		// 감싼 외곽(400–600)의 왼쪽, 가운데, 오른쪽이 모두 맞는다
 		expect(h.now()?.guides.map(({ at }) => at)).toEqual([400, 500, 600]);
 	});
+});
+
+describe('자유 배치 상자 묶음', () => {
+	it('아직 안 보이는 상자를 먼저 알리고 함께 옮긴다. 무대에는 보이는 상자만 보내고 한 번 더 누르면 하나만 고른다', () => {
+		const h = start();
+		const boxes = [{ ...box, group: 7 }, { ...box, x: 500, group: 0 }, { ...box, x: 800, group: 7, appear: 1 }];
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes }, beats: [{ at: 1 }] } });
+		h.pointer('pointerdown');
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ later: 1, groupAction: 'ungroup' }));
+		expect(h.commit).not.toHaveBeenCalled();
+		h.pointer('pointermove', 50);
+		h.pointer('pointerup', 50);
+		const last = h.commands.at(-1);
+		expect(last).toMatchObject({ picks: [0], handles: false, rects: [{ x: 80 }] });
+		h.reply({ ...stamp, type: 'free-layout-drawn', batch: layout.batch, serial: last?.serial });
+		expect(h.commit).toHaveBeenCalledExactlyOnceWith({ kind: 'setProps', id: 'one', props: { boxes: [{ ...boxes[0], x: 80 }, boxes[1], { ...boxes[2], x: 840 }] } });
+		h.pointer('pointerdown');
+		h.pointer('pointerup');
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0], handles: true });
+	});
+	it('묶고 풀 때 자리, 차례, 등장과 고르지 않은 상자는 건드리지 않는다', () => {
+		const h = start();
+		const boxes = [box, { ...box, x: 300 }, { ...box, x: 600 }].map((item) => ({ ...item, group: 0 }));
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes } } });
+		h.tools.choose([2, 0]);
+		h.tools.group('group');
+		const edit = h.commit.mock.lastCall?.[0];
+		if (edit?.kind !== 'setProps' || !Array.isArray(edit.props.boxes) || !edit.props.boxes.every(isBox)) throw new Error('상자 목록이 없다');
+		const grouped = edit.props.boxes;
+		const group = grouped[0].group;
+		expect(group).toBeGreaterThan(0);
+		expect(grouped).toEqual([{ ...boxes[0], group }, boxes[1], { ...boxes[2], group }]);
+		h.sync({ revision: 3, segment: { ...segment, props: { boxes: grouped } } });
+		h.tools.group('ungroup');
+		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes } });
+	});
+	it('상자를 옮긴 직후 새 그림이 오기 전에도 묶고 푼다. 덱을 못 쓰거나 아직 안 맞춘 자료면 하지 않는다', () => {
+		const h = start();
+		const boxes = [box, { ...box, x: 300 }, { ...box, x: 600 }].map((item) => ({ ...item, group: 0 }));
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes } } });
+		h.tools.choose([0, 1]);
+		h.sync({ revision: 3, preview: null });
+		h.update({ revision: 4 });
+		h.tools.group('group');
+		h.sync({ writable: false });
+		h.tools.group('group');
+		expect(h.commit).not.toHaveBeenCalled();
+		h.sync({ writable: true });
+		h.commit.mockImplementation((edit) => {
+			if (edit.kind === 'setProps') h.update({ revision: h.view().revision + 1, segment: { ...segment, props: edit.props } });
+			return true;
+		});
+		const now = () => h.view().segment?.props.boxes;
+		h.tools.group('group');
+		const made = now();
+		const group = Array.isArray(made) && isBox(made[0]) ? made[0].group : 0;
+		expect(group).toBeGreaterThan(0);
+		expect(made).toEqual([{ ...boxes[0], group }, { ...boxes[1], group }, boxes[2]]);
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [0, 1], groupAction: 'ungroup' }));
+		h.tools.group('ungroup');
+		expect(now()).toEqual(boxes);
+		h.sync({ preview: h.preview });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 1] });
+	});
+});
+
+it('아직 한 상자만 보일 때 풀었다가 되돌려도 묶음의 일부만 잡고 있지 않는다', () => {
+	const h = start();
+	const boxes = [{ ...box, group: 7 }, { ...box, group: 7, x: 500, appear: 1 }];
+	const grouped = { ...segment, props: { boxes }, beats: [{ at: 1 }] };
+	h.sync({ revision: 2, segment: grouped });
+	h.pointer('pointerdown');
+	h.pointer('pointerup');
+	h.tools.group('ungroup');
+	h.sync({ revision: 3, segment: { ...grouped, props: { boxes: boxes.map((item) => ({ ...item, group: 0 })) } } });
+	h.sync({ revision: 4, segment: grouped });
+	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [] }));
+});
+
+it('다른 칸의 글을 확정하는 사이 묶인 글 상자를 두 번 누르면 그 상자만 골라 글을 연다', () => {
+	const h = start();
+	const boxes = [{ ...box, x: 700, group: 7 }, { ...box, group: 7, kind: 'text', text: '글' }];
+	h.sync({ revision: 2, segment: { ...segment, props: { boxes } } });
+	h.pointer('pointerdown', 0, 1, 1000);
+	h.sync({ revision: 3, preview: null });
+	h.pointer('pointerup', 0, 1, 1040);
+	h.pointer('pointerdown', 0, 1, 1100);
+	h.pointer('pointerup', 0, 1, 1140);
+	h.sync({ preview: h.preview });
+	expect(h.commands.at(-1)).toMatchObject({ picks: [1] });
+	expect(h.write).toHaveBeenCalledExactlyOnceWith(1);
 });

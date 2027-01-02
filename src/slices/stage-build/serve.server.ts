@@ -87,7 +87,7 @@ function streamOf(bytes: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> 
 
 /** 덱의 파일을 내려받는 답. 파일 이름은 덱의 id 와 형식이다. 허브의 주소에서 문서로 열리지 않게 종류를 적지 않는다. */
 export const deckFile = (
-	id: string, format: 'html' | 'zip' | 'pdf', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
+	id: string, format: 'html' | 'zip' | 'pdf' | 'png', { bytes, size }: { bytes: AsyncIterable<Uint8Array> | Uint8Array<ArrayBuffer>; size: number }
 ): Response =>
 	new Response(bytes instanceof Uint8Array ? bytes : streamOf(bytes), {
 		headers: {
@@ -111,11 +111,14 @@ async function keepDocument(dir: string, id: string) {
 export async function playerDocument(o: {
 	generation: BuiltGenerationJson;
 	mode: PlayerModeJson;
+	/** 이 자리에서 바로 열고, 보이지 않는 이웃은 띄우지 않는다. */
+	captureAt?: number | undefined;
 	opened: OpenedDeckJson;
 	derived: DerivedMediaJson;
 	/** 발표 문서가 발표자 보기를 여는 주소. 없으면 싣지 않는다 */
 	presenter?: string;
 	input?: string;
+	runScreen?: string;
 	/** 작업 공간의 발표자 보기와 같은 화면 서명을 짓는 데만 쓴다. */
 	presenterDeck?: PresenterDeckJson | null;
 	/** 발표 화면에서 복사할 에이전트용 주소. 없으면 싣지 않고, 그 문서에는 복사 단추가 없다 */
@@ -130,9 +133,11 @@ export async function playerDocument(o: {
 	const { manifest, dir } = o.generation;
 	await keepDocument(dir, manifest.id);
 	const html = await readFile(join(dir, manifest.player.html), 'utf8');
-	const screen = o.mode === 'present' && o.input === undefined && opened.ok && o.presenterDeck
-		? workspaceScreen(manifest.id, opened.deck, o.presenterDeck, derived) : undefined;
-	return withBoot(html, manifest.id, playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests, screen));
+	const screen = o.runScreen ?? (o.mode === 'present' && o.input === undefined && opened.ok && o.presenterDeck
+		? workspaceScreen(manifest.id, opened.deck, o.presenterDeck, derived) : undefined);
+	const boot = playerBoot(o.mode, o.generation, opened, derived, o.presenter, o.input, o.references, o.requests, screen);
+	if (boot.mode === 'capture' && 'deck' in boot && o.captureAt !== undefined) boot.captureAt = o.captureAt;
+	return withBoot(html, manifest.id, boot);
 }
 
 /**
@@ -159,7 +164,7 @@ export function captureDocument(o: {
  * 복사할 에이전트용 주소, requests 는 발표 화면에서 요청을 남기는 곳이다. 다섯 값은 발표 문서만 쓴다
  */
 export type DeckDocumentInput = {
-	generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string;
+	generations: GenerationsJson; opened: OpenedDeckJson; derived: DerivedMediaJson; presenter?: string; input?: string; runScreen?: string;
 	presenterDeck?: PresenterDeckJson | null; references?: DeckReferencesJson; requests?: SlideRequestsJson;
 };
 
@@ -187,6 +192,7 @@ async function deckDocument(o: DeckDocumentInput & { mode: PlayerModeJson; captu
 		generation, mode: o.mode, opened, derived: o.derived,
 		...(presenter === undefined ? {} : { presenter }),
 		...(o.input === undefined ? {} : { input: o.input }),
+		...(o.runScreen && { runScreen: o.runScreen }),
 		...(o.presenterDeck && { presenterDeck: o.presenterDeck }),
 		...(o.references === undefined ? {} : { references: o.references }),
 		...(o.requests === undefined ? {} : { requests: o.requests })
@@ -292,7 +298,7 @@ export async function presenterDocument(o: {
 	tag?: string | undefined;
 	requestPictures?(): Record<string, string> | undefined;
 	frame: string;
-	thumbnails: { id: string; path: string; copy?: string };
+	thumbnails: { id: string; path: string; copy?: string; run?: string; order?: string };
 	source: { input?: string; derived: DerivedMediaJson; cards?: ReturnType<typeof createPresenterCards>; screen?: string };
 }): Promise<Response> {
 	const opened = readOpenedDeck(o.opened);
@@ -327,7 +333,8 @@ export async function presenterDocument(o: {
 		frame = cardAddress(frame, input);
 		cards.remember(frame, withBoot(template, manifest.id, playerBoot('capture', generation, opened, derived)));
 	}
-	const pictures = `${path}/{at}?generation=${manifest.id}&comparison=${comparison}${copy === undefined ? '' : '&copy=' + copy}`;
+	const run = o.thumbnails.run ? '&' + new URLSearchParams({ run: o.thumbnails.run, order: o.thumbnails.order ?? '' }) : '';
+	const pictures = `${path}/{at}?generation=${manifest.id}&comparison=${comparison}${copy === undefined ? '' : '&copy=' + copy}${run}`;
 	// 원문과 화면을 확인할 수 있는 허브 문서만 표시를 공동 요청으로 보낸다. 발표 사본은 제외한다.
 	const requestPictures = opened.ok && o.tag && screen && copy === undefined ? o.requestPictures?.() : undefined;
 	const html = withBoot(template, manifest.id, presenterBoot(opened, o.deck, frame, pictures, o.tag, screen, requestPictures));

@@ -4,5 +4,5 @@ import type { PageServerLoad } from './$types';
 export const load: PageServerLoad = async ({ depends, locals, params }) => {
 	depends('hub:review-stage');
 	const stages = await Promise.all([locals.hub.workspaceEditorStage(params.name), locals.hub.editorStage()]);
-	return { generations: { next: stages[0]?.generation, now: stages[1]?.generation } };
+	return { generations: { next: stages[0].screen?.generation, now: stages[1].screen?.generation } };
 };

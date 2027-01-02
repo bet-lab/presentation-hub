@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { Hand } from '@lucide/svelte';
+	import { AtSign, List, Pointer } from '@lucide/svelte';
+	import { copySlides } from './editor-tab.svelte.ts';
 	import type { PinPanel } from './editor-pins.svelte.ts';
 	import { flushSync, tick, untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
@@ -16,6 +17,7 @@
 	import ElementLayer from './ElementLayer.svelte';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
+	import type { GroupAction } from './box-groups.client.ts';
 	import { heldBoxes, type HeldBoxes } from './box-choice.client.ts';
 	import { drawing, scenePoint } from './free-layout-input.client.ts';
 	import { sceneSpace } from './free-layout.client.ts';
@@ -175,6 +177,7 @@
 	export function pickedBoxes() {
 		return segment?.scene === 'free-layout' && !view.peek ? heldBoxes(held, segment, view.outside) : [];
 	}
+	export const groupBoxes = (how: GroupAction) => layoutTools?.group(how);
 	export const boxesLocked = () => away;
 	/** 상자 도구가 내려가 있는 자유 배치다. 무대에서 누른 키를 구간의 것으로 읽지 않는다 */
 	export const boxesParked = () => segment?.scene === 'free-layout' && !!away;
@@ -252,21 +255,23 @@
 			<SegmentTurns {view} actions={session.actions} disabled={pins.active} />
 			<div class={['actions flex flex-wrap items-center gap-1', stacked && '@max-[23rem]:gap-0']}>
 				{#if stacked}
-					<Button class="edit-action" variant="ghost" size="sm" disabled={pins.active} onclick={(event) => {
+					<Button class="edit-action" variant="ghost" size="icon-sm" aria-label="목록" title="목록" disabled={pins.active} onclick={(event) => {
 						const search = event.currentTarget.closest('[data-deck-editor]')?.querySelector<HTMLInputElement>('[data-editor-list] input[type="search"]');
 						search?.focus({ preventScroll: true });
 						search?.closest('[data-editor-list]')?.scrollIntoView({ block: 'start' });
-					}}>목록</Button>
-					<Button class="edit-action" variant="outline" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={pins.active || !view.writable || !!candidate}>
+					}}><List aria-hidden="true" /></Button>
+					<Button class="edit-action" variant="ghost" size="sm" aria-label="슬라이드 추가 창 열기" onclick={insert} disabled={pins.active || !view.writable || !!candidate}>
 						<span class="long @max-[29rem]:hidden">슬라이드</span>추가
 					</Button>
 				{/if}
 				{#if !candidate}{@render pins.tools()}{/if}
-				<Button bind:ref={trigger} variant="ghost" size="sm" class="edit-action gap-1 px-1" aria-label={interactive ? '조작 종료' : '직접 조작'}
-					title={interactive ? '직접 조작 끝내기 (Esc)' : '슬라이드 안의 버튼과 링크를 직접 조작합니다 (Esc로 종료)'} aria-pressed={interactive}
+				<Button bind:ref={trigger} variant={interactive ? 'secondary' : 'ghost'} size="icon-sm" class="edit-action disabled:pointer-events-auto"
+					aria-label={interactive ? '직접 조작 끝내기' : '직접 조작'} title={interactive ? '직접 조작 끝내기 (Esc)' : '직접 조작'} aria-pressed={interactive}
 					disabled={!!candidate || !result || pins.active || scrubbing || layoutBusy} onclick={() => interactive = !interactive}>
-					<Hand aria-hidden="true" /><span class="long @max-[29rem]:hidden">{interactive ? '조작 종료' : '직접 조작'}</span>
+					<Pointer aria-hidden="true" />
 				</Button>
+				<Button variant="ghost" size="icon-sm" class="edit-action copy disabled:pointer-events-auto" aria-label="에이전트용 주소 복사" title="에이전트용 주소 복사"
+					disabled={!!view.peek || pins.active} onclick={() => copySlides(session.actions)}><AtSign aria-hidden="true" /></Button>
 			</div>
 		{/if}
 	</div>
@@ -344,7 +349,7 @@
 		<!-- 터치 한 열에서는 잠긴 도구를 접어 그림 바로 아래에 요청 칸을 둔다. -->
 		<div inert={blocked} class={['shrink-0', stacked && pins.pointing && '[@media(hover:none)]:hidden']}>
 			{#if !candidate && frame && segment.scene === 'free-layout'}
-				<div class="border-t bg-background px-3 py-2">
+				<div class="border-t bg-background px-3 py-2 @max-[22rem]:px-1">
 					<FreeLayoutTools bind:this={layoutTools} blocked={!!away} bind:busy={layoutBusy} {view} actions={session.actions} {frame} bind:picked bind:box bind:held
 						write={(index) => tool.go('/boxes/' + index + '/text')} />
 				</div>
@@ -375,12 +380,14 @@
 			.long, .stage-title.pinning :global(.edit-action) { display: none; }
 			.stage-title.pinning :global(.turns .count) { display: inline; }
 		}
+		@container (width < 26rem) {
+			.stage-title.stacked :global(.copy) { display: none; }
+		}
 		@container (width < 27rem) {
 			.actions { gap: 0; }
 			/* 320px에서도 일곱 단추가 한 줄에 들도록 묶음 사이 여백을 추가와 가리켜 적기 사이로 옮긴다. */
 			.stage-title.stacked:not(.pinning) { column-gap: 0; }
 			.stage-title.stacked:not(.pinning) :global([data-pin-tools]) { margin-inline-start: var(--spacing); }
-			.stage-title :global([data-pin-point]) { padding-inline: var(--spacing); }
 		}
 		/* 번호에서 그림으로 돌아올 때도 두 머리줄과 도구 자리를 남긴다. 아주 낮은 창에서는 그림을 우선한다. */
 		.room.stacked .slide { scroll-margin-top: min(var(--above), 100dvh - 100cqh); }

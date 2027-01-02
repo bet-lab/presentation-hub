@@ -87,8 +87,10 @@ function checkField(name: string, field: Field): void {
 			}
 			break;
 		}
-		case 'beat':
 		case 'text':
+			if (field.emphasis !== undefined && field.emphasis !== true) bad('의 emphasis에는 true만 적는다');
+			break;
+		case 'beat':
 		case 'boolean':
 		case 'color':
 			break;

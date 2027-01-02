@@ -296,3 +296,108 @@ it('다른 구간의 편집과 새 덱 설정·구역·모습을 합쳐 파일�
 	if (!merged) throw new Error('합치지 못했다');
 	expect(JSON.parse(formatDeck(merged))).toEqual({ ...theirs, segments: [mine.segments[0], theirs.segments[1]] });
 });
+
+it('각자 다른 발표 구성을 편집한 경우 두 편집을 함께 남긴다', () => {
+	const a = { id: 'one', name: '요약', segments: ['a'] };
+	const b = { id: 'two', name: '상세', segments: ['a', 'b'] };
+	const left = { ...a, name: '짧게' }, right = { ...b, segments: ['b', 'a'] };
+	const base = row('ab', { runs: [a, b] });
+	expect(mergeDecks(base, { ...base, runs: [left, b] }, { ...base, runs: [a, right] })?.runs).toEqual([left, right]);
+	expect(mergeDecks(base, { ...base, runs: [left, b] }, { ...base, runs: [b] })).toBeNull();
+});
+
+it('구성을 고친 쪽의 순서에 다른 쪽이 나눈 두 조각을 함께 놓는다', () => {
+	const run = { id: 'r', name: '요약', segments: ['a', 'b'] };
+	const base = row('ab', { runs: [run] });
+	const divided = deck([segment('a', 'a', { part: 'p', range: [0, 0.5] }), segment('new', 'a', { part: 'p', range: [0.5, 1] }), segment('b')],
+		{ runs: [{ ...run, segments: ['a', 'new', 'b'] }] });
+	const reordered = row('ab', { runs: [{ ...run, name: '강의', segments: ['b', 'a'] }] });
+	for (const [mine, theirs] of [[divided, reordered], [reordered, divided]]) {
+		expect(mergeDecks(base, mine, theirs)?.runs).toEqual([{ ...run, name: '강의', segments: ['b', 'a', 'new'] }]);
+	}
+});
+
+it('한 허브가 강조하고 다른 허브가 같은 칸 앞에 글을 넣으면 바뀐 차례로 합친다', () => {
+	const title = '15분 발표 뒤 15분 토론';
+	const mark = { at: '/title', text: '15분', nth: 2, bold: true } as const;
+	const base = deck([segment('a', title)]);
+	const emphasis = deck([segment('a', title, { marks: [mark] })]);
+	const changed = deck([segment('a', '15분 전 ' + title)]);
+	const joined = deck([segment('a', '15분 전 ' + title, { marks: [{ ...mark, nth: 3 }] })]);
+	expect(mergeDecks(base, emphasis, changed)).toEqual(joined);
+	expect(mergeDecks(base, changed, emphasis)).toEqual(joined);
+	expect(mergeDecks(base, emphasis, deck([segment('a', title, { marks: [{ ...mark, nth: 1 }] })]))).toBeNull();
+});
+
+it('강조하면서 구역을 옮기거나 제외한 슬라이드에 다른 허브가 글을 고쳐도 함께 합친다', () => {
+	const mark = { at: '/title', text: '15분', bold: true } as const;
+	const sections = [{ id: 'one', name: '도입' }, { id: 'two', name: '결과' }];
+	const rows = (first: SegmentJson) => deck([first, segment('b', 'b', { section: 'one' }), segment('c', 'c', { section: 'two' })], { sections });
+	const base = rows(segment('a', '15분 발표', { section: 'one' }));
+	const edited = rows(segment('a', '15분 발표와 토론', { section: 'one' }));
+	for (const moved of [{ section: 'two' }, { section: 'one', skip: true as const }]) {
+		const styled = rows(segment('a', '15분 발표', { ...moved, marks: [mark] }));
+		const joined = rows(segment('a', '15분 발표와 토론', { ...moved, marks: [mark] }));
+		expect(mergeDecks(base, styled, edited)).toEqual(joined);
+		expect(mergeDecks(base, edited, styled)).toEqual(joined);
+	}
+});
+
+it.each([
+	['15분 발표', '15분 15분 발표', '15분'],
+	['100명', '1000명', '00']
+])('강조한 %s 앞뒤의 같은 글을 구분할 수 없으면 양쪽 모두 충돌로 남긴다', (title, after, text) => {
+	const base = deck([segment('a', title)]);
+	const styled = deck([segment('a', title, { marks: [{ at: '/title', text, bold: true }] })]);
+	const edited = deck([segment('a', after)]);
+	expect(mergeDecks(base, styled, edited)).toBeNull();
+	expect(mergeDecks(base, edited, styled)).toBeNull();
+});
+
+it('다른 창에서 강조한 글 앞뒤를 고친 단계가 있으면 옮기고 없거나 글을 지웠으면 묻는다', () => {
+	const title = '발표 시간은 15분입니다';
+	const mark = { at: '/title', text: '15분', bold: true } as const;
+	const base = deck([segment('a', title)]);
+	const styled = deck([segment('a', title, { marks: [mark] })]);
+	const after = '새 ' + title + '요';
+	const changed = deck([segment('a', after)]);
+	const end = after.length - 1;
+	const steps = [{ start: 0, end: 0, insert: '새 ' }, { start: end, end, insert: '요' }];
+	expect(mergeDecks(base, changed, styled, () => steps)).toEqual(deck([segment('a', after, { marks: [mark] })]));
+	expect(mergeDecks(base, changed, styled)).toBeNull();
+	expect(mergeDecks(base, styled, changed)).toBeNull();
+	const removed = deck([segment('a', title.replace('15분', ''))]);
+	expect(mergeDecks(base, removed, styled, () => [{ start: 7, end: 10, insert: '' }])).toBeNull();
+});
+
+it('여러 자리를 고치는 두 창을 자동으로 합쳤다면 새 강조가 남는다', () => {
+	let seed = 242;
+	const random = (n: number) => {
+		seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+		return seed % n;
+	};
+	const title = '발표 시간은 15분입니다';
+	const base = deck([segment('a', title), segment('b'), segment('c')]);
+	let joined = 0;
+	for (let i = 0; i < 100; i++) {
+		const words = title.replaceAll(' ', '');
+		const text = words[random(words.length)];
+		const mark = { at: '/title', text, bold: true } as const;
+		const styled = deck([segment('a', title, { marks: [mark] }), segment('b', '밖' + i), segment('c')]);
+		let after = title;
+		const steps = Array.from({ length: 3 }, () => {
+			const start = random(after.length + 1);
+			const end = Math.min(start + random(3), after.length);
+			const insert = ['', '새', '다른'][random(3)];
+			after = after.slice(0, start) + insert + after.slice(end);
+			return { start, end, insert };
+		});
+		const changed = deck([segment('a', after), segment('b'), segment('c', '안' + i)]);
+		for (const result of [mergeDecks(base, changed, styled), mergeDecks(base, styled, changed), mergeDecks(base, changed, styled, () => steps)]) {
+			if (!result) continue;
+			joined++;
+			expect(result.segments[0].marks?.some(mark => mark.bold)).toBe(true);
+		}
+	}
+	expect(joined).toBeGreaterThan(0);
+});

@@ -157,6 +157,8 @@ test.describe('떨어진 여러 장', () => {
 		await page.keyboard.press('ControlOrMeta+z');
 		await inGrid(page, moved);
 		await page.keyboard.press('Tab');
+		await expect(button(panel(page), '고른 슬라이드 메뉴')).toBeFocused();
+		await page.keyboard.press('Tab');
 		await expect(button(panel(page), '선택 해제')).toBeFocused();
 		await page.keyboard.press('Tab');
 		await expect(button(panel(page), '앞으로 옮기기')).toBeFocused();
@@ -579,9 +581,16 @@ test.describe('손가락 화면', () => {
 		await picked(page, ['b']);
 		await tile(page, 'd').tap();
 		await picked(page, ['b', 'd']);
-		for (const name of ['선택 해제', '전체 보기 닫기', '앞으로 옮기기', '뒤로 옮기기']) {
+		for (const name of ['선택 해제', '전체 보기 닫기', '앞으로 옮기기', '뒤로 옮기기', '고른 슬라이드 메뉴']) {
 			const size = await button(panel(page), name).boundingBox();
 			expect(Math.min(size?.width ?? 0, size?.height ?? 0), name).toBeGreaterThanOrEqual(44);
+		}
+		for (const name of ['발표·내보내기에서 제외', '다시 포함']) {
+			await button(panel(page), '고른 슬라이드 메뉴').tap();
+			const item = page.getByRole('menuitem', { name, exact: true });
+			await expect.poll(async () => (await item.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+			await item.tap();
+			for (const id of ['b', 'd']) await expect(tile(page, id).getByText('제외')).toHaveCount(name === '다시 포함' ? 0 : 1);
 		}
 		await button(panel(page), '뒤로 옮기기').tap();
 		await inGrid(page, ['a', 'c', 'e', 'b', 'd']);

@@ -68,7 +68,7 @@
 	let warningHeading = $state<HTMLElement>();
 	let input = $state<HTMLInputElement | null>(null);
 	const manage = $derived(status?.data.state === 'managed' ? status.data : null);
-	const comparison = experimentScope(() => status);
+	const comparison = experimentScope(() => status, () => !pending && !confirmation && !preview);
 	const canLand = $derived(!!manage && !manage.dirty && !manage.parent && comparison.landable);
 	const catalog = $derived(status?.data.state === 'live' ? status.data : null);
 	const locked = $derived(pending !== null || dirty());
@@ -301,9 +301,13 @@
 			{#if !preview && (!confirmation || confirmation === 'land')}
 				{#if comparison.scope}
 					<ExperimentScope changes={comparison.scope} display={confirmation === 'land' ? 'confirm' : 'summary'} />
-					{#each comparison.scope.blocks as block, index (index)}
-						<p class="text-xs break-keep wrap-anywhere">{block.message}</p>
-					{/each}
+					{#if comparison.waiting}
+						<p role="status" class="text-xs break-keep wrap-anywhere">실험의 컴포넌트를 읽는 중이며, 끝나면 합칠 수 있는지 자동으로 다시 확인합니다.</p>
+					{:else}
+						{#each comparison.scope.blocks as block, index (index)}
+							<p class="text-xs break-keep wrap-anywhere">{block.message}</p>
+						{/each}
+					{/if}
 				{:else if comparison.problem}
 					<p role="alert" class="break-keep">{comparison.problem}</p>
 				{:else}

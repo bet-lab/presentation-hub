@@ -36,7 +36,7 @@ describe('자유 배치의 조작', () => {
 		const text = { kind: 'text' } as const;
 		const first = newBox([shape], 0, canvas, text);
 		expect(first).toEqual({
-			kind: 'text', x: 44, y: 54, width: 480, height: 80, rotation: 0, appear: 0,
+			kind: 'text', x: 44, y: 54, width: 480, height: 80, rotation: 0, appear: 0, group: 0,
 			text: '글', color: '--color-text-primary', font: '--font-sans'
 		});
 		expect(newBox([shape, first], 0, canvas, text)).toMatchObject({ x: 68, y: 78 });
@@ -46,12 +46,12 @@ describe('자유 배치의 조작', () => {
 	});
 	it('종류마다 크기와 첫 값이 다르고, 그림과 영상은 받은 참조를 담는다', () => {
 		expect(newBox([], -1, canvas, { kind: 'shape' })).toEqual({
-			kind: 'shape', x: 480, y: 270, width: 320, height: 180, rotation: 0, appear: 0,
+			kind: 'shape', x: 480, y: 270, width: 320, height: 180, rotation: 0, appear: 0, group: 0,
 			shape: 'rect', fill: '--color-accent-muted', stroke: '--color-accent-muted'
 		});
 		for (const kind of ['image', 'video'] as const) {
 			expect(newBox([], -1, canvas, { kind, src: 'media:a' })).toEqual({
-				kind, x: 400, y: 225, width: 480, height: 270, rotation: 0, appear: 0, src: 'media:a', alt: '',
+				kind, x: 400, y: 225, width: 480, height: 270, rotation: 0, appear: 0, group: 0, src: 'media:a', alt: '',
 				...(kind === 'image' ? { fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } : {})
 			});
 		}

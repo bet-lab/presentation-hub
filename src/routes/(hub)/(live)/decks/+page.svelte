@@ -46,8 +46,7 @@
 	presentUrl={(id) => resolve('/decks/[id]/present', { id })}
 	fileUrls={{
 		baked: (id) => resolve('/decks/[id]/offline', { id }),
-		made: (id) => resolve('/decks/[id]/export', { id }),
-		stops: (id) => resolve('/decks/[id]/stops', { id })
+		made: (id) => resolve('/decks/[id]/export', { id })
 	}}
 	firstThumbnail={(id) => resolve('/decks/[id]/thumbnails/[stop]', { stop: '0', id })}
 	{view}

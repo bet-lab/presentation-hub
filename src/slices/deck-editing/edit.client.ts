@@ -1,5 +1,6 @@
 // 탭 안의 편집 세션. 한 동작마다 이전 덱을 되살리는 역연산을 스택에 쌓는다.
 // 파일·클립보드·장면 메타는 JSON으로 받고, 역연산은 저장하거나 다른 탭에 전송하지 않는다.
+import type { TextSteps } from './emphasis.values.ts';
 import { parseDeck, readSceneMetas, revision, type DeckIssueJson } from './deck.wire.ts';
 import { decideEdit } from './edit.decide.ts';
 import { Changed } from './edit.model.ts';
@@ -10,6 +11,7 @@ import { migratedDeck, type Migration } from './migrate-scenes.client.ts';
 import { replaceText, type ReplaceText } from './replace-text.client.ts';
 import { applyTakeEdit, applyTakeMove, type TakeEditJson, type TakeMoveJson } from './take-edit.client.ts';
 import { followed, type Followers } from './take-follow.client.ts';
+import { editSection, placedSections, restoredSection, tidySections, type SectionEdit } from './sections.client.ts';
 import { withoutTakes, written } from './takes.client.ts';
 
 /** 요소를 가리키는 부분 */
@@ -21,22 +23,23 @@ export type AdjustValues = Omit<AdjustJson, keyof AdjustPlace>;
 export type Overlays = Pick<SegmentJson, 'adjust' | 'links' | 'marks'>;
 
 /** canvas는 복사한 덱의 비율이다. 없으면 붙이는 덱과 같다고 본다 */
-export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; segments: SegmentJson[] };
+export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; sections?: DeckJson['sections']; cutSections?: string[]; segments: SegmentJson[] };
 /** 목록에서 끼우거나 빼거나 옮긴 항목. count는 끼우는 개수로, 생략하면 하나다. 여럿을 빼면 빼기 전의 번호를 커지는 차례로 적는다. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
 export type ItemShift = { insert: number; count?: number } | { remove: number | readonly number[] } | { move: [number, number] };
 /** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)다 */
 export type ListShift = { at: string } & ItemShift;
 export type EditJson =
-	| { kind: 'insert'; index: number; id: string; scene: string; seed: number; props: JsonObject }
+	| { kind: 'insert'; index: number; side?: 'before' | 'after'; id: string; scene: string; seed: number; props: JsonObject }
 	/** index는 묶음을 뺀 목록에서 묶음의 첫 구간이 놓일 자리다. 묶음은 덱에 있던 차례를 지킨다 */
-	| { kind: 'move'; ids: string[]; index: number }
+	| { kind: 'move'; ids: string[]; index: number; side?: 'before' | 'after' }
 	/** redraw는 붙이는 덱과 비율이 달라 만든 비율을 새로 적는 구간을 덱의 비율로 다시 그린다 */
 	| { kind: 'duplicate'; index: number; ids: string[]; parts: string[]; clip: ClipJson; redraw?: true }
 	| { kind: 'remove'; ids: string[] }
+	| { kind: 'setSkip'; ids: string[]; skip: true | null }
 	| { kind: 'unlinkPart'; id: string }
 	| { kind: 'split'; id: string; at: number; newId: string; part?: string }
 	/** follow는 고친 내용을 함께 적을 버전이다. own은 list로 끼운 항목이 갖고 온 값이고, 끼운 뒤의 번호로 적는다 */
-	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift; follow?: Followers; own?: Overlays }
+	| { kind: 'setProps'; id: string; props: JsonObject; list?: ListShift; edits?: TextSteps; follow?: Followers; own?: Overlays }
 	| { kind: 'swapScene'; id: string; scene: string }
 	| { kind: 'setBeats'; id: string; beats: BeatJson[] }
 	| { kind: 'setRange'; id: string; range: [number, number] | null }
@@ -45,16 +48,18 @@ export type EditJson =
 	| { kind: 'setEnters'; items: { id: string; enter: TransitionJson | null }[] }
 	| { kind: 'setNotes'; id: string; notes: string | null }
 	| { kind: 'setFrame'; id: string; source?: string | null; pageFrame?: false | null }
+	| { kind: 'setLinks'; id: string; links: NonNullable<SegmentJson['links']> }
+	| { kind: 'setMarks'; id: string; marks: SegmentJson['marks'] | null }
 	| { kind: 'setAdjust'; id: string; adjust: AdjustJson[] | null }
 	/** 요소마다의 값을 차례로 적는다. values가 null이면 그 요소의 값을 지운다 */
 	| { kind: 'spreadAdjust'; id: string; ids: string[]; items: { place: AdjustPlace; values: AdjustValues | null }[] }
 	| { kind: 'setCanvas'; canvas: DeckJson['canvas']; redraw: string[] }
 	| { kind: 'setFit'; keep: string[]; redraw: string[] }
-	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null; language?: DeckJson['language'] | null }
+	| { kind: 'setDeck'; runs?: DeckJson['runs'] | null; title?: string; theme?: string; pageFrame?: boolean | null; footer?: DeckJson['footer'] | null; firstPage?: number | null; type?: DeckTypeJson | null; language?: DeckJson['language'] | null }
 	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
 	| { kind: 'restoreDeck'; deck: DeckJson }
 	| { kind: 'restoreSegment'; deck: DeckJson; id: string }
-	| TakeEditJson | TakeMoveJson | ReplaceText | Migration;
+	| TakeEditJson | TakeMoveJson | ReplaceText | Migration | SectionEdit;
 
 export type InverseJson = { kind: 'restore'; deck: Readonly<Record<string, unknown>>; expected: string };
 
@@ -80,7 +85,8 @@ export function copySegments(deck: DeckJson, ids: readonly string[]): { ok: true
 	if (!ids.length || selected.size !== ids.length || segments.length !== ids.length) {
 		return { ok: false, errors: [{ rule: 'invalid-selection', path: '/ids', message: '덱에서 복사할 슬라이드를 겹치지 않게 고른다' }] };
 	}
-	const clip: ClipJson = JSON.parse(JSON.stringify({ deckId: deck.id, canvas: deck.canvas, segments }));
+	const sections = deck.sections?.filter(({ id }) => segments.some((row) => row.section === id));
+	const clip: ClipJson = JSON.parse(JSON.stringify({ deckId: deck.id, canvas: deck.canvas, segments, ...(sections?.length && { sections }) }));
 	return { ok: true, clip };
 }
 
@@ -107,13 +113,25 @@ function transferred(deck: DeckJson, rows: SegmentJson[], ids: string[]): Segmen
 }
 
 /** 버전을 다루지 않는 연산. 복사 원본은 id와 part 교체 전에 한 번 더 본다. */
-function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMoveJson | ReplaceText | Migration> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
+function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMoveJson | ReplaceText | Migration | SectionEdit> | InverseJson, metas: ReturnType<typeof readSceneMetas>): Candidate | Failure {
+	let restored: DeckJson['sections'];
 	const command = readEdit(op, metas, (clip) => {
 		const copied = parseDeck({
-			...deck, id: clip.deckId, canvas: clip.canvas ?? deck.canvas, segments: clip.segments
+			...deck, id: clip.deckId, canvas: clip.canvas ?? deck.canvas, segments: clip.segments, ...(clip.sections && { sections: clip.sections })
 		}, { id: clip.deckId, scenes: metas });
 		if (!copied.ok) return copied;
-		if (op.kind !== 'duplicate' || clip.deckId === deck.id) return revision(copied.deck);
+		if (op.kind !== 'duplicate' || clip.deckId === deck.id) {
+			// 마지막 장을 잘라냈으면 이름도 함께 사라진다. 그사이 바꾼 이름은 덮지 않는다.
+			if (!clip.sections) return revision(copied.deck);
+			const missing = new Set(copied.deck.sections?.map(({ id }) => id));
+			for (const item of deck.sections ?? []) missing.delete(item.id);
+			restored = copied.deck.sections?.filter(({ id }) => missing.has(id) && clip.cutSections?.includes(id) &&
+				copied.deck.segments.some(row => row.section === id) &&
+				!deck.segments.some(row => copied.deck.segments.some(source => source.section === id && source.id === row.id)));
+			for (const item of restored ?? []) missing.delete(item.id);
+			return revision({ ...copied.deck, segments: copied.deck.segments.map(row =>
+				row.section && missing.has(row.section) ? written({ ...row, section: undefined }) : row) });
+		}
 		return revision({ ...copied.deck, segments: transferred(deck, copied.deck.segments, op.ids) });
 	}, (version) => {
 		const past = parseDeck(version, { id: deck.id, scenes: metas });
@@ -122,7 +140,8 @@ function segmentEdit(deck: DeckJson, op: Exclude<EditJson, TakeEditJson | TakeMo
 	if ('errors' in command) return command;
 	const result = decideEdit(revision(deck), command, metas);
 	if (!(result instanceof Changed)) return refusalJson(result);
-	return { ok: true, next: result.candidate.data, original: result.inverse.original.data };
+	const next = result.candidate.data;
+	return { ok: true, next: restored?.length ? { ...next, sections: [...deck.sections ?? [], ...restored] } : next, original: result.inverse.original.data };
 }
 
 /** 내용을 고치고, 고친 것을 그림이 다른 버전에도 적는다. 버전마다 그 장면의 선언으로 확인해 맞지 않으면 그 버전만 그대로 둔다 */
@@ -151,7 +170,7 @@ function followedEdit(deck: DeckJson, { follow, own, ...op }: Extract<EditJson, 
 	if (!next.ok) return next;
 	const change = { before: before.props, followers: follow, list: op.list };
 	const segments = next.deck.segments.map((segment) => segment.id !== op.id ? segment : followed(segment, change, (look, props, list) => {
-		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(list && { list, own }) }, scenes);
+		const done = applyEdit({ ...deck, segments: [look] }, { kind: 'setProps', id: op.id, props, ...(op.edits && { edits: op.edits }), ...(list && { list, own }) }, scenes);
 		return done.ok ? done.deck.segments[0] : null;
 	}));
 	return { ...made, next: { ...next.deck, segments } };
@@ -164,6 +183,12 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 	if (!source.ok) return source;
 	let made: Candidate | Failure;
 	switch (op.kind) {
+		case 'groupSection': case 'renameSection': case 'ungroupSection': {
+			const next = editSection(source.deck, op);
+			if (!next) return { ok: false, errors: [{ rule: 'invalid-selection', path: '/sections', message: '구역 이름과 연속해서 고른 슬라이드를 확인하세요.' }] };
+			made = { ok: true, next, original: source.deck };
+			break;
+		}
 		case 'useTake': case 'keepTake': case 'labelTake': case 'removeTake': {
 			const changed = applyTakeEdit(source.deck, op);
 			made = changed.ok ? { ok: true, next: changed.deck, original: source.deck } : changed;
@@ -188,7 +213,9 @@ export function applyEdit(deck: DeckJson, op: EditJson | InverseJson, scenes: Sc
 	const next = parseDeck(made.next, { id: deck.id, scenes: metas });
 	if (!next.ok) return next;
 	// 공통 검사를 통과한 뒤에만 직렬화한다. 입력 칸·복사 원본과 분리하고, 늦은 역연산은 이 판과 대조한다.
-	const expected = formatDeck(next.deck);
+	const placed = op.kind === 'restoreSegment' ? restoredSection(source.deck, next.deck, op.deck, op.id) :
+		op.kind === 'insert' || op.kind === 'move' ? placedSections(source.deck, next.deck, op) : next.deck;
+	const expected = formatDeck(op.kind === 'restore' || op.kind === 'restoreDeck' ? placed : tidySections(source.deck, placed));
 	const committed: DeckJson = JSON.parse(expected);
 	const previous: InverseJson['deck'] = JSON.parse(JSON.stringify(made.original));
 	return { ...next, deck: committed, inverse: inverseOf(previous, expected) };

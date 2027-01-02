@@ -783,6 +783,9 @@ html[data-presenter] body {
 	.ph-presenter-steps:only-of-type {
 		grid-column: 1 / -1;
 	}
+	.ph-presenter-nav:has(.ph-audience-screen:not([hidden])) {
+		grid-template-columns: minmax(0, 5fr) minmax(0, 3fr);
+	}
 	@container nav (width < 21rem) {
 		.ph-presenter-steps {
 			grid-column: 1 / -1;
@@ -792,10 +795,31 @@ html[data-presenter] body {
 		}
 	}
 }
-/* 낮은 가로 창에는 조작 단추 일곱 개와 현재 장면 번호를 한 줄에 둔다. */
+/* 여덟 칸이 빠듯한 폭에서는 좌우 여백과 단추 사이를 먼저 줄인다. */
+@media (22.5rem <= width < 24.5rem) {
+	.ph-presenter-nav:has(.ph-audience-screen:not([hidden])) {
+		margin-inline: min(0px, (100vw - 23.75rem) / 2);
+		column-gap: 0.25rem;
+	}
+	.ph-presenter-nav:has(.ph-audience-screen:not([hidden])) :is(.ph-presenter-steps, .ph-mark-tools) {
+		gap: clamp(0px, (100vw - 23.75rem) / 8, 0.125rem);
+	}
+}
+@media (24.5rem <= width < 26rem) {
+	.ph-presenter-nav:has(.ph-audience-screen:not([hidden])) :is(.ph-presenter-steps, .ph-mark-tools) {
+		gap: 0.125rem;
+	}
+	.ph-presenter-nav:has(.ph-audience-screen:not([hidden])) {
+		column-gap: 0.375rem;
+	}
+}
+/* 낮은 가로 창에는 조작 단추와 현재 장면 번호를 한 줄에 둔다. */
 @media (34rem < width <= 48rem) and (height < 35rem) {
 	.ph-presenter-nav:has(.ph-mark-tools) {
 		grid-template-columns: 12.75rem 9.5rem minmax(0, 1fr);
+	}
+	.ph-presenter-nav:has(.ph-audience-screen:not([hidden])) {
+		grid-template-columns: 14.75rem 9.5rem minmax(0, 1fr);
 	}
 	.ph-mark-tools + .ph-presenter-strip {
 		grid-column: 3;

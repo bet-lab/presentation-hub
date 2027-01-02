@@ -22,6 +22,7 @@ export type ViewKeys = {
 	/** 청중 화면을 검게, 희게 가린다 */
 	black(): void;
 	white(): void;
+	loopKey?(code: string): (() => void) | null;
 	/** 슬라이드의 일부 확대(zoom.client.ts) */
 	drawing?: { key(code: string): (() => void) | null } | undefined;
 	zoom: { toggle(): void; active(): boolean };
@@ -30,6 +31,7 @@ export type ViewKeys = {
 	/** 번호로 가기(slide-number.client.ts) */
 	number: { handles(code: string): boolean; press(code: string): void; clear(): void };
 	overview: OverviewKeys;
+	shortcuts?: { toggle(): void };
 	marks?: { add(): void; write(): void } | null;
 };
 
@@ -49,7 +51,17 @@ const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable]:no
 
 const fromControl = (target: EventTarget | null): boolean => target instanceof Element && target.closest(OWN_KEYS) !== null;
 
+const movement = (code: string, o: ViewKeys): (() => void) | null => {
+	if (NEXT.has(code)) return o.next;
+	if (PREV.has(code)) return o.prev;
+	if (code === 'Home') return o.first;
+	if (code === 'End') return o.last;
+	return null;
+};
+
 const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
+	const loop = o.loopKey?.(code);
+	if (loop) return loop;
 	if (code === 'KeyM' && o.marks) return o.marks.add;
 	if (code === 'KeyR' && o.marks) return o.marks.write;
 	if (code === 'KeyO') return o.overview.toggle;
@@ -65,11 +77,7 @@ const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
 	if (!o.overview.isOpen() && (code === 'KeyZ' || (code === 'Escape' && o.zoom.active()))) return o.zoom.toggle;
 	const drawing = !o.overview.isOpen() && o.drawing?.key(code);
 	if (drawing) return drawing;
-	if (NEXT.has(code)) return o.next;
-	if (PREV.has(code)) return o.prev;
-	if (code === 'Home') return o.first;
-	if (code === 'End') return o.last;
-	return null;
+	return movement(code, o);
 };
 
 /** 문서의 키를 듣기 시작한다. 돌려준 함수는 듣기를 그만둔다 */
@@ -83,12 +91,33 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 	const down = (event: KeyboardEvent): void => {
 		// 노트 입력은 조합, 문장 이동, 개행을 포함한 모든 키를 직접 받는다.
 		if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.target instanceof HTMLTextAreaElement) return;
-		if (event.target instanceof Element && event.target.closest('dialog, [contenteditable]:not([contenteditable="false"])')) return;
+		if (event.target instanceof Element && event.target.closest('dialog:not(.ph-key-panel), [contenteditable]:not([contenteditable="false"])')) return;
 		if ((event.code === 'KeyM' || event.code === 'KeyR') &&
 			(event.shiftKey || event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		const field = event.target instanceof HTMLInputElement ? event.target : null;
 		const picker = event.target instanceof HTMLSelectElement ? event.target : null;
+		if ((event.key === '?' || (event.code === 'Slash' && event.shiftKey)) && !field && !picker && o.shortcuts) {
+			event.preventDefault();
+			if (!event.repeat) o.shortcuts.toggle();
+			return;
+		}
+		const notes = event.shiftKey && (event.code === 'ArrowDown' || event.code === 'ArrowUp');
+		// 닫기와 초점 이동은 단축키 창이 맡고, 클리커와 장면 이동 키, 노트를 움직이는 키는 그대로 받는다.
+		if (event.target instanceof Element && event.target.closest('.ph-key-panel')) {
+			if (notes) {
+				event.preventDefault();
+				o.notes.scroll(event.code === 'ArrowDown' ? 1 : -1);
+				return;
+			}
+			const move = movement(event.code, o);
+			if (!move) return;
+			event.preventDefault();
+			if (event.repeat || held.has(event.code)) return;
+			held.add(event.code);
+			move();
+			return;
+		}
 		if (field !== null && FIELD_KEYS.test(event.code)) return;
 		if (field !== null && LEAVE_KEYS.has(event.code)) {
 			event.preventDefault();
@@ -108,7 +137,7 @@ export function listenViewKeys(doc: Document, o: ViewKeys): () => void {
 			if (event.repeat && event.code !== 'Space') event.preventDefault();
 			return;
 		}
-		if (event.shiftKey && !o.overview.isOpen() && (event.code === 'ArrowDown' || event.code === 'ArrowUp')) {
+		if (notes && !o.overview.isOpen()) {
 			event.preventDefault();
 			o.notes.scroll(event.code === 'ArrowDown' ? 1 : -1);
 			return;

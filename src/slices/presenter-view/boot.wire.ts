@@ -14,6 +14,7 @@ import {
 	BeatIndex,
 	CanvasShape,
 	DeckTitle,
+	DisplayPage,
 	FieldName,
 	FrameAddress,
 	InvalidValue,
@@ -26,7 +27,7 @@ import {
 } from './boot.values.ts';
 
 /** 정지 자리 하나. notes 는 구간 노트, beatNotes 는 그 멈춤점의 노트다(없으면 null) */
-export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null; title?: string; anchor?: { id: string; progress: number } };
+export type PresenterStopJson = { segment: number; beat: number; page?: number; notes: string | null; beatNotes: string | null; title?: string; anchor?: { id: string; progress: number } };
 
 /**
  * 발표자 보기 문서의 부트 값. 덱을 열었으면 덱 제목, 논리 캔버스, 정지 자리마다의 노트, 지금 화면과 다음 화면을 그릴 덱 카드의 문서
@@ -53,7 +54,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 const COMMON_KEYS = ['mode', 'fontTimeoutMs'];
 const DECK_KEYS = ['title', 'canvas', 'stops', 'frame'];
-const STOP_KEYS = new Set(['segment', 'beat', 'notes', 'beatNotes', 'title', 'anchor']);
+const STOP_KEYS = new Set(['segment', 'beat', 'page', 'notes', 'beatNotes', 'title', 'anchor']);
 const ISSUE_KEYS = new Set(['rule', 'path', 'message']);
 
 /** 노트 칸. null 은 노트가 없는 것이다 */
@@ -65,14 +66,15 @@ const readStop = (raw: unknown): StopNotes | InvalidValue => {
 	}
 	const segment = SegmentIndex.parse(raw.segment);
 	const beat = BeatIndex.parse(raw.beat);
+	const page = 'page' in raw ? DisplayPage.parse(raw.page) : null;
 	const notes = readNote(raw.notes);
 	const beatNotes = readNote(raw.beatNotes);
-	if (segment instanceof InvalidValue || beat instanceof InvalidValue) return new InvalidValue();
+	if (page instanceof InvalidValue || segment instanceof InvalidValue || beat instanceof InvalidValue) return new InvalidValue();
 	if (notes instanceof InvalidValue || beatNotes instanceof InvalidValue) return new InvalidValue();
 	const anchor = 'anchor' in raw ? StopAnchor.parse(raw.anchor) : null;
 	const title = 'title' in raw ? DeckTitle.parse(raw.title) : null;
 	if (anchor instanceof InvalidValue || title instanceof InvalidValue) return new InvalidValue();
-	return new StopNotes(segment, beat, notes, beatNotes, anchor, title);
+	return new StopNotes(segment, beat, notes, beatNotes, anchor, title, page);
 };
 
 const readStops = (wrong: FieldName[], raw: unknown): StopNotes[] => {

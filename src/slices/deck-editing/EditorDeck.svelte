@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { X } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { takeArrival } from './arrival.svelte.ts';
 	import { editorMedia } from './editor-media.svelte.ts';
+	import { editorExport } from './editor-export.svelte.ts';
 	import { editorPins } from './editor-pins.svelte.ts';
 	import { openEditorTab } from './editor-tab.svelte.ts';
 	import type { BoxPick, EditorProps } from './editor.client.ts';
@@ -13,6 +14,7 @@
 	import EditorCanvas from './EditorCanvas.svelte';
 	import SegmentList from './SegmentList.svelte';
 	import SegmentSend from './SegmentSend.svelte';
+	import TemplateInsert from './TemplateInsert.svelte';
 	import SlideImport from './SlideImport.svelte';
 	import Inspector from './Inspector.svelte';
 	import HistoryBar from './HistoryBar.svelte';
@@ -25,6 +27,8 @@
 	import { holdStrayFiles } from './stray-files.client.ts';
 
 	let props: EditorProps = $props();
+	// 첫 슬라이드를 자동으로 고를 때에도 주소가 바뀌므로 열기 전 주소를 기억한다.
+	const requested = untrack(() => props.position?.segment);
 	const { Composer, address, keepDrafts, openEvents } = editorPins();
 	let interactive = $state(false);
 	let scrubbing = $state(false);
@@ -76,9 +80,11 @@
 			boxes: () => spread ? [] : canvas?.pickedBoxes() ?? [],
 			busy: () => spread ? '전체 보기를 닫은 뒤' : canvas?.boxesLocked() ?? '',
 			parked: () => !spread && !!canvas?.boxesParked(),
+			groupBoxes: (how) => canvas?.groupBoxes(how),
 			chooseBoxes: (indexes) => canvas?.chooseBoxes(indexes)
 		},
 		overview: () => spread && grid ? grid : null,
+		fromHere: current => panels?.fromHere(current),
 		insert() {
 			spread = false;
 			panels?.showOutline();
@@ -91,6 +97,10 @@
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
+	const Exporter = editorExport();
+	let exporter = $state<ReturnType<typeof Exporter>>();
+	const exportFile = (restore: () => void, chosen?: readonly string[]) => exporter?.show(actions.current().deck.id, restore, chosen);
+	const toSlide = () => focus(actions.current().segment?.id ?? null);
 	const tool = createElementTool(actions, (index) => canvas?.chooseBoxes([index]));
 	const turns = createPictureTurns(actions, {
 		closed: () => spread ? COVERED : canvas?.closedToPicture() ?? '',
@@ -166,9 +176,9 @@
 		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
-				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pause={session.pause} {rename} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} overview={spread ? overview : null} bind:this={panels}>
+				<EditorPanels {exportFile} {snapshot} {actions} offline={tab.offline} run={tab.run} pause={session.pause} {rename} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} overview={spread ? overview : null} bind:this={panels}>
 					{#snippet outline(stacked)}
-						<SegmentList {stacked} {view} {actions} {expand} move={(request) => mover?.move(request)} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
+						<SegmentList {exportFile} {requested} {stacked} {view} {actions} {expand} move={(request) => mover?.move(request)} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
 					{/snippet}
 					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
@@ -206,8 +216,12 @@
 					<SlideGrid {view} {actions} {stacked} place={gridPlace} move={(request) => mover?.move(request)} open={shrink} close={() => shrink(null)}
 						notice={tab.notice} dismiss={tab.dismiss} bind:this={grid} />
 				{/snippet}
+				<Exporter bind:this={exporter} {openEvents} workspace={view.workspace} />
 				<LinkedMove {actions} bind:this={mover} />
-				<SlideImport {view} {actions} save={snapshot.save} bind:this={importer} toSlide={() => focus(actions.current().segment?.id ?? null)} />
+				{#if props.template}
+					<TemplateInsert {view} {actions} save={snapshot.save} files={session.unsaved} template={props.template} {toSlide} />
+				{/if}
+				<SlideImport {view} {actions} save={snapshot.save} bind:this={importer} {toSlide} />
 				<SegmentSend {view} {actions} save={snapshot.save} requests={pins.requests} bind:this={sender}
 					closed={(moved) => moved ? focus(actions.current().segment?.id ?? null) : list?.returnToMenu()} />
 			</div>

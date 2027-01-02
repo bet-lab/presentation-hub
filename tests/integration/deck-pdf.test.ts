@@ -6,7 +6,8 @@ import { openMediaShelf } from '../../src/slices/media/index.server.ts';
 import { readCheckout } from '../../src/slices/workspaces/index.server.ts';
 import * as processes from '../../src/platform/child-json.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
-import { buildGeneration, createDeckExport, createDeckPdf, type BuiltGenerationJson, type PdfRequestJson, type PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
+import { buildGeneration, createDeckExport, createDeckPrint, type BuiltGenerationJson, type PdfRequestJson, type PdfResultJson } from '../../src/slices/stage-build/index.server.ts';
+import { handoutGrid } from '../../src/slices/deck-catalog/index.server.ts';
 import { deckIdIssue } from '../../src/slices/deck-editing/index.server.ts';
 import { withBakeLock } from '../../src/slices/stage-build/bake-output.server.ts';
 import { expandDeck } from '../../src/slices/timeline/index.ts';
@@ -49,19 +50,24 @@ function pdfs(capture: (signal: AbortSignal) => Promise<PdfResultJson> = async (
 		if (!built.ok) throw new Error('예제를 빌드하지 못했다');
 		return use({ generation: ready ? built : null, lastBuild: null }, contentRoot);
 	};
-	const make = createDeckPdf({
-		hubRoot: HUB, expandDeck, engine: 'chromium',
+	const make = createDeckPrint({
+		hubRoot: HUB, expandDeck, handoutGrid, engine: 'chromium',
 		openDeck: async (o) => {
 			opened.push(o.id);
 			await opening();
 			return openPdfDeck(o, openMediaShelf({ contentRoot: o.contentRoot, hubRoot: HUB }, { readCheckout }));
+		},
+		readCopy: async () => undefined,
+		capturePng: async (o) => {
+			asked.push(o);
+			return { ok: true, png: new Uint8Array([1]) };
 		},
 		capturePdf: (o, signal) => {
 			asked.push(o);
 			return capture(signal);
 		}
 	});
-	const download = createDeckExport({ hubRoot: HUB, deckIdIssue, pdf: make, live: read, workspace: () => read });
+	const download = createDeckExport({ hubRoot: HUB, deckIdIssue, print: make, live: read, workspace: () => read });
 	const pdf = (id = 'demo', pages: 'slide' | 'stop' = 'slide', signal?: AbortSignal) => download(ask({ format: 'pdf', pages }, { signal }), id);
 	return { make, download, pdf, read, asked, opened };
 }
@@ -118,7 +124,7 @@ it('실험의 PDF 는 실험에서 덱을 읽는다. 찍는 동안에는 라이�
 	const bake = vi.spyOn(processes, 'runJsonChild');
 	const { make, read, asked } = pdfs(() => release.promise);
 	const download = createDeckExport({
-		hubRoot: HUB, deckIdIssue, pdf: make, live: unread,
+		hubRoot: HUB, deckIdIssue, print: make, live: unread,
 		workspace: (name) => {
 			expect(name).toBe('lab');
 			return read;
@@ -139,10 +145,13 @@ it('실험의 PDF 는 실험에서 덱을 읽는다. 찍는 동안에는 라이�
 
 it('형식과 그 형식의 선택을 JSON 으로 적지 않은 요청과, 라이브의 HTML·ZIP 은 만들지 않는다', async () => {
 	const { make, read, asked } = pdfs();
-	const download = createDeckExport({ hubRoot: HUB, deckIdIssue, pdf: make, live: read, workspace: () => unread });
+	const download = createDeckExport({ hubRoot: HUB, deckIdIssue, print: make, live: read, workspace: () => unread });
 	expect((await download(ask({ format: 'pdf', pages: 'slide' }), 'demo')).status).toBe(200);
 	for (const body of [
 		'', '{', null, {}, { format: 'pdf' }, { format: 'pdf', pages: 'beat' }, { format: 'pdf', pages: 'slide', engine: 'webkit' }, { format: 'pdf', pages: 'slide', notes: true },
+		{ format: 'pdf', pages: { paper: 'A4', perPage: 5, ruled: true } },
+		{ format: 'pdf', pages: { paper: 'A3', perPage: 4, ruled: true } },
+		{ format: 'pdf', pages: { paper: 'Letter', perPage: 3, ruled: true }, notes: true },
 		{ format: 'html' }, { format: 'docx', notes: true }
 	]) {
 		for (const workspace of [undefined, 'lab']) expect((await download(ask(body), 'demo', workspace)).status, JSON.stringify(body)).toBe(400);
@@ -216,7 +225,7 @@ it('덱을 여는 중에 끊은 PDF 는 다 연 뒤에 자리를 비우고 찍�
 	const { make, read, opened, asked } = pdfs(undefined, true, undefined, () => opening.promise);
 	const signals: AbortSignal[] = [];
 	const download = createDeckExport({
-		hubRoot: HUB, deckIdIssue, pdf: make, live: read,
+		hubRoot: HUB, deckIdIssue, print: make, live: read,
 		workspace: (_, signal) => {
 			signals.push(signal);
 			return read;
@@ -238,7 +247,7 @@ it('덱을 여는 중에 끊은 PDF 는 다 연 뒤에 자리를 비우고 찍�
 it('없는 덱과 아직 빌드하지 못한 허브에서는 찍지 않는다', async () => {
 	const { make, read, pdf, asked } = pdfs();
 	expect((await pdf('missing')).status).toBe(404);
-	for (const id of ['', '..', '../demo', 'demo/deck.json', 'DEMO', '__proto__']) expect((await make(id, 'slide', new AbortController().signal, read)).status, id).toBe(404);
+	for (const id of ['', '..', '../demo', 'demo/deck.json', 'DEMO', '__proto__']) expect((await make(id, { format: 'pdf', pages: 'slide' }, new AbortController().signal, read)).status, id).toBe(404);
 	const cold = pdfs(undefined, false);
 	expect((await cold.pdf()).status).toBe(503);
 	expect([...asked, ...cold.asked]).toEqual([]);
@@ -246,13 +255,15 @@ it('없는 덱과 아직 빌드하지 못한 허브에서는 찍지 않는다', 
 
 it('한 번에 하나만 찍는다. 찍는 동안 온 요청은 429이고, 끝나거나 실패한 뒤에는 다시 찍는다', async () => {
 	const waiting: PromiseWithResolvers<PdfResultJson>[] = [];
-	const { pdf, asked } = pdfs(() => {
+	const { pdf, asked, download } = pdfs(() => {
 		const next = Promise.withResolvers<PdfResultJson>();
 		waiting.push(next);
 		return next.promise;
 	});
 	const first = pdf();
 	expect((await pdf('pages')).status).toBe(429);
+	const slide = ask({ format: 'png', segment: 'a', beat: 0, generation: '0'.repeat(16), source: { copy: '0'.repeat(64) } });
+	expect((await download(slide, 'pages', 'draft')).status).toBe(429);
 	await expect.poll(() => waiting.length).toBe(1);
 	waiting[0]?.reject(new Error('브라우저를 띄우지 못했다: /비밀/경로'));
 	const failed = await first;
@@ -335,4 +346,143 @@ it('제외 뒤에 있는 누락 장면과 촬영 실패도 파일 번호로 알�
 	const answer = await download(ask({ format: 'pdf', pages: 'slide', missing: [] }), id);
 	expect.soft(await answer.json()).toEqual({ missing: [{ number: 2, segment: 'b', scene: 'missing-card' }] });
 	expect(await (await pdf(id)).text()).toContain('2번 슬라이드');
+});
+
+it('PNG는 제외 뒤의 자리 하나만 찍고 파일에는 원래 번호를 쓴다. 다른 판과 범위 밖 장면은 거절한다', async () => {
+	if (!built.ok) throw new Error('예제를 빌드하지 못했다');
+	const id = 'picture';
+	const title = { id: 'a', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '처음' }, beats: [] };
+	await putDeck(contentRoot, id, deckJson({ id, title: '번호', segments: [
+		{ ...title, skip: true }, { ...title, id: 'b', beats: [{ at: 0.5 }, { at: 1 }] }, { ...title, id: 'c' }
+	] }));
+	const { tag } = await openPdfDeck({ contentRoot, id, scenes: { scenes: [] } }, openMediaShelf({ contentRoot, hubRoot: HUB }, { readCheckout }));
+	const { download, asked } = pdfs();
+	const wanted = { format: 'png', generation: built.manifest.id, source: { tag }, segment: 'b', beat: 1 };
+	for (const change of [
+		{ segment: 'a' }, { beat: 3 }, { generation: '0'.repeat(16) }, { source: { tag: '"' + '0'.repeat(64) + '"' } }, { source: { copy: '0'.repeat(64) } }
+	]) {
+		const response = await download(ask({ ...wanted, ...change }), id);
+		expect(response.status).toBe(409);
+		expect(response.headers.has('content-disposition')).toBe(false);
+	}
+	for (const change of [{ beat: -1 }, { source: {} }, { source: { tag, copy: '0'.repeat(64) } }, { scale: 3 }]) {
+		expect((await download(ask({ ...wanted, ...change }), id)).status).toBe(400);
+	}
+	expect(asked).toHaveLength(0);
+	const answer = await download(ask(wanted), id);
+	expect(answer.headers.get('content-disposition')).toBe('attachment; filename="picture-2-2.png"');
+	expect(asked.map(({ path }) => path)).toEqual([{ stops: 4, indices: [1] }]);
+});
+
+it('발표 구성과 제외 뒤의 표시 번호를 유지하고 고른 구간의 자리만 찍는다', async () => {
+	const { download, asked, pdf } = pdfs();
+	const id = 'range';
+	const segments = ['a', 'b', 'c', 'd'].map((key) => ({
+		id: key, scene: 'title', sceneVersion: 1, seed: 1, props: { title: key },
+		beats: key === 'c' ? [{ at: 0.5 }, { at: 1 }] : [], ...(key === 'b' && { skip: true })
+	}));
+	const deck = { ...JSON.parse(deckJson({ id, title: '차례', segments })), firstPage: 11, runs: [{ id: 'short', name: '요약', segments: ['d', 'b', 'c'] }] };
+	await putDeck(contentRoot, id, JSON.stringify(deck));
+	const preview = await download(new Request('http://hub/decks/range/export?run=short'), id, 'lab');
+	expect(preview.status).toBe(200);
+	const { tag, generation, slides } = await preview.json();
+	expect(slides).toEqual([{ id: 'd', number: 11, title: 'd', stops: 1 }, { id: 'c', number: 12, title: 'c', stops: 3 }]);
+	const get = (ids: string[], pages = 'slide') => download(ask({ format: 'pdf', pages, range: { run: 'short', tag, generation, ids } }), id, 'lab');
+	expect((await get([])).status).toBe(400);
+	expect((await get(['b'])).status).toBe(409);
+	expect((await get(['c'])).status).toBe(200);
+	expect((await get(['c', 'c'], 'stop')).status).toBe(200);
+	expect((await get(['c', 'd'])).status).toBe(200);
+	expect((await pdf(id)).status).toBe(200);
+	for (const changed of [
+		{ ...deck, segments: segments.slice(1) },
+		{ ...deck, runs: [{ id: 'short', name: '요약', segments: ['c', 'd'] }] },
+		{ ...deck, segments: segments.map(row => row.id === 'd' ? { ...row, skip: true } : row) }
+	]) {
+		await putDeck(contentRoot, id, JSON.stringify(changed));
+		expect((await get(['c'])).status).toBe(409);
+	}
+	await putDeck(contentRoot, id, JSON.stringify({ ...deck, firstPage: undefined }));
+	const reordered = await download(new Request('http://hub/decks/range/export?run=short'), id);
+	expect((await reordered.json()).slides).toMatchObject([{ id: 'd', number: 1 }, { id: 'c', number: 2 }]);
+	expect(asked.map(({ path }) => path)).toEqual([
+		{ stops: 4, indices: [3] }, { stops: 4, indices: [1, 2, 3] }, { stops: 4, indices: [0, 3] }, { stops: 5, indices: [0, 3, 4] }
+	]);
+});
+
+it('발표 주소에 다 담기지 않는 긴 구성에서도 PDF는 전체 순서를 쓰고 PNG는 원래 순서를 쓴다', async () => {
+	if (!built.ok) throw new Error('예제를 빌드하지 못했다');
+	const { download, asked } = pdfs();
+	const id = 'many';
+	const segments = Array.from({ length: 200 }, (_, index) => ({
+		id: 'section-' + 'a'.repeat(35) + index, scene: 'title', sceneVersion: 1, seed: 1, props: { title: '시작' }, beats: []
+	}));
+	const order = segments.map(row => row.id).reverse();
+	const deck = { ...JSON.parse(deckJson({ id, title: '긴 구성', segments })), runs: [{ id: 'long', name: '역순', segments: order }] };
+	await putDeck(contentRoot, id, JSON.stringify(deck));
+	const preview = await download(new Request('http://hub/decks/many/export?run=long'), id);
+	expect(preview.status).toBe(200);
+	const { tag, generation, slides } = await preview.json();
+	expect(slides).toHaveLength(order.length);
+	expect(slides[0].id).toBe(order[0]);
+	const range = { tag, generation, run: 'long', ids: [order[0]] };
+	expect((await download(ask({ format: 'pdf', pages: 'slide', range }), id)).status).toBe(200);
+	expect((await download(ask({ format: 'png', generation, source: { tag }, segment: order[0], beat: 0 }), id)).status).toBe(200);
+	expect(asked.map(row => row.path?.indices)).toEqual([[0], [199]]);
+});
+
+it('발표 구성으로 굽는 파일은 같은 판에서만 만들고 라이브와 실험 모두 범위 밖 장을 빼고 굽는다', async () => {
+	const { download } = pdfs();
+	const id = 'picked';
+	const segments = ['left', 'right'].map(key => ({
+		id: key, scene: 'title', sceneVersion: 1, seed: 1, props: { title: 'TITLE-' + key }, notes: 'NOTE-' + key, beats: []
+	}));
+	const deck = { ...JSON.parse(deckJson({ id, title: '한 장', segments })), runs: [{ id: 'one', name: '오른쪽', segments: ['right'] }] };
+	await putDeck(contentRoot, id, JSON.stringify(deck));
+	const preview = await download(new Request('http://hub/decks/picked/export?run=one'), id);
+	const { tag, generation } = await preview.json();
+	const selection = { tag, generation, run: 'one' };
+	for (const format of ['html', 'zip']) {
+		const bake = (choice: typeof selection, workspace?: string) => download(ask({ format, notes: false, selection: choice }), id, workspace);
+		expect((await bake({ ...selection, run: '' })).status).toBe(400);
+		expect((await bake({ ...selection, generation: '0'.repeat(16) })).status).toBe(409);
+		const response = await bake(selection, format === 'html' ? undefined : 'lab');
+		expect(response.status).toBe(200);
+		const bytes = new Uint8Array(await response.arrayBuffer());
+		const html = new TextDecoder().decode(format === 'zip' ? unzipSync(bytes)['index.html'] : bytes);
+		expect([html.includes('TITLE-right'), html.includes('TITLE-left'), html.includes('NOTE-right')]).toEqual([true, false, false]);
+	}
+	await putDeck(contentRoot, id, JSON.stringify({ ...deck, runs: undefined }));
+	for (const format of ['html', 'zip', 'pdf']) {
+		const options = format === 'pdf' ? { pages: 'slide' } : { notes: true };
+		expect((await download(ask({ format, ...options, selection }), id)).status).toBe(409);
+	}
+}, 180_000);
+
+it('대본만 고른 장의 노트를 받고 촬영할 플레이어와 미리보기에는 노트가 없다', async () => {
+	const id = 'speaking';
+	const segments = ['a', 'b', 'c'].map(id => ({
+		id, scene: 'title', sceneVersion: 1, seed: 1, props: { title: id }, beats: [{ at: 1, notes: 'BEAT-' + id }],
+		notes: 'PRIVATE-' + id, ...(id === 'b' && { skip: true })
+	}));
+	await putDeck(contentRoot, id, deckJson({ id, title: '발표', segments }));
+	const { download, asked, pdf } = pdfs();
+	const preview = await download(new Request('http://hub/decks/speaking/export'), id);
+	const raw = await preview.text();
+	expect(raw).not.toMatch(/PRIVATE-|BEAT-/);
+	const { tag, generation } = JSON.parse(raw);
+	const pages = { mode: 'script', paper: 'A4', notes: 'all' };
+	const range = { run: '', tag, generation, ids: ['c'] };
+	for (const bad of [{ ...pages, notes: undefined }, { ...pages, mode: undefined }, { ...pages, perPage: 2 }, 'script']) {
+		expect((await download(ask({ format: 'pdf', pages: bad }), id)).status).toBe(400);
+	}
+	const answer = await download(ask({ format: 'pdf', pages, range }), id);
+	expect(answer.status).toBe(200);
+	expect(answer.headers.get('content-disposition')).toContain('speaking-script.pdf');
+	expect(asked[0].path?.indices).toEqual([3]);
+	expect(JSON.stringify(asked[0])).toContain('PRIVATE-c');
+	expect(JSON.stringify(asked[0])).not.toMatch(/PRIVATE-[ab]|BEAT-[ab]/);
+	for (const mode of ['slide', 'stop'] as const) expect((await pdf(id, mode)).status).toBe(200);
+	for (const request of asked) expect(request.document).not.toMatch(/PRIVATE-|BEAT-/);
+	expect(JSON.stringify(asked.slice(1))).not.toMatch(/PRIVATE-|BEAT-/);
 });

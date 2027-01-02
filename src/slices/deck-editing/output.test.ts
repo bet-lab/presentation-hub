@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import { mergeDecks } from './deck-merge.client.ts';
 import type { DeckJson, SegmentJson } from './format.wire.ts';
 import { ALL_SKIPPED, forOutput, outputDeck, previewDeckFor } from './output.client.ts';
+import { pdfOutline } from './slide-list.client.ts';
 import { deckReferences } from './segment-reference.client.ts';
 
 const segment = (id: string): SegmentJson => ({ id, scene: 'title', sceneVersion: 1, seed: 1, props: { title: id }, beats: [] });
@@ -60,4 +61,57 @@ it('제외 때문에 첫 장이 된 모핑만 풀고 제외한 장의 한 장 �
 	expect.soft(outputDeck(deck).segments[0].enter).toBeUndefined();
 	expect(previewDeckFor(deck, 'b')).toMatchObject({ pageFrame: true, segments: [{ skip: true }] });
 	expect(outputDeck({ ...deck, segments: [morph, abc.segments[1]] }).segments[0].enter).toEqual(morph.enter);
+});
+
+it('구성 순서로 원본의 번호와 멈춤점을 옮기고 지운 장과 제외한 장은 건너뛴다', () => {
+	const deck = { ...abc, runs: [{ id: 'r', name: '요약', segments: ['c', 'gone', 'b', 'a'] }] };
+	expect(forOutput({ ok: true, deck, warnings: [] }, 'r')).toMatchObject({
+		ok: true, sourceIndices: [2, 0], sourceStops: [4, 0], deck: { segments: [segment('c'), segment('a')] }
+	});
+	expect(outputDeck(deck, 'gone').segments).toEqual([]);
+	expect(outputDeck(deck).segments.map(row => row.id)).toEqual(['a', 'c']);
+	const restored = structuredClone(deck);
+	delete restored.segments[1].skip;
+	expect(forOutput({ ok: true, deck: restored, warnings: [] }, 'r')).toMatchObject({ sourceStops: [4, 1, 2, 3, 0] });
+});
+
+it('앞 장이 바뀐 이어 가기는 새로 시작하고 그 뒤에 붙은 원래 짝만 이어 간다', () => {
+	const deck = { ...abc, segments: ['a', 'b', 'c'].map(id => ({ ...segment(id), part: 'p', enter: { kind: 'continue' } })),
+		runs: [{ id: 'r', name: '상세', segments: ['b', 'c', 'a'] }] };
+	const [b, c, a] = outputDeck(deck, 'r').segments;
+	expect(b.enter).toBeUndefined();
+	expect(c.enter?.kind).toBe('continue');
+	expect(c.part).toBe(b.part);
+	expect(a.part).not.toBe(c.part);
+	expect(a.enter).toBeUndefined();
+});
+
+it('제외가 없어도 출력 덱과 그림 입력에는 구성 이름과 순서가 없다', () => {
+	const full = { ...abc, segments: [segment('a'), segment('b')] };
+	const deck = { ...full, runs: [{ id: 'r', name: '협상 전용', segments: ['b'] }] };
+	expect(outputDeck(deck)).toEqual(full);
+	expect(forOutput({ ok: true, deck, warnings: [] })).toEqual({ ok: true, deck: full, warnings: [] });
+});
+
+it('제외한 장이 없어도 삭제된 대상은 발표 사본에서만 지운다', () => {
+	const source = { ...segment('a'), links: [{ at: '/title', to: { segment: 'gone' } }] };
+	expect(outputDeck({ ...abc, segments: [source] }).segments[0].links).toEqual([{ at: '/title' }]);
+	expect(source.links[0].to.segment).toBe('gone');
+});
+
+it('원본 순서인 덱은 링크 때문에 발표 구성의 멈춤점 대응표를 만들지 않는다', () => {
+	const source = { ...segment('a'), links: [{ at: '/title', to: { segment: 'b' } }] };
+	const deck = { ...abc, segments: [segment('b'), source] };
+	expect(outputDeck(deck)).toBe(deck);
+	expect(forOutput({ ok: true, deck: { ...deck, segments: [source] }, warnings: [] })).not.toHaveProperty('sourceStops');
+});
+
+it('내보내기 요약은 그 구성에서 제외한 장만 세고 삭제한 장과 다른 구성의 장은 빼고 센다', () => {
+	const original = { ok: true as const, warnings: [], deck: {
+		...abc, segments: [...abc.segments, { ...segment('d'), skip: true as const }],
+		runs: [{ id: 'short', name: '요약', segments: ['c', 'b', 'gone', 'a'] }]
+	} };
+	const outline = (run?: string) => pdfOutline(original, forOutput(original, run), { scenes: [] }, run);
+	expect(outline().excluded).toBe(2);
+	expect(outline('short')).toMatchObject({ excluded: 1, slides: [{ id: 'c' }, { id: 'a' }] });
 });

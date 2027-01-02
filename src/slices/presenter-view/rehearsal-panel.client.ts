@@ -27,11 +27,11 @@ function goalFields(doc: Document, points: RehearsalPoint[]) {
 	box.append(element(doc, 'p', 'ph-rehearsal-help', '슬라이드마다 첫 진행의 목표를 초 단위로 적으세요. 비워 두면 비교에서 뺍니다.'));
 	const grid = element(doc, 'div', 'ph-rehearsal-goals');
 	const fields = new Map<string, HTMLInputElement>();
-	for (const { segment, segmentId, beat } of points) {
+	for (const { segment, segmentId, beat, page } of points) {
 		if (beat !== 0) continue;
-		const label = element(doc, 'label', '', String(segment + 1));
+		const label = element(doc, 'label', '', String(page ?? segment + 1));
 		const input = element(doc, 'input', '');
-		input.setAttribute('aria-label', `슬라이드 ${segment + 1} 목표 시간(초)`);
+		input.setAttribute('aria-label', `슬라이드 ${page ?? segment + 1} 목표 시간(초)`);
 		input.inputMode = 'numeric';
 		input.autocomplete = 'off';
 		input.pattern = '[1-9][0-9]{0,5}';
@@ -76,7 +76,7 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	const doc = o.timer.ownerDocument;
 	const win = doc.defaultView;
 	const points = deck.stops.flatMap((stop, at) => stop.anchor ? [{
-		at, segment: stop.segment.value, beat: stop.beat.value, segmentId: stop.anchor.id, progress: stop.anchor.progress
+		at, segment: stop.segment.value, ...(stop.page && { page: stop.page.value }), beat: stop.beat.value, segmentId: stop.anchor.id, progress: stop.anchor.progress
 	}] : []);
 	if (!win || points.length !== deck.stops.length) return null;
 	const time = openRehearsalTime(win, book.scope, points, o.now);
@@ -133,6 +133,7 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	let blocked = false;
 	let waiting: { until: number; first: number } | null = null;
 	let problem = '';
+	let looping = false;
 	let stored = '';
 	let byPointer = false;
 	let lastLabel = '';
@@ -175,10 +176,10 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 		if (!panel.open || !home.isConnected) return;
 		put(reading, run ? text : '새 회차');
 		start.hidden = goals.box.hidden = help.hidden = !!run;
-		start.disabled = !point;
+		start.disabled = !point || looping;
 		pause.hidden = finish.hidden = retry.hidden = !run;
 		put(pause, run?.paused ? '계속' : '일시정지');
-		put(issue, !point ? '발표 화면과 연결해 지금 장면을 확인하세요.' : problem || stored);
+		put(issue, looping ? '연습하려면 ‘자동 반복 끝내기’ 단추를 누르세요.' : !point ? '발표 화면과 연결해 지금 장면을 확인하세요.' : problem || stored);
 		if (!run) return;
 		put(here, point ? '지금 · ' + sceneName(point) : '지금 장면');
 		const chosen = target();
@@ -243,7 +244,7 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	});
 	start.addEventListener('click', () => {
 		const values = goals.read();
-		if (!point || !values || !time.start(values)) return;
+		if (looping || !point || !values || !time.start(values)) return;
 		win.addEventListener('beforeunload', warn);
 		goals.box.open = false;
 		choose.value = '';
@@ -301,7 +302,8 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 	return {
 		draw,
 		status: time.status,
-		receive(place: ReturnType<typeof markTarget>, covered: boolean, loading: boolean, rejected: boolean) {
+		receive(place: ReturnType<typeof markTarget>, covered: boolean, loading: boolean, rejected: boolean, repeats: boolean) {
+			looping = repeats;
 			expire();
 			point = place?.target ?? null;
 			blocked = covered || loading;

@@ -8,7 +8,7 @@
 // 않고, presenter-view 는 발표자 보기 문서가 아니면 아무것도 그리지 않는다). 발표자 보기는 presenter-link 의 발표자 보기 쪽을 포트로
 // 받아 발표 화면과 잇는다.
 import { overflowsInPage, stageGaps } from '../../slices/scene-check/index.ts';
-import { offCenter, tooClose } from '../../slices/stage-build/index.ts';
+import { offCenter, rememberPresentation, tooClose } from '../../slices/stage-build/index.ts';
 import { startPresenterView } from '../../slices/presenter-view/index.ts';
 import { hubMediaResolver, ownTouchDrags, requestPins, startPlayer } from '../../slices/stage/index.ts';
 import { linkStage, playback, presenterOptions } from './runtime.ts';
@@ -17,4 +17,5 @@ ownTouchDrags(document);
 const player = startPlayer(document.body, window, { ...playback, checks: { overflowsInPage, stageGaps, offCenter, tooClose }, media: hubMediaResolver() });
 const link = linkStage(player.linkSource, player.presenter, player.input);
 player.start(link.initialAt, link.publish, link.openPresenter, link.initialElapsedMs, link.relay);
+rememberPresentation(player.presenter);
 startPresenterView(document.body, window, { ...presenterOptions, requestPins });

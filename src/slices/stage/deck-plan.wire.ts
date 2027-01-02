@@ -45,7 +45,7 @@ import {
 
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -117,7 +117,7 @@ const has = <T extends Json>(raw: Json | undefined, is: (raw: Json) => raw is T)
 function isField(raw: Json): raw is FieldJson {
 	if (!isRecord(raw) || !orNull(isText)(raw.description)) return false;
 	const label = has(raw.label, isText);
-	if (raw.kind === 'text') return label;
+	if (raw.kind === 'text') return label && (raw.emphasis === undefined || raw.emphasis === true);
 	if (raw.kind === 'media') return label && typeof raw.pixels === 'boolean';
 	if (raw.kind === 'list') return has(raw.item, isField);
 	if (raw.kind === 'beat' || raw.kind === 'boolean') return label && raw.label !== '' && Object.keys(raw).length === 3;
@@ -226,7 +226,7 @@ export type ExpandedDeckJson = {
 		readonly progress: number;
 		readonly at: number;
 		/** 그 구간의 쪽 틀: 쪽 번호(1부터)와 출처 줄(없으면 null). 쪽 틀을 그리지 않는 자리는 null 이다 */
-		readonly pageFrame: { readonly page: number | null; readonly source: string | null } | null;
+		readonly pageFrame: { readonly page: number | null; readonly source: string | null; readonly footer?: string } | null;
 	}[];
 };
 
@@ -234,9 +234,11 @@ export type ExpandedDeckJson = {
 function readPageFrame(raw: unknown): PageFrame | NoPageFrame | InvalidValue {
 	if (raw === null) return new NoPageFrame();
 	if (typeof raw !== 'object' || !('page' in raw) || !('source' in raw)) return new InvalidValue();
-	const page = raw.page === null && raw.source !== null ? null : PageNumber.parse(raw.page);
+	const page = raw.page === null && (raw.source !== null || 'footer' in raw) ? null : PageNumber.parse(raw.page);
 	const source = raw.source === null ? new NoSourceLine() : SourceText.parse(raw.source);
-	return page instanceof InvalidValue || source instanceof InvalidValue ? new InvalidValue() : new PageFrame(page, source);
+	const footer = 'footer' in raw ? SourceText.parse(raw.footer) : null;
+	return page instanceof InvalidValue || source instanceof InvalidValue || footer instanceof InvalidValue
+		? new InvalidValue() : new PageFrame(page, source, footer);
 }
 
 /** 선언이 맞지 않으면 빈 목록이다. 선두나 모핑 이외의 전환에는 후보가 있을 수 없다 */

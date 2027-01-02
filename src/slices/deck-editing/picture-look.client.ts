@@ -44,8 +44,8 @@ function drawnIn(segment: SegmentJson): string {
 }
 
 /** 내용의 이름. 덱의 테마나 노트, 장면을 묶은 커밋이 달라도 글과 그림, 맞춤이 같으면 같다. 여러 덱에 있는 같은 슬라이드를 하나로 묶는 데 쓴다 */
-export const contentName = ({ scene, props, range, adjust }: SegmentJson): string =>
-	print([scene.replace(/@.*$/, ''), props, range ?? null, adjust ?? null]);
+export const contentName = ({ scene, props, range, adjust, marks }: SegmentJson): string =>
+	print([scene.replace(/@.*$/, ''), props, range ?? null, adjust ?? null, ...(marks?.length ? [marks] : [])]);
 
 /** 노트와 멈춤 지점, 쓰지 않는 버전까지 든 온 구간의 이름. 본 뒤로 무엇이든 바뀌었으면 다르다 */
 export const wholeName = (segment: SegmentJson): string => print(segment);
@@ -65,7 +65,9 @@ export function lookName({ deck, generation }: Pictured, { segment, index }: Pla
 	const start = before.findLastIndex((row) => row.skip) + 1;
 	return print([
 		generation.id, deck.theme, deck.canvas, deck.type ?? null, page ? deck.segments.slice(0, index).filter((row) => !row.skip).length : null,
+		...(page && (deck.firstPage || deck.footer) ? [deck.firstPage ?? 1, deck.footer ?? null] : []),
 		...(skipped && numbered(deck, segment) && segment.source ? ['source'] : []),
+		...(skipped && numbered(deck, segment) && deck.footer ? [deck.footer] : []),
 		// 영어 덱의 문서만 lang이 다르다. 나머지는 적지 않아 받아 둔 그림을 그대로 쓴다.
 		...(deck.language === 'en' ? ['en'] : []),
 		before.slice(start).map(({ scene, beats }) => [scene, beats.map(({ dur }) => dur ?? null)]), drawnIn(segment)

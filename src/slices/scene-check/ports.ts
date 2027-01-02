@@ -6,7 +6,7 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -47,7 +47,7 @@ export type StopJson = {
 	dur: number;
 	ease: string;
 	autoAfter: number | null;
-	pageFrame: { page: number | null; source: string | null } | null;
+	pageFrame: { page: number | null; source: string | null; footer?: string } | null;
 };
 
 /** 구간의 계획 */
@@ -67,6 +67,7 @@ export type SegmentPlanJson = {
 
 /** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */
 export type TimelineJson = {
+	firstPage?: number;
 	canvas: { w: 1280; h: 720 | 800 };
 	theme: string;
 	segments: SegmentPlanJson[];

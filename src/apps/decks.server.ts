@@ -17,7 +17,10 @@ export const openInspectionDeck = async (o: Folder & { id: string }) =>
 	catalog.openDeck(reader(o.scenes, forInspection), o.contentRoot, o.id);
 /** 그리거나 밖으로 내보내는 덱. text를 주면 덱 파일 대신 그 글을 연다 */
 export const openDeck = async (o: Folder & { id: string; text?: string }) => catalog.openDeck(reader(o.scenes), o.contentRoot, o.id, o.text);
-export const openDeckSource = async (o: Folder & { id: string; text?: string }) => catalog.openDeckSource(reader(o.scenes), o.contentRoot, o.id, o.text);
+export const openOriginalSource = async (o: Folder & { id: string; text?: string }) =>
+	catalog.openDeckSource(reader(o.scenes, opened => opened), o.contentRoot, o.id, o.text);
+export const openDeckSource = async (o: Folder & { id: string; text?: string; address?: { run?: string } }) =>
+	catalog.openDeckSource(reader(o.scenes, opened => forOutput(opened, o.address?.run)), o.contentRoot, o.id, o.text);
 /** 검사하고 그려 볼 덱. 쓰지 않는 버전에서 찾은 잘못도 알리지만 그 버전의 내용은 없다 */
 export const openDeckToCheck = async (o: Folder & { id: string }) => forOutput(openedToCheck(await openDeckWithTakes(o)));
 export const listDecks = async (o: Folder) => catalog.listDecks(reader(o.scenes), o);
@@ -26,7 +29,7 @@ export const listDecksToCheck = async (o: Folder) => catalog.listDecks(readerWit
 /** 사람이 보는 목록이다. 쓰기 검사처럼 덱만 보는 곳은 고친 때를 찾지 않는 listDecks를 쓴다. checkout 은 내용 폴더가 사본일 때 이력을 읽을 곳이다. */
 export const listDecksForScreen = async (o: Folder & { checkout?: string }) => catalog.withEditTimes(o.contentRoot,
 	await catalog.listDecks(reader(o.scenes, forInspection), o,
-		(deck) => olderScenes(deck, o.scenes), outputDeck), o.checkout);
+		(deck) => olderScenes(deck, o.scenes, deck.firstPage), outputDeck), o.checkout);
 /** 모든 덱의 슬라이드. generation 은 scenes 를 읽은 세대이고, 화면은 그 세대의 그림을 청한다 */
 export const listSlides = async (o: Folder & { generation: string | undefined; checkout?: string }) => {
 	const decks = await catalog.openDecks(readerWithTakes(o.scenes), o.contentRoot);

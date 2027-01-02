@@ -180,9 +180,10 @@ describe('발표자 보기 화면', () => {
 		v.changed(false);
 		expect(v.link()).toBe('stale');
 		expect(v.text('.ph-presenter-status')).toBe('이 버전의 화면을 불러올 수 없습니다. 두 창을 다시 열어 주세요.');
-		// 전체 보기와 노트의 단추는 발표 화면에 보내는 명령이 아니다
-		const commands = [...v.root.querySelectorAll('button')].filter((b) => b !== v.all && !b.hidden && b.closest('.ph-presenter-notes') === null);
+		// 전체 보기와 노트, 단축키의 단추는 발표 화면에 보내는 명령이 아니다
+		const commands = [...v.root.querySelectorAll('button')].filter((b) => b !== v.all && !b.hidden && b.closest('.ph-presenter-notes, .ph-shortcuts, .ph-key-panel') === null);
 		expect(commands.every((b) => b.disabled)).toBe(true);
+		expect(v.q<HTMLButtonElement>('.ph-shortcuts').disabled).toBe(false);
 		v.key('ArrowRight');
 		v.next.click();
 		v.q<HTMLButtonElement>('.ph-presenter-reset').click();
@@ -286,4 +287,33 @@ describe('경과 시간의 글', () => {
 			'00:00'
 		]);
 	});
+});
+
+it('반복 중 마지막 장면의 다음은 첫 장면이고 그 자리에서 종료하면 다음이 사라진다', () => {
+	const v = open();
+	v.state({ at: 5, looping: true });
+	expect(v.next.disabled).toBe(false);
+	expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('슬라이드 1 · 1\u00a0/\u00a03');
+	v.state({ at: 5 });
+	expect(v.next.disabled).toBe(true);
+	expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('');
+});
+
+it('반복 시간을 보낸 화면에만 단추와 키로 멈춤·이어서 재생·끝내기를 보낸다', () => {
+	const v = open();
+	v.state({ looping: true });
+	v.key('KeyX');
+	expect(v.root.querySelector('.ph-loop-end')).toBeNull();
+	v.state({ looping: true, loopSeconds: 5 });
+	const pause = v.q<HTMLButtonElement>('.ph-loop-toggle');
+	expect(pause.dataset.tip).toBe('자동 반복 일시정지 (K)');
+	pause.click();
+	v.state({ looping: true, loopSeconds: 5, loopPaused: true });
+	expect(pause.dataset.tip).toBe('자동 반복 이어 하기 (K)');
+	v.key('KeyK');
+	v.key('KeyX');
+	v.state();
+	expect(v.root.querySelector('.ph-loop-toggle')).toBeNull();
+	v.key('KeyK');
+	expect(v.sent).toEqual([['pauseLoop', undefined], ['resumeLoop', undefined], ['endLoop', undefined]]);
 });

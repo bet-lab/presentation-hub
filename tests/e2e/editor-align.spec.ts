@@ -5,7 +5,7 @@ import { button, select, stage, test } from '../helpers/editor-controls.ts';
 test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 10_000 });
 test.setTimeout(180_000);
 
-const base = { rotation: 0, appear: 0 };
+const base = { rotation: 0, group: 0, appear: 0 };
 const words = { ...base, kind: 'text', x: 60, y: 40, width: 500, height: 60, text: '규칙', color: '--color-text-primary', font: '--font-sans' };
 /** 크기가 저마다 다르다 */
 let photos = [[60, 200, 320, 180], [520, 260, 200, 260], [900, 230, 240, 120]].map(([x, y, width, height]) => ({ ...base, kind: 'image', x, y, width, height, src: '', alt: '', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 }));
@@ -22,7 +22,7 @@ test.beforeEach(async ({ page, controls }) => {
 		const row = deck.segments.find(({ id }) => id === 'rule-30');
 		if (!row) throw new Error('그림이 든 슬라이드가 없다');
 		photos = photos.map((photo) => ({ ...photo, src: String(row.props.image) }));
-		const free = (id: string, boxes: object[]) => ({ id, scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [] });
+		const free = (id: string, boxes: object[]) => ({ id, scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [] });
 		deck.segments = [free('one', [words, ...photos]), free('turned', turned), free('tight', tight), free('two', []), row, free('apart', apart), free('apart-turned', apartTurned)];
 	});
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });
@@ -457,6 +457,10 @@ test.describe('손가락으로 쓰는 화면', () => {
 			await page.setViewportSize({ width, height: 844 });
 			await expect(button(page, '정렬')).toBeEnabled();
 			const rows = await tools(page).getByRole('button').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+			expect(new Set(rows.map(row => row.top)).size).toBe(1);
+			const status = tools(page).getByRole('status');
+			await expect(status).toHaveText('3개 선택');
+			expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 			await button(page, '정렬').tap();
 			const menu = page.getByRole('menu');
 			await expect(menu).toBeVisible();
@@ -475,4 +479,23 @@ test.describe('손가락으로 쓰는 화면', () => {
 		await page.getByRole('menuitem', { name: '위쪽 맞춤' }).tap();
 		await expect.poll(async () => (await seen(page)).slice(1).map(({ top }) => top)).toEqual([200, 200, 200]);
 	});
+});
+
+test('무대와 자유 배치 도구는 이름표가 있는 아이콘이며 무대에서 슬라이드 주소를 복사한다', async ({ page }) => {
+	const head = page.locator('[data-editor-stage] .stage-title');
+	for (const [row, names] of [
+		[page.locator('[data-editor-bar]'), ['이력', '최종본', '내보내기', '넓게 보기']],
+		[head, ['가리켜 적기', '영역 선택', '요청 남기기', '직접 조작', '에이전트용 주소 복사']],
+		[tools(page), ['격자 맞춤', '뒤로 보내기', '앞으로 가져오기', '여러 개 고르기', '정렬', '묶기']]
+	] as const) {
+		for (const name of names) {
+			const tool = button(row, name);
+			await expect(tool.locator('svg').first()).toBeVisible();
+			await expect(tool).toHaveText('');
+			await expect(tool).toHaveAttribute('title', /.+/);
+		}
+	}
+	await expect(button(head, '가리켜 적기')).toHaveAttribute('title', '가리켜 적기 (R)');
+	await button(head, '에이전트용 주소 복사').click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('/decks/demo/edit?segment=one&beat=0');
 });

@@ -286,7 +286,7 @@ test('덱에 쓸 테마를 바꾸고 되돌린다. 두 탭이 함께 고쳐도 �
 	await other.goto(url);
 	await expect(use(other, NIGHT)).toBeEnabled({ timeout: WAIT });
 
-	// 다른 탭이 읽고 쓰는 사이에 제목을 고친다. 첫 저장은 412 로 거절되고, 새 판에 테마만 얹는다.
+	// 다른 탭이 읽고 쓰는 사이에 제목을 고친다. 첫 저장은 412 로 거절되고, 새 제목을 확인한 뒤 다시 적용한다.
 	const statuses: number[] = [];
 	page.on('response', (r) => { if (r.request().method() === 'PUT') statuses.push(r.status()); });
 	await page.route(hub.url + deckApi, async (route) => {
@@ -298,6 +298,10 @@ test('덱에 쓸 테마를 바꾸고 되돌린다. 두 탭이 함께 고쳐도 �
 	await expect(use(page, PAPER)).toHaveText('적용 중');
 	await expect(choose(page, PAPER)).toHaveAttribute('aria-pressed', 'true');
 	await expect.poll(() => statuses[0], { timeout: WAIT }).toBe(412);
+	await expect(page.locator('[data-target-deck]')).toHaveText('다른 탭의 제목', { timeout: WAIT });
+	await expect(page.getByText('덱과 슬라이드 수를 다시 확인한 뒤 적용해 주세요.')).toBeVisible();
+	expect(statuses).toEqual([412]);
+	await use(page, PAPER).click();
 	await expect.poll(() => statuses, { timeout: WAIT }).toEqual([412, 204]);
 	await expect(using(page)).toHaveAttribute('data-using', PAPER, { timeout: WAIT });
 	await expect(choose(page, PAPER)).toBeFocused();
@@ -310,8 +314,9 @@ test('덱에 쓸 테마를 바꾸고 되돌린다. 두 탭이 함께 고쳐도 �
 	await expect(using(other)).toHaveAttribute('data-using', PAPER, { timeout: WAIT });
 	await use(other, NIGHT).click();
 	await expect(using(other)).toHaveAttribute('data-using', NIGHT, { timeout: WAIT });
-	await button(page, '되돌리기').click();
-	await expect(page.getByText('다른 곳에서 이 덱의 테마를 바꿨습니다.')).toBeVisible({ timeout: WAIT });
+	await expect(using(page)).toHaveAttribute('data-using', NIGHT, { timeout: WAIT });
+	await expect(page.locator('[data-theme-application] [role=status]')).toHaveCount(0);
+	await expect(button(page, '되돌리기')).toHaveCount(0);
 	expect((await read()).theme).toBe(NIGHT);
 	await button(other, '되돌리기').click();
 	await expect(using(other)).toHaveAttribute('data-using', PAPER, { timeout: WAIT });

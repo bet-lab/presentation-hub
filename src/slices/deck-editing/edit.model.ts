@@ -1,4 +1,5 @@
 // 연산의 대상은 구간 id다. 구간의 자리는 이동 결과·삽입 위치에만 쓴다.
+import type { TextEdits } from './emphasis.values.ts';
 import type { DeckId, PartName, SegmentId } from './deck-id.values.ts';
 import type { Segment } from './deck.model.ts';
 import type { Fields, Slot } from './edit.values.ts';
@@ -52,6 +53,11 @@ export class Remove {
 	constructor(readonly ids: readonly SegmentId[]) {}
 }
 
+export class SetSkip {
+	declare private readonly nominal: void;
+	constructor(readonly ids: readonly SegmentId[], readonly change: Fields) {}
+}
+
 export class Split {
 	declare private readonly nominal: void;
 	constructor(readonly id: SegmentId, readonly at: Progress, readonly next: SegmentId, readonly part: PartName | null) {}
@@ -65,7 +71,7 @@ export class UnlinkPart {
 /** list 는 이 내용에서 끼우거나 빼거나 옮긴 목록 항목이다 */
 export class SetProps {
 	declare private readonly nominal: void;
-	constructor(readonly id: SegmentId, readonly props: Props, readonly list: ListShift | null) {}
+	constructor(readonly id: SegmentId, readonly props: Props, readonly list: ListShift | null, readonly edits?: TextEdits) {}
 }
 
 export class SwapScene {
@@ -104,6 +110,11 @@ export class SetEnter {
 export class SetEnters {
 	declare private readonly nominal: void;
 	constructor(readonly enters: readonly SetEnter[]) {}
+}
+
+export class SetLinks {
+	declare private readonly nominal: void;
+	constructor(readonly id: SegmentId, readonly change: Fields) {}
 }
 
 export class SetNotes {
@@ -145,8 +156,8 @@ export class RestoreSegment {
 	constructor(readonly version: Revision, readonly id: SegmentId) {}
 }
 
-export type Edit = Insert | MoveSegments | Duplicate | Remove | Split | UnlinkPart | SetProps | SwapScene
-	| SetBeats | SetRange | SetEnter | SetEnters | SetNotes | SetFrame | SetDeck | SetCanvas | SetFit | SetAdjust | SpreadAdjust
+export type Edit = Insert | MoveSegments | Duplicate | Remove | SetSkip | Split | UnlinkPart | SetProps | SwapScene
+	| SetBeats | SetRange | SetEnter | SetEnters | SetLinks | SetNotes | SetFrame | SetDeck | SetCanvas | SetFit | SetAdjust | SpreadAdjust
 	| RestoreDeck | RestoreSegment;
 
 /** 역연산은 이전 판의 열쇠와 순서를 복구한다. 복구할 때도 현재 장면 메타로 다시 검사한다. */

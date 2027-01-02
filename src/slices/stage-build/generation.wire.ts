@@ -71,10 +71,10 @@ export type BuildRequestJson = { hubRoot: string; contentRoot: string; cacheDir:
 /**
  * 장면 메타의 칸. 꼴의 정본은 scene-kit 의 meta.ts 다. 이 슬라이스는 scene-kit 을 import하지 않으므로 같은 꼴을
  * 여기 다시 적고, 계약 시험(tests/contract/scene-meta.test.ts)이 둘이 같은지 본다.
- * 적지 않은 열쇠는 빠지지 않고 null·false·[] 로 채워져 있다.
+ * 글의 emphasis를 제외하면 적지 않은 열쇠는 null·false·[] 로 채워져 있다.
  */
 export type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -143,7 +143,7 @@ const Cases = v.custom<Record<string, Record<string, FieldJson>>>((raw) =>
 const Words = v.nullable(NonEmpty);
 
 const FieldShape: v.GenericSchema<FieldJson> = v.variant('kind', [
-	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words }),
+	v.strictObject({ kind: v.literal('text'), label: NonEmpty, description: Words, emphasis: v.exactOptional(v.literal(true)) }),
 	v.strictObject({ kind: v.literal('media'), label: NonEmpty, description: Words, pixels: v.boolean() }),
 	v.strictObject({ kind: v.literal('list'), description: Words, item: v.lazy(() => FieldShape) }),
 	v.strictObject({ kind: v.literal('beat'), label: NonEmpty, description: Words }),
@@ -894,6 +894,7 @@ export type PlayerModeJson = 'present' | 'capture';
 export type PlayerBootJson =
 	| {
 			mode: PlayerModeJson;
+			captureAt?: number;
 			deck: { [key: string]: unknown };
 			sceneMetas: SceneMetaListJson;
 			generation: string;
@@ -918,7 +919,7 @@ export type PlayerBootJson =
  * 에이전트에게 구간을 가리키는 글의 조각. deck-editing 의 DeckReferencesJson 과 같은 꼴이다. deck 은 덱을 적은 첫 줄이고, slides 는 구간마다
  * 그 구간을 적은 줄(line)과 편집 화면의 주소(edit, 같은 출처의 경로)다
  */
-export type DeckReferencesJson = { deck: string; sourceStops?: number[]; slides: { line: string; edit: string }[] };
+export type DeckReferencesJson = { deck: string; sourceStops?: number[]; fallbackStops?: [number, number][]; slides: { line: string; edit: string }[] };
 
 /**
  * 발표 화면이 요청을 보낼 주소와 바뀐 것을 듣는 주소(같은 출처의 경로), 요청에 적을 덱 id, 에이전트의 대화에 사람이 붙여 넣을 말.
@@ -927,7 +928,7 @@ export type DeckReferencesJson = { deck: string; sourceStops?: number[]; slides:
 export type SlideRequestsJson = { url: string; deck: string; events: string; ask: string; pictures?: Record<string, string> };
 
 /** 발표자 보기 문서의 정지 자리 하나. deck-catalog 의 PresenterStopJson 과 같은 꼴이다 */
-export type PresenterStopJson = { segment: number; beat: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
+export type PresenterStopJson = { segment: number; beat: number; page?: number; notes: string | null; beatNotes: string | null; anchor?: { id: string; progress: number } };
 
 /** 발표자 보기가 그릴 덱. deck-catalog 의 PresenterDeckJson 과 같은 꼴이다 */
 export type PresenterDeckJson = { title: string; canvas: { w: 1280; h: 720 | 800 }; stops: PresenterStopJson[] };

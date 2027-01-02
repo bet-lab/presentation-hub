@@ -5,8 +5,9 @@ import { expect, it, onTestFinished, vi } from 'vitest';
 import { bakePorts } from '../../src/apps/cli/bake-ports.ts';
 import { createNotifier, type Notice } from '../../src/platform/notify.server.ts';
 import { listDecks } from '../../src/apps/decks.server.ts';
+import * as processes from '../../src/platform/child-json.server.ts';
 import * as sources from '../../src/slices/stage-build/scene-source.server.ts';
-import { createLiveBakes, runBuilderProcess, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
+import { createDeckExport, createLiveBakes, runBuilderProcess, type LiveVerifier } from '../../src/slices/stage-build/index.server.ts';
 import { BUILDER, copyExampleContent, HUB, tempDir } from '../helpers/build.ts';
 import { builderBarrier } from '../helpers/builder-barrier.ts';
 import { deckJson, putDeck } from '../helpers/decks.ts';
@@ -418,4 +419,37 @@ it.each(['원본을 여는 중', '덱을 읽는 중'])('%s 같은 크기로 덮�
 	expect(publish.mock.calls.flat().filter(({ event }) => event === 'build')).toEqual([
 		{ event: 'build', data: { ok: true, generation: after.generation, themeErrors: [] } }
 	]);
+});
+
+it('라이브 구성의 파일을 굽는 동안 반영 뒤의 덱 목록이 먼저 답한다', async () => {
+	const { live, root } = await fixture();
+	const { built } = await candidate(false);
+	const before = await live.decks();
+	const download = createDeckExport({
+		hubRoot: HUB, deckIdIssue: () => null, print: vi.fn(), workspace: vi.fn(),
+		live: use => live.read(snapshot => use(snapshot, root))
+	});
+	const baking = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	const child = vi.spyOn(processes, 'runJsonChild').mockImplementationOnce(async () => {
+		baking.resolve();
+		await finish.promise;
+		return { ok: true, value: 'export-changed' };
+	});
+	const file = download(new Request('http://hub/decks/saved/export', {
+		method: 'POST', headers: { 'content-type': 'application/json' },
+		body: JSON.stringify({ format: 'html', notes: false, selection: { run: 'short', generation: before.generation, tag: before.decks[0].tag } })
+	}), id);
+	await baking.promise;
+	const applying = live.publishValidated(built, async () => false);
+	const list = live.decks();
+	try {
+		await expect(Promise.race([list.then(value => value.decks[0].id), delay(5000, '목록 대기')])).resolves.toBe(id);
+	} finally {
+		finish.resolve();
+		child.mockRestore();
+		await list;
+		expect(await applying).toBe(false);
+		expect((await file).status).toBe(409);
+	}
 });

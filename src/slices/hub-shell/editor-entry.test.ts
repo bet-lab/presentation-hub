@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { leavingEditor, positionSearch, readPosition, watchEditor } from './editor-entry.client.ts';
+import { failureOf, leavingEditor, positionSearch, readPosition, watchEditor } from './editor-entry.client.ts';
 import { EDIT_SHORTCUTS, ModifierKeyLabel } from './shortcuts.values.ts';
 import { readPaletteCatalog } from './palette-items.wire.ts';
 
@@ -34,16 +34,18 @@ describe('편집기 주소', () => {
 	});
 });
 
-function connection() {
+function connection(first: string | null = 'a') {
 	const source = Object.assign(new EventTarget(), { readyState: 1, close: vi.fn() });
 	const browser = new EventTarget();
 	const loads: PromiseWithResolvers<void>[] = [];
 	const changed = vi.fn();
 	const saved = vi.fn();
+	const unbuilt = vi.fn();
+	const connected = vi.fn();
 	const failed = vi.fn();
-	let id = 'a';
+	let id = first ?? undefined;
 	const stop = watchEditor({
-		id: 'demo', source, browser, changed, saved, failed, known: () => id,
+		id: 'demo', source, browser, changed, saved, unbuilt, connected, failed, known: () => id,
 		refresh: () => {
 			const load = Promise.withResolvers<void>();
 			loads.push(load);
@@ -52,7 +54,7 @@ function connection() {
 	});
 	const send = (kind: string, data?: unknown) => source.dispatchEvent(new MessageEvent(kind, { data: JSON.stringify(data) }));
 	return {
-		source, browser, changed, saved, failed, stop, loads, send,
+		source, browser, changed, saved, unbuilt, connected, failed, stop, loads, send,
 		build: (generation: string) => send('build', { ok: true, generation }),
 		async finish(n: number, generation: string) {
 			id = generation;
@@ -81,6 +83,58 @@ describe('현재 사본의 구독', () => {
 		await o.finish(1, 'a');
 		expect(o.loads).toHaveLength(2);
 		o.stop();
+	});
+
+	it('만들지 못한 세대는 까닭만 넘기고 다시 읽지 않는다. 다음에 만들면 그 세대를 읽는다', async () => {
+		const o = connection();
+		o.send('build', { ok: false, errors: [], interrupted: 'timeout' });
+		o.send('build', { ok: false, errors: [], interrupted: 'process' });
+		o.send('build', { ok: false, errors: [{ rule: 'bundle', scene: 'plot', message: '없는 모듈' }, { rule: 'x', scene: null, message: '테마' }, null, { scene: 'a' }] });
+		o.send('build', { ok: false });
+		expect(o.unbuilt.mock.calls).toEqual([
+			[{ retrying: '슬라이드를 준비하는 데 시간이 오래 걸립니다.' }],
+			[{ retrying: '기기가 바빠 슬라이드를 준비하지 못했습니다.' }],
+			[{ errors: [{ scene: 'plot', message: '없는 모듈' }, { scene: null, message: '테마' }] }],
+			[{ errors: [] }]
+		]);
+		expect(o.loads).toHaveLength(0);
+		expect(o.changed).not.toHaveBeenCalled();
+		expect(o.failed).not.toHaveBeenCalled();
+		o.build('b');
+		expect(o.loads).toHaveLength(1);
+		await o.finish(0, 'b');
+		expect(o.unbuilt).toHaveBeenCalledTimes(4);
+		o.stop();
+	});
+
+	it('번들러의 오류 글은 코드 조각을 걷고 파일과 줄만 남긴다', () => {
+		const said = (message: string) => failureOf({ ok: false, errors: [{ scene: null, message }] });
+		const frame = '\n    ╭─[ scenes/card/scene.ts:13:15 ]\n    │\n 13 │ const key: = "비밀";\n    │            ┬\n    │            ╰──';
+		const shown = { errors: [{ scene: null, message: '[builtin:vite-transform] Unexpected token (scenes/card/scene.ts:13:15)' }] };
+		expect(said(`Build failed with 1 error:\n\n[builtin:vite-transform] Unexpected token${frame}\n────╯\n`)).toEqual(shown);
+		expect(said(`Build failed with 1 error:\n\n[builtin:vite-transform] Unexpected token${frame}`)).toEqual(shown);
+		expect(said(`Build failed with 2 errors:\n\n하나${frame}\n────╯\n\n둘${frame}\n────╯\n`)).toEqual({
+			errors: [{ scene: null, message: '하나 (scenes/card/scene.ts:13:15)\n둘 (scenes/card/scene.ts:13:15)' }]
+		});
+		expect(said('Svelte 파일을 읽지 못했다: Scene.svelte: `<div>` was left open\nhttps://svelte.dev/e/element_unclosed'))
+			.toEqual({ errors: [{ scene: null, message: 'Svelte 파일을 읽지 못했다: Scene.svelte: `<div>` was left open\nhttps://svelte.dev/e/element_unclosed' }] });
+	});
+
+	it('아직 열지 못한 화면은 연결될 때마다 자료를 다시 읽고, 끊긴 동안을 알린다. 연 화면은 연결만으로 다시 읽지 않는다', async () => {
+		const waiting = connection(null);
+		waiting.send('open');
+		expect(waiting.loads).toHaveLength(1);
+		waiting.loads[0].resolve();
+		await vi.waitFor(() => expect(waiting.failed).toHaveBeenCalledWith(null));
+		waiting.send('error');
+		waiting.send('open');
+		expect(waiting.connected.mock.calls).toEqual([[true], [false], [true]]);
+		expect(waiting.loads).toHaveLength(2);
+		await waiting.finish(1, 'b');
+		waiting.send('error');
+		waiting.send('open');
+		expect(waiting.loads).toHaveLength(2);
+		waiting.stop();
 	});
 
 	it('이 덱만 바뀌면 그 태그를 넘기고, 굽기만 나아간 알림은 넘기지 않는다. 다른 덱이 섞이거나 꼴이 다르면 다시 읽게 한다', () => {

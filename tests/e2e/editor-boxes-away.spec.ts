@@ -8,10 +8,10 @@ test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 10_000 });
 test.setTimeout(180_000);
 
 const words = (text: string, x: number, width = 100) => ({
-	kind: 'text', x, y: 120, width, height: 80, text, rotation: 0, appear: 0, color: '--color-text-primary', font: '--font-sans'
+	kind: 'text', x, y: 120, width, height: 80, text, rotation: 0, group: 0, appear: 0, color: '--color-text-primary', font: '--font-sans'
 });
 const three = [words('A', 100), words('B', 460), words('C', 800)];
-const free = (id: string, boxes: object[], more: object = {}) => ({ id, scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [], ...more });
+const free = (id: string, boxes: object[], more: object = {}) => ({ id, scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [], ...more });
 
 const tools = (page: Page) => page.locator('[data-slot="free-layout-tools"]');
 const cover = (page: Page) => page.getByRole('application', { name: '편집 화면' });
@@ -83,7 +83,7 @@ const covers: Record<string, { show(page: Page): Promise<void>; hide(page: Page)
 	},
 	'직접 조작': {
 		show: (page) => button(page, '직접 조작').click(),
-		hide: async (page) => { if (await button(page, '조작 종료').count()) await button(page, '조작 종료').click(); }, why: ''
+		hide: async (page) => { if (await button(page, '직접 조작 끝내기').count()) await button(page, '직접 조작 끝내기').click(); }, why: ''
 	},
 	'버전 미리보기': {
 		show: (page) => version(page).click(),
@@ -127,7 +127,7 @@ test.describe('상자를 고른 채 도구가 내려가면', () => {
 				const beats = [{ at: 0.5, auto: 60_000 }, { at: 0.9 }];
 				deck.segments = [free('two', []), free('one', three, { beats, takes: [
 					{ id: 'one', name: '버전 1', use: true },
-					{ id: 'one-b', name: '버전 2', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: [words('D', 300)] }, beats }
+					{ id: 'one-b', name: '버전 2', scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes: [words('D', 300)] }, beats }
 				] })];
 			});
 			await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });

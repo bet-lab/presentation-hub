@@ -2,9 +2,9 @@
 
 ## Write keys in this order
 
-A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `sections`, `runs`, `footer`, `firstPage`, `section`, `links` and `marks` without adding them yet. Never add `skip`. Preserve unfamiliar transitions when editing an existing file.
+A question mark here marks an optional key. Omit it from the JSON name. Write only the listed keys. Preserve existing `sections` and `section` without adding them yet. Preserve unfamiliar transitions when editing an existing file.
 
-Keep existing `marks` as written. Each points to a field by `at` and its exact nonblank `text`, including surrounding spaces. Count matches from the left, including overlaps. In `1000`, `00` occurs twice. The second match has `nth: 2`. Omit `nth` for the first match and use an integer from 2 for later ones. Keep `bold: true`, `accent: true`, or both. Keep overlapping and unmatched marks. The same field, text and occurrence may appear only once. Do not add marks or write character offsets.
+Use `marks` for partial emphasis in `title` and `two-column` titles (`/title`) and individual `two-column` points (such as `/points/0`). Each points to a field by `at` and its exact nonblank `text`, including surrounding spaces. Count matches from the left, including overlaps. In `1000`, `00` occurs twice. The second match has `nth: 2`. Omit `nth` for the first match and use an integer from 2 for later ones. Keep `bold: true`, `accent: true`, or both. Keep overlapping and unmatched marks. The same field, text and occurrence may appear only once. When editing a marked phrase update its text and occurrence, removing deleted ranges. Never write character offsets.
 
 **Deck**
 
@@ -19,7 +19,10 @@ Keep existing `marks` as written. Each points to a field by `at` and its exact n
 | `pageFrame`? | Boolean, off by default |
 | `type`? | Type for the whole deck. See [Override type and layout](#override-type-and-layout). |
 | `language`? | `ko`, `en` or `mixed`, the language the audience reads. Omit it when nobody has decided. Count slide text only, not numbers, abbreviations or speaker notes. `en` sets `lang="en"` on the presentation and exported HTML, and the language of the PDF. Do not use a theme that lists only the other language; `hub deck check` warns about it. |
-| `segments` | Array in presentation order. An empty array is valid but cannot play. |
+| `runs`? | Nonempty array of `{ "id": "brief", "name": "요약", "segments": ["opening", "closing"] }`. Use unique, stable nonblank run IDs and nonblank names. Each run lists distinct original segment IDs in presentation order. Keep missing IDs so restoring a deleted slide restores its place. Omit the key after removing the last run. |
+| `footer`? | One or both of `text` and `date`, each a nonblank string. The date is printed as entered. Omit the object when both are empty. |
+| `firstPage`? | Positive integer, default 1. Both presentation windows use displayed numbers for jumps. Progress uses the slide position and count. |
+| `segments` | Array in deck order. An empty array is valid but cannot play. |
 
 **Segment**
 
@@ -36,9 +39,12 @@ Keep existing `marks` as written. Each points to a field by `at` and its exact n
 | `part`? | Nonempty name shared by pieces of one scene |
 | `notes`? | Presenter text for all stops in the segment. Blank text counts as absent. |
 | `source`? | Nonblank citation. Omit when unused. |
-| `pageFrame`? | Only `false` is valid here. It hides both overlays on this segment. |
+| `pageFrame`? | Only `false` is valid here. It hides the page number, common footer and citation on this segment. |
 | `canvas`? | Shape this segment was made for, `{ "w": 1280, "h": 720 }` or `{ "w": 1280, "h": 800 }`, with an optional `"fit": "redraw"` |
+| `links`? | Nonempty array of element links. Use the same `at` and optional `text`, `tag`, `of` as an override. Each combination must be unique. Use `{"at":"/title","to":{"segment":"end"}}` with the original segment id, or `{"at":"/image","to":{"url":"https://example.org/"}}`. Only HTTP and HTTPS are accepted. Omit `to` to disable a link. |
 | `adjust`? | Values laid over single elements. See [Override type and layout](#override-type-and-layout). |
+| `marks`? | Partial emphasis, e.g. `[{"at":"/title","text":"15분","nth":2,"bold":true,"accent":true}]`. |
+| `skip`? | Only `true` is valid. Write it after `section` if present and before `take` and `takes`. It excludes every stop from presentations, exports and new finals across all versions. Remove it to include the slide. |
 
 **Beat**
 
@@ -66,7 +72,7 @@ The built-ins use version 1 unless the table names another. Fields below are str
 | `chart` (version 4) | `title`, `form` (`bar` or `line`), `categories` and `series` (strings in arrays), `values` (rows of numbers), `showValues` (boolean), `focus` (number counted from 1, 0 for none), `xName`, `yName`, `unit`, `yNamePlace` (`auto`, `beside` or `above`), `legendPlace` (`top` or `right`) | Bars or lines. See the chart paragraph below |
 | `full-image` (version 3) | `image` (image media), `caption`, `fit` (`fill` or `whole`), then `zoom`, `centerX` and `centerY` ([framing](#frame-a-picture)) | `fill` fills to the top and sides and crops the rest. `whole` shows the whole picture inside the margins with its caption, so use it for charts and paper figures |
 | `pan-board` | `title`, `steps` (array of strings), `clip` (video media), `caption` | Continuous, splittable, beats at 0.2, 0.4, 0.6, 0.8 and 1 |
-| `free-layout` (version 2) | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
+| `free-layout` (version 3) | `boxes` (array of tagged objects) | Position text, shapes, images and video and reveal them by stop |
 | `placeholder` | `name`, `note` | Reserve a scene still in development |
 | `key-question` | `label`, `question` | One question to put to the audience |
 | `comparison` | `title`, then `leftName`, `leftText`, `leftPicture` (tagged object), `leftConclusion`, `leftColor` (color) and the same five for `right` | Two options in matching rows |
@@ -98,7 +104,7 @@ A declared beat drives the scene list preview. A deck has to write its own, for 
 
 ### Position free-layout boxes
 
-Give every box a `kind`, upper-left `x` and `y`, positive `width` and `height` in logical pixels, a `rotation` in degrees around its center and an `appear` beat number. Later boxes paint on top. Use theme color names.
+Give every box a `kind`, upper-left `x` and `y`, positive `width` and `height` in logical pixels, a `rotation` in degrees around its center and an `appear` beat number. Also set `group` on every box. Use 0 for an independent box and the same positive number for two or more boxes that move together. Numbers are local to the box list. Keep each slide’s box list and group numbers intact when copying or moving whole slides. Assign a fresh number when duplicating or pasting a group of boxes, and reset a single remaining member to 0. Grouping preserves each box’s own position, rotation and reveal beat. Later boxes paint on top. Use theme color names.
 
 | Kind | Additional fields |
 | --- | --- |
@@ -111,7 +117,7 @@ A video, or a picture with `fit` set to `whole`, keeps its proportions inside it
 
 The gallery starts at arrival and uses default beats at 0.17, 0.83 and 1. Write those beats into the segment to use them in a deck. A video appears at the frame for its scene time and plays muted. Captures and PDF pages use the frame at the stop.
 
-A segment still at version 1 draws as before with the same locks as an old `full-image`. Add `"fit": "whole", "zoom": 1, "centerX": 0.5, "centerY": 0.5` to every image box and set `sceneVersion` to 2 together, even when the segment has no image box.
+Versions 1 and 2 still display. Update every hub sharing the deck before upgrading. For version 1 only, add `"fit": "whole", "zoom": 1, "centerX": 0.5, "centerY": 0.5` to every image box. Keep version 2 framing. For both versions, add `"group": 0` to every box and set `sceneVersion` to 3 in the same edit before baking HTML or ZIP.
 
 ### Frame a picture
 
@@ -173,7 +179,7 @@ The hub leaves a value out rather than guess. That happens when the same text ap
 
 ## Check the footer
 
-The player overlays the frame. Keep scene content above `--layout-margin-bottom`. The theme sets `align`, `bottom`, `font-size` and `color` under `--layout-page-number-` and `--layout-source-`. The default puts the number at lower right and citation at lower left. Shorten long citations that wrap upward. Inspect edge-to-edge content and disable the frame locally if needed. Each split gets its own number. Without a deck frame, citations remain in the file and stay hidden.
+The player overlays the frame. Keep scene content above `--layout-margin-bottom`. The theme sets `align`, `bottom`, `font-size` and `color` under `--layout-page-number-` and `--layout-source-`. The default puts the number at lower right and citation at lower left. The common text and fixed date share the citation line if the gap is at least 24 px. They sit before the number in the default theme, move above a long citation, or take its place when it is absent. Centered numbers separate the two texts. The editor accepts first page numbers from 1 to 9999. Run `hub deck check` and inspect any slide with a footer overflow warning. Shorten the text or move content up. Inspect edge-to-edge content and disable the frame locally if needed. Each split gets its own number. Without a deck frame, citations remain in the file and stay hidden.
 
 ## Resolve catalog diagnostics
 

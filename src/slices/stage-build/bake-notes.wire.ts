@@ -16,6 +16,11 @@ type Look = v.InferInput<typeof look>;
 const silent = (row: object) => Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'notes'));
 const silentLook = (row: Look) => ({ ...silent(row), ...(row.beats && { beats: row.beats.map(silent) }) });
 
+/** 캡처 문서에는 대본을 찍을 때도 노트를 싣지 않는다. */
+export function silentSegments(value: unknown) {
+	return v.parse(v.array(segment), value).map(row => ({ ...silentLook(row), ...(row.takes && { takes: row.takes.map(silentLook) }) }));
+}
+
 /** 구운 데이터의 꼴이 아니면 null 이다. 노트가 남았을지 모르는 데이터를 돌려주지 않는다 */
 export function withoutNotes(data: unknown): object | null {
 	if (!v.is(baked, data)) return null;
@@ -23,7 +28,7 @@ export function withoutNotes(data: unknown): object | null {
 	return {
 		...data,
 		deck: {
-			...deck, segments: deck.segments.map((row) => ({ ...silentLook(row), ...(row.takes && { takes: row.takes.map(silentLook) }) }))
+			...deck, segments: silentSegments(deck.segments)
 		},
 		presenter: { ...presenter, stops: presenter.stops.map((row) => ({ ...row, notes: null, beatNotes: null })) }
 	};

@@ -9,11 +9,15 @@
 	import type { ThemeMeta } from './theme.wire.ts';
 	import { DeckId } from './theme.values.ts';
 	import { built, readDecks, type DeckSummary, type Positions } from './comparison.wire.ts';
-	import { applyRefusal, comparison, filterOf, loadStops, problems, readJson, shelved, statuses } from './comparison.client.ts';
+	import { applyRefusal, catalogOf, comparison, filterOf, loadStops, problems, readJson, shelved, statuses } from './comparison.client.ts';
 	import { comparisonSession, type Directory, type PageProps } from './comparison.svelte.ts';
 	import { SPECIMEN_LANGUAGES, SPECIMEN_LAYOUTS, specimenLanguage } from './specimen-layouts.values.ts';
 	import { themeSpecs } from './theme-spec.svelte.ts';
+	import SpecimenInsert from './SpecimenInsert.svelte';
 	import SpecimenOptions from './SpecimenOptions.svelte';
+	import { candidateForm, type CandidateForm } from './theme-candidate.svelte.ts';
+	import ThemeDraft from './ThemeDraft.svelte';
+	import { fields, previewValues, inputValue, type Draft, type DraftName } from './theme-draft.client.ts';
 	import ThemeDiff from './ThemeDiff.svelte';
 	import { themeDiff } from './theme-diff.svelte.ts';
 	import ThemeGallery from './ThemeGallery.svelte';
@@ -31,31 +35,42 @@
 	import ThemeInspectPanel from './ThemeInspectPanel.svelte';
 	import { themeInspection } from './theme-inspect.svelte.ts';
 	import ThemeSearch from './ThemeSearch.svelte';
+	import ThemeAvailability from './ThemeAvailability.svelte';
 	import ThemeTargetBar from './ThemeTargetBar.svelte';
 	import ThemeUse from './ThemeUse.svelte';
 	import { removeTheme } from './theme-removal.svelte.ts';
+	import { layoutOf, rememberThemeView, returningThemeView } from './theme-view.client.ts';
 	import ThemeReview from './ThemeReview.svelte';
 	import Reinterpretation from './Reinterpretation.svelte';
 
 	let {
-		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources, workspace = null
+		eventsUrl, move, query, generation, pending, refresh, openEditor, keepDrafts, openEvents, watchPicture, format, readDirectory, requests, Sources, manage, workspace = null
 	}: PageProps<Book> & { workspace?: string | null } = $props();
 	const prefix = $derived(eventsUrl.slice(0, eventsUrl.lastIndexOf('/')));
 	const api = $derived('/api' + prefix + '/themes');
 	const session = untrack(() => comparisonSession(api, openEditor));
-	untrack(() => keepDrafts)(session);
+	const drafts = new SvelteMap<string, Draft & { candidate: CandidateForm }>();
+	untrack(() => keepDrafts)({
+		get held() { return session.held; },
+		get drafting() { return session.drafting || [...drafts.values()].some(({ input, candidate }) => !candidate.form.saved && Object.keys(input).length); },
+		refresh: session.refresh
+	});
 	const catalog = $derived(session.catalog);
 	const params = $derived(new SvelteURLSearchParams(query));
 	const deck = $derived(DeckId.parse(params.get('deck') ?? '')?.text ?? '');
 	const back = $derived.by(() => {
 		const segment = params.get('segment');
+		// 덱의 언어와 ‘이 덱으로 테마 비교’가 덱 설정에 있다.
 		const query = new SvelteURLSearchParams({ panel: 'deck' });
 		if (segment) {
 			query.set('segment', segment);
 			query.set('beat', params.get('beat') ?? '0');
 		}
-		return segment ? '?' + query : '';
+		return '?' + query;
 	});
+	// 편집기에 다녀온 사람에게 고른 테마와 거르기를 다시 고르게 하지 않는다.
+	const returning = untrack(() => returningThemeView(workspace, deck, query));
+	$effect(() => { if (deck) rememberThemeView(workspace, deck, query); });
 	const editHref = $derived(deck ? (workspace === null
 		? resolve('/(hub)/(live)/decks/[id]/edit', { id: deck }) + back
 		: resolve('/(hub)/w/[name]/decks/[id]/edit', { name: workspace, id: deck }) + back) : '');
@@ -173,7 +188,10 @@
 	}
 	const selectedId = $derived(selected?.id);
 	const editor = $derived(selectedId ? session.editor(selectedId) : undefined);
-	const folderTag = $derived(catalog?.folderTags?.find(({ id }) => id === selectedId)?.tag);
+	const tagOf = (theme: string | undefined) => catalog?.folderTags?.find(({ id }) => id === theme)?.tag;
+	const folderTag = $derived(tagOf(selectedId));
+	const candidate = $derived(!workspace && params.get('candidate'));
+	const mismatch = $derived(candidate && (selectedId !== params.get('theme') || folderTag?.slice(1, -1) !== candidate));
 	let removing = $state(false);
 	async function remove() {
 		if (!selected || !folderTag || removing || !session.writable(selected.id) || editor?.draft) return;
@@ -212,7 +230,70 @@
 	});
 	const enlargedUrl = (theme: ThemeMeta) => url(theme, 'capture') + (applying ? '&applied=1' : '');
 	const styleOf = (theme: ThemeMeta) => generation?.themeStyles[theme.id];
-	const specs = themeSpecs(() => (large ? [] : pair ? rows : specShown && selected ? [selected] : []).map((theme) => ({ id: theme.id, css: styleOf(theme), canvas })));
+	const draft = $derived(large && selectedId ? drafts.get(selectedId) : undefined);
+	const wantedSpecs = $derived.by(() => {
+		if (!large && pair) return rows;
+		return selected && (large ? draft : specShown) ? [selected] : [];
+	});
+	const specs = themeSpecs(() => wantedSpecs.map((theme) => ({ id: theme.id, css: styleOf(theme), canvas })));
+	const css = $derived(selected && styleOf(selected));
+	const reading = $derived(specs.of(css));
+	// 세대 번호는 다른 테마를, 폴더 태그는 판정만 고쳐도 바뀐다. 이 테마의 CSS 해시만 견준다.
+	const sourceTag = $derived(css?.split('/').at(-1) ?? '');
+	const changed = $derived(!!draft && draft.source !== sourceTag);
+	const lostDrafts = $derived([...drafts].filter(([id, item]) =>
+		Object.keys(item.input).length && !themes.some((theme) => theme.id === id)));
+	const original = $derived(reading.spec ?? draft?.original);
+	const preview = $derived(draft && reading.spec && previewValues(draft.input, reading.spec, canvas));
+	const picture = $derived(selected ? enlargedUrl(selected) + '#' + stop + JSON.stringify(preview?.values ?? {}) : '');
+	let previewHeight = $state(0);
+	let shown = $state('');
+	let fontMissing = $state(false);
+	const previewReady = $derived(!!preview && shown === picture && !fontMissing && !!info && generation?.id === info.generation &&
+		!!catalog?.writable && !session.problem && !pending && !Object.keys(preview.errors).length && !!Object.keys(preview.values).length);
+
+	function acceptSource() {
+		if (!draft || !selectedId) return;
+		draft.candidate.form.problem = '';
+		draft.candidate.form.tag = folderTag ?? null;
+		drafts.set(selectedId, { ...draft, source: sourceTag });
+	}
+	async function saveCandidate() {
+		if (!draft || !info || (!previewReady && !draft.candidate.form.retry)) return;
+		const input = Object.fromEntries(Object.entries(draft.input).filter(([key]) => Object.hasOwn(preview?.values ?? {}, key)));
+		await draft.candidate.submit(input, info.generation, canvas.h);
+		if (!left) {
+			await session.refresh();
+			void refresh();
+		}
+	}
+	async function openCandidate(id: string) {
+		if (!selectedId || !draft || draft.candidate.form.saved !== id) return;
+		drafts.delete(selectedId);
+		await choose(id, selection.choices.some((theme) => theme.id === id) ? {} : { set: null, language: null, status: null });
+		await tick();
+		document.getElementById('close-stage')?.focus();
+	}
+
+	async function startDraft(theme: ThemeMeta) {
+		if (!drafts.has(theme.id)) drafts.set(theme.id, { source: sourceTag, input: {}, candidate: candidateForm(api, theme.id, folderTag ?? null) });
+		if (!large) await show(theme, stop, 'edit-theme');
+		await tick();
+		document.querySelector<HTMLElement>('[data-theme-draft] button')?.focus({ preventScroll: true });
+	}
+	function changeDraft(name: DraftName, text?: string) {
+		if (!draft || !selectedId || !original) return;
+		draft.candidate.edited();
+		const input = { ...draft.input };
+		if (text === undefined || (reading.spec && text === inputValue(reading.spec, name))) delete input[name];
+		else input[name] = text;
+		drafts.set(selectedId, { ...draft, original, input });
+	}
+	async function cancelDraft() {
+		if (selectedId) drafts.delete(selectedId);
+		await tick();
+		(document.getElementById('edit-theme') ?? document.getElementById('close-stage'))?.focus({ preventScroll: true });
+	}
 	const unread = $derived([
 		session.problem,
 		failure,
@@ -225,6 +306,7 @@
 		? { base, deckUrl, info, using, candidate: selected.id } : undefined, () => reload);
 	const applyBlockedReason = $derived.by(() => {
 		if (!deck || !catalog?.deckWritable) return '';
+		if (mismatch) return '실험에서 확인한 후보가 라이브에 없거나 바뀌었습니다. 테마를 다시 골라 주세요.';
 		if (diff.blocked) return '지난 비교 결과를 닫거나 다시 비교한 뒤 적용해 주세요.';
 		if (stopsLoading || session.refreshing || connection === 'waiting') return '최신 덱 정보를 확인하는 중입니다.';
 		if (session.problem) return '테마 목록을 다시 불러오기 전까지 적용할 수 없습니다.';
@@ -276,7 +358,7 @@
 		const set = params.get('set');
 		if (params.get('theme')) automatic = undefined;
 		else if (automatic?.id !== selectedId || automatic.set !== set) automatic = { set, id: selectedId };
-		if (selection.replaceTheme) void update({ theme: selection.replaceTheme });
+		if (selection.replaceTheme && !candidate) void update({ theme: selection.replaceTheme });
 	});
 
 	$effect(() => {
@@ -364,6 +446,7 @@
 		reconnectEvents = () => {
 			if (events?.readyState === EventSource.CLOSED) connect();
 		};
+		if (Object.keys(returning).length) void tick().then(() => { if (!left) void update(returning); });
 		void session.refresh();
 		connect();
 		return () => {
@@ -443,7 +526,10 @@
 			next.delete('segment');
 			next.delete('beat');
 		}
-		if ('theme' in patch && patch.theme !== params.get('theme')) next.delete('request');
+		if ('theme' in patch && patch.theme !== params.get('theme')) {
+			next.delete('request');
+			next.delete('candidate');
+		}
 		for (const [key, value] of Object.entries(patch)) {
 			if (value) next.set(key, value);
 			else next.delete(key);
@@ -451,7 +537,7 @@
 		return move(`?${next}`);
 	}
 	function choose(id: string, patch: Record<string, string | null> = {}) {
-		return update({ theme: id, other: id === other?.id ? selected?.id : params.get('other'), ...patch });
+		return update({ theme: id, ...(mismatch && { candidate: null }), other: id === other?.id ? selected?.id : params.get('other'), ...patch });
 	}
 	function jump(index: number) {
 		if (index >= 0 && index < total) void update({ stop: String(index) });
@@ -464,6 +550,13 @@
 		if (using !== theme || document.activeElement !== document.body) return;
 		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
 	}, {
+		// 화면을 떠난 뒤에도 알림에서 원래 공간의 테마로 되돌릴 수 있다.
+		exists: async (id, themesUrl) => {
+			const latest = catalogOf(await readJson(themesUrl, new AbortController().signal));
+			if (latest.themes.some((theme) => theme.id === id)) return true;
+			if (latest.folderTags?.some((theme) => theme.id === id)) throw new Error('이전 테마를 읽지 못했습니다.');
+			return false;
+		},
 		current: ({ url, target, from, to }) => !left && deckUrl === url && deck === target.id && title === target.title &&
 			(diff.snapshot?.slides ?? slideCount) === target.slides && using === from.id && themes.some((theme) => theme.id === to.id) && !isApplyLocked(to.id),
 		reload: ({ url }) => {
@@ -481,14 +574,28 @@
 			return diff.blocked ? applyBlockedReason : refusalOf(id, language);
 		}
 	});
+	$effect(() => {
+		if (!using || applied.busy || session.problem || session.refreshing) return;
+		const current = [{ workspace, themes: api }, deckUrl, deck, deckToastTitle, using] as const;
+		untrack(() => applied.reconcile(...current, nameOf));
+	});
+	const result = $derived(applied.result(deckUrl));
 	function apply(theme: ThemeMeta) {
 		if (!deck || !using || slideCount === null || isApplyLocked(theme.id)) return;
 		if (diff.status && theme.id !== selectedId) return;
 		void choose(theme.id);
 		void applied.change({
-			url: deckUrl, title: deckToastTitle, target: { id: deck, title, slides: slideCount, ...diff.snapshot },
-			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name }
+			space: { workspace, themes: api }, url: deckUrl, title: deckToastTitle, target: { id: deck, title, slides: slideCount, ...diff.snapshot },
+			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name, tag: tagOf(theme.id) }, landed: !!candidate && theme.id === selectedId
 		});
+	}
+	/** 누른 단추는 사라진다. 그 판을 적용하는 단추로 초점을 옮긴다. */
+	async function chooseLatest(id: string) {
+		applied.dismiss(deckUrl);
+		await choose(id);
+		await tick();
+		(document.querySelector<HTMLElement>(`[data-use="${id}"]:enabled`)
+			?? document.querySelector<HTMLElement>(`[data-choose="${id}"]`) ?? document.getElementById('close-stage'))?.focus();
 	}
 	async function show(theme: ThemeMeta, index: number, id: string) {
 		opener = id;
@@ -536,11 +643,44 @@
 	<Sources {theme} {source} {directory} {format} folded={!large} onopen={(value) => modal = value} />
 {/snippet}
 
+{#snippet availability()}
+	{#if workspace && manage && selected && selected.id !== 'default' && folderTag && !draft}
+		<ThemeAvailability {workspace} {manage} {deck} {stop} theme={selected.id} tag={folderTag} layout={layoutOf(query)} />
+	{/if}
+{/snippet}
+
+{#snippet application()}
+	<div class="min-w-0 basis-full space-y-2 text-xs break-keep wrap-anywhere" data-theme-application>
+		<p class="text-muted-foreground">{workspace ? '‘' + workspace + '’ 실험' : candidate && !mismatch ? '라이브에 반영된 후보' : '라이브'} · 덱의 언어와 덱 전체·요소별 글자 설정은 그대로 둡니다.</p>
+		{@render availability()}
+		{#if mismatch && selectedId && selectedId === params.get('theme') && folderTag}
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => selectedId && chooseLatest(selectedId)}>지금 판 선택</Button>
+		{/if}
+		{#if result}
+			<div class="flex flex-wrap items-center gap-2">
+				<p role="status">{result.message}</p>
+				{#if result.undo}
+					<Button variant="outline" class="[@media(hover:none)]:min-h-11" data-theme-undo disabled={applied.busy} onclick={result.undo}>테마만 되돌리기</Button>
+				{:else if result.retry}
+					<Button variant="outline" class="[@media(hover:none)]:min-h-11" disabled={applied.busy} onclick={result.retry}>{result.action ?? '다시 시도'}</Button>
+				{/if}
+			</div>
+		{/if}
+	</div>
+{/snippet}
+
 {#snippet use(theme: ThemeMeta)}
 	{#if deck && using}
 		<ThemeUse {theme} {using} applying={applied.applying(deckUrl) === theme.id} deckTitle={title} deckId={deck} {showDeckId} {slideCount}
 			blockedReason={applyBlockedReason} blockedReasonId={applyBlockId} use={() => apply(theme)}
 			refusal={shortRefusal(theme)} warning={languageWarning(deckLanguage, theme)} locked={isApplyLocked(theme.id)} />
+	{/if}
+{/snippet}
+
+{#snippet insertTemplate()}
+	{#if currentPlace?.label}
+		<SpecimenInsert layout={SPECIMEN_LAYOUTS[currentPlace.slide - 1]} {workspace} {decks} {duplicateDecks}
+			writable={!!catalog?.deckWritable} {deckError} />
 	{/if}
 {/snippet}
 
@@ -561,7 +701,35 @@
 {/snippet}
 
 {#snippet inspect(frame: HTMLIFrameElement)}
-	{#if selected}<ThemeInspectOverlay {inspection} {frame} of={enlargedUrl(selected) + '#' + stop} {stop} {canvas} />{/if}
+	{#if selected}<ThemeInspectOverlay {inspection} {frame} of={picture} {stop} {canvas} />{/if}
+{/snippet}
+
+{#snippet compareAll()}
+	{#if !draft && (diff.blocked || (deck && (diff.status || (selected && using && selected.id !== using))))}
+		<ThemeDiff {diff} current={using ? nameOf(using) : ''} candidate={selected?.name ?? ''} {canvas} {check}
+			enabled={!!using && !!selected && using !== selected.id && stopsSynced && !errorFor(selected.id) && !applied.busy} />
+	{/if}
+{/snippet}
+
+{#snippet editButton(theme: ThemeMeta)}
+	<Button id="edit-theme" variant="outline" class="[@media(hover:none)]:min-h-11" disabled={!drafts.has(theme.id) && (!css || !total || !!errorFor(theme.id))}
+		onclick={() => startDraft(theme)}>{drafts.has(theme.id) ? '초안 이어서 편집' : '초안 편집'}</Button>
+{/snippet}
+
+{#snippet editPanel()}
+	{#if draft}
+		{#if original}
+			<ThemeDraft {workspace} spec={original} input={draft.input} errors={preview?.errors ?? {}} notices={preview?.notices ?? {}} {changed} {fontMissing}
+				restricted={catalog?.writable ? '' : workspace ? '읽기 전용 공간이나 파일 편집용 작업 사본에서는 화면에서 저장할 수 없습니다. ' : '읽기 전용 공간에서는 저장할 수 없습니다. '}
+				candidate={draft.candidate} {previewReady} tag={folderTag ?? null} accept={acceptSource}
+				canOpen={themes.some((theme) => theme.id === draft?.candidate.form.saved && styleOf(theme))}
+				open={openCandidate} save={saveCandidate} change={changeDraft} cancel={cancelDraft} />
+		{:else}
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={cancelDraft}>초안 취소</Button>
+		{/if}
+		{#if reading.failed}{@render unreadSpec()}
+		{:else if !reading.spec && css}<p role="status">테마의 값을 불러오고 있습니다.</p>{/if}
+	{/if}
 {/snippet}
 
 {#snippet judge()}
@@ -600,7 +768,7 @@
 {/snippet}
 
 {#snippet options()}
-	{#if !deck && !specShown}<SpecimenOptions lang={lang ?? ''} {height} {update} />{/if}
+	{#if !deck && (!specShown || draft)}<SpecimenOptions lang={lang ?? ''} {height} {update} />{/if}
 {/snippet}
 
 {#snippet unreadSpec(className?: string)}
@@ -636,7 +804,7 @@
 	{#if !large && (themes.length > 1 || deck)}
 		<div class="flex flex-wrap items-start gap-2" data-theme-find>
 			{#snippet compareTarget()}
-				<ThemeTargetBar mode="compare" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+				<ThemeTargetBar {application} mode="compare" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 					{selected} place={currentPlace} {stop} {total} {editHref} {decks}
 					{applyBlockedReason} {applyBlockId} language={languageText}
 					canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
@@ -656,6 +824,14 @@
 	{:else if !large}
 		{@render options()}
 	{/if}
+	{#if !deck}{@render availability()}{/if}
+	{#each lostDrafts as [id, item] (id)}
+		<div role="alert" class="space-y-2 text-xs">
+			<p>‘{id}’ 테마의 원본을 찾을 수 없습니다. 원본이 돌아오면 초안을 이어서 편집할 수 있습니다.</p>
+			<p>{fields.flatMap(([name, label]) => item.input[name] === undefined ? [] : [label + ' ' + item.input[name]]).join(' · ')}</p>
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => drafts.delete(id)}>‘{id}’ 초안 취소</Button>
+		</div>
+	{/each}
 	{#if unread}<LoadFailure inline={!!catalog} message={unread} retry={reread} />{/if}
 	{#each errors.filter((entry) => !(large || detail ? entry.theme === selectedId : rows.some((t) => t.id === entry.theme))) as error, i (i)}
 		<p data-theme-error={error.theme}>{error.theme} {error.message}</p>
@@ -666,10 +842,7 @@
 	{#if using && !rows.some((theme) => theme.id === using)}
 		<p data-using-elsewhere>‘{deckToastTitle}’ 덱은 지금 ‘{nameOf(using)}’ 테마를 씁니다.</p>
 	{/if}
-	{#if diff.blocked || (!large && deck && (diff.status || (selected && using && selected.id !== using)))}
-		<ThemeDiff {diff} current={using ? nameOf(using) : ''} candidate={selected?.name ?? ''} {canvas} {check}
-			enabled={!!using && !!selected && using !== selected.id && stopsSynced && !errorFor(selected.id) && !applied.busy} />
-	{/if}
+	{#if !large}{@render compareAll()}{/if}
 	{#if info?.withoutType && !applying && !inspecting}<p class="text-muted-foreground" data-without-type>아래 미리보기에는 덱 전체 글자 설정을 반영하지 않습니다.</p>{/if}
 	<div bind:clientWidth={width} class="min-w-0">
 		{#if !catalog || (!info && !failure)}
@@ -680,32 +853,41 @@
 			<div class="flex min-w-0 flex-col gap-4" style:--dock="{narrow ? 0 : dock}px">
 				{#if large}
 					<div class="min-w-0 space-y-3" data-enlarged>
-						{#if errorFor(selected.id)}
-							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
-						{:else if total}
-							<div class={['grid items-start gap-x-6 gap-y-4', inspecting && 'min-[1100px]:grid-cols-[minmax(0,1fr)_21rem]']}>
-								<div class="enlarged w-full min-w-0" style:--ratio={ratio}>
+						{#if errorFor(selected.id) || !total}
+							{#if errorFor(selected.id)}<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>{/if}
+							{@render editPanel()}
+						{:else}
+							<div class={['grid items-start gap-x-6 gap-y-4', (inspecting || draft) && 'min-[1100px]:grid-cols-[minmax(0,1fr)_21rem]']}>
+								<div bind:offsetHeight={previewHeight} class={['enlarged w-full min-w-0', draft && 'preview']} style:--ratio={ratio} style:--toolbar-height="{toolbarHeight}px">
 									{#if modal || pointing}
 										<div style:aspect-ratio={ratio} class="bg-canvas"></div>
 									{:else}
 										{#key enlargedUrl(selected)}
-											<ThemeStage src={enlargedUrl(selected)} name={selected.name} {stop} {ratio} {check} keep={inspecting} overlay={inspecting ? inspect : undefined} />
+											<ThemeStage src={enlargedUrl(selected)} name={selected.name} {stop} {ratio} {check} keep={inspecting || !!draft} fixed={draft ? canvas : undefined}
+												preview={preview?.values} onfonts={(missing) => { shown = missing === undefined ? '' : picture; fontMissing = !!missing; }} overlay={inspecting ? inspect : undefined} />
 										{/key}
 									{/if}
 								</div>
-								{#if inspecting}
-									<ThemeInspectPanel {inspection} of={enlargedUrl(selected) + '#' + stop}
-										basis={!deck ? '견본에서 잰 값입니다.' : applying ? '덱에 이 테마를 적용한 결과에서 잰 값입니다.'
-											: '테마 비교용 화면에서 잰 값입니다. 덱 전체 글자 설정은 뺐고, 요소에 따로 정한 값은 남아 있습니다.'} />
+								{#if draft || inspecting}
+									<div class="min-w-0 space-y-4" style:--preview-height="{previewHeight}px">
+										{#if draft}{@render editPanel()}{:else}{@render editButton(selected)}{/if}
+										{#if inspecting}
+											<ThemeInspectPanel {inspection} of={picture}
+												basis={!deck ? '견본에서 잰 값입니다.' : applying ? '덱에 이 테마를 적용한 결과에서 잰 값입니다.'
+													: '테마 비교용 화면에서 잰 값입니다. 덱 전체 글자 설정은 뺐고, 요소에 따로 정한 값은 남아 있습니다.'} />
+										{/if}
+									</div>
 								{/if}
 							</div>
 						{/if}
 						<div class="xl:hidden empty:hidden">{@render options()}</div>
-						<ThemeTargetBar mode="enlarged" {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
+						<ThemeTargetBar {application} mode="enlarged" {insertTemplate} editTheme={draft || inspecting ? undefined : editButton} {deck} {title} {showDeckId} {duplicateDecks} {slideCount} usingId={using} usingName={using ? nameOf(using) : null}
 							{selected} place={currentPlace} {stop} {total} {editHref} {decks}
 							{applyBlockedReason} {applyBlockId} language={languageText}
 							canChooseDeck={!deck && !!catalog?.deckWritable && decks.length > 0}
-							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={useEnlarged} />
+							chooseDeck={(id) => void update({ deck: id, stop: '0' })} useAction={draft ? undefined : useEnlarged} />
+						<!-- 그림을 밀어내지 않게 적용 단추 아래에 둔다. -->
+						{@render compareAll()}
 						{@render sources(selected)}
 						{#if selected.reinterpret.length}<Reinterpretation theme={selected} />{/if}
 					</div>
@@ -719,13 +901,13 @@
 							<div role="group" aria-label="상세 보기" class="ml-auto flex gap-1">
 								<ToggleButton pressed={!specShown} onclick={() => update({ spec: null })}>{deck ? '슬라이드' : '견본'}</ToggleButton>
 								<ToggleButton pressed={specShown} onclick={() => update({ spec: '1', theme: selected?.id ?? null })}>스펙</ToggleButton>
+								{@render editButton(selected)}
 							</div>
 						</div>
 						{#if errorFor(selected.id)}
 							<p data-theme-error={selected.id}>{errorFor(selected.id)}</p>
 						{:else if specShown}
-							{@const css = styleOf(selected)}
-							{@const { spec, failed } = specs.of(css)}
+							{const { spec, failed } = $derived(reading)}
 							{#if spec}<ThemeSpec theme={selected} {spec} />
 							{:else if failed}{@render unreadSpec()}
 							{:else}<p role="status">{css ? '테마의 값을 불러오고 있습니다.' : '이 테마는 지금 빌드에 들어 있지 않아 값을 읽을 수 없습니다.'}</p>{/if}
@@ -759,7 +941,7 @@
 						</div>
 					</div>
 				{/if}
-				{#if large || detail || !narrow}
+				{#if !draft && (large || detail || !narrow)}
 					<div class={['min-w-0', !narrow && 'docked']} bind:offsetHeight={dock}>{@render judge()}</div>
 				{/if}
 			</div>
@@ -771,6 +953,12 @@
 <style>
 	/* 본문의 폭을 다 쓰되, 낮은 창에서는 머리줄과 도구 줄, 접은 판정 칸 사이에 한 장이 다 보이는 데까지만 키운다. */
 	.enlarged { max-width: max(20rem, calc((100svh - 9.25rem) * (var(--ratio)))); }
+	@media (width >= 1100px) {
+		.preview { position: sticky; top: calc(var(--spacing-bar) + var(--toolbar-height) + 1rem); }
+	}
+	@media (width < 48rem) and (height >= 40rem) and (orientation: portrait) {
+		.preview { position: sticky; top: var(--spacing-bar); z-index: 2; }
+	}
 	/* 판정 칸은 창 아래에 붙어 고른 테마와 함께 보인다. 낮은 창에서는 그림을 가리므로 붙지 않는다. */
 	@media (height >= 37.5rem) {
 		.docked {
@@ -779,5 +967,11 @@
 			border-top: 1px solid var(--border); background: var(--background);
 		}
 		:is([data-board], [data-enlarged]) :global(:is(section, button, summary)) { scroll-margin-block: 7rem calc(var(--dock) + 0.5rem); }
+	}
+	@media (width < 48rem) and (height >= 40rem) and (orientation: portrait) {
+		/* 초안으로 이동할 때 위에 붙인 미리보기 아래로 입력칸을 내린다. */
+		[data-enlarged] .preview + div :global(:is(section, form, button, input, select)) {
+			scroll-margin-top: calc(var(--spacing-bar) + var(--preview-height) + 1rem);
+		}
 	}
 </style>

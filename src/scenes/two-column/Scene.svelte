@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+	import { MarkedText, mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
 
-	let { props, mode, canvas }: SceneInput = $props();
+	let { props, marks, mode, canvas }: SceneInput = $props();
 	const hold = useHold();
 
 	const title = $derived(typeof props.title === 'string' ? props.title : '');
@@ -60,7 +60,7 @@
 	그림의 설명은 figcaption 이 읽는다. 같은 글을 대체 글로 또 두면 두 번 읽히므로 alt 는 비운다
 -->
 <section class="two-column" style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<h2 data-object-from={title.trim() ? '/title' : undefined}>{title}</h2>
+	<h2 data-object-from={title.trim() ? '/title' : undefined}><MarkedText {marks} at="/title" text={title} /></h2>
 	<div class="columns">
 		<div class="column" data-column>
 			<ul class="points">
@@ -69,7 +69,7 @@
 						data-object={point.trim() ? '요점' : undefined}
 						data-object-id={point.trim() ? i + 1 : undefined}
 						data-object-from={point.trim() ? `/points/${i}` : undefined}
-					>{point}</li>
+					><span><MarkedText {marks} at={`/points/${i}`} text={point} /></span></li>
 				{/each}
 			</ul>
 		</div>

@@ -66,3 +66,14 @@ export function built(text: string) {
 		return null;
 	}
 }
+
+const themeUndo = v.pipe(v.strictObject({
+	workspace: v.nullable(v.pipe(deckId, v.maxLength(64), v.check((name) => name !== 'main'))),
+	deck: deckId, from: themeId, to: themeId
+}), v.check(({ from, to }) => from !== to));
+export type ThemeUndo = v.InferOutput<typeof themeUndo>;
+export const readThemeUndo = (text: string) => v.parse(themeUndo, JSON.parse(text));
+
+const themeView = v.strictObject({ workspace: themeUndo.pipe[0].entries.workspace, deck: deckId, search: v.pipe(v.string(), v.maxLength(1000)) });
+export type ThemeView = v.InferOutput<typeof themeView>;
+export const readThemeView = (text: string) => v.parse(themeView, JSON.parse(text));

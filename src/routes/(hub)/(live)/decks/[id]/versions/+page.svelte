@@ -17,4 +17,4 @@
 	<title>버전 고르기 · {params.id} · 발표 허브</title>
 </svelte:head>
 
-<EditorEntry Editor={TakeChooser} id={params.id} screen={data.screen} eventsUrl={resolve('/events')} {openEvents} />
+<EditorEntry Editor={TakeChooser} id={params.id} screen={data.screen} unbuilt={data.unbuilt} eventsUrl={resolve('/events')} {openEvents} />

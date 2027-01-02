@@ -47,6 +47,7 @@ export type ElementWarningJson = 'outside' | 'overlap' | 'pushes';
 export type PickedJson = {
 	/** 이 요소 하나만 가리키는 자리 */
 	readonly place: PlaceJson;
+	readonly link?: number | undefined;
 	/** 글 목록의 항목이면 목록의 자리와, 그 목록의 다른 항목을 지금 보이는 요소의 수 */
 	readonly list: { readonly at: string; readonly shown: number } | null;
 	/** 이 요소의 항목과 목록 칸 전체의 항목이 몇 번째인지 */

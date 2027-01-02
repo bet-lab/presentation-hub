@@ -10,7 +10,7 @@ export type JsonValue = string | number | boolean | null | JsonValue[] | { [key:
 
 /** 장면이 선언한 칸. 적지 않은 열쇠는 빠지지 않고 null·false 로 채워져 있다 */
 export type FieldJson =
-	| { kind: 'text'; label: string; description: string | null }
+	| { kind: 'text'; label: string; description: string | null; emphasis?: true }
 	| { kind: 'media'; label: string; description: string | null; pixels: boolean }
 	| { kind: 'list'; description: string | null; item: FieldJson }
 	| { kind: 'beat'; label: string; description: string | null }
@@ -41,7 +41,7 @@ export type SceneMetaJson = {
 export type SceneMetaListJson = { scenes: SceneMetaJson[] };
 
 /** 정지 자리에 그릴 쪽 틀. page 는 쪽 번호(구간 차례, 1부터)이고, 출처 줄을 적지 않은 구간은 source 가 null 이다 */
-export type PageFrameJson = { page: number | null; source: string | null };
+export type PageFrameJson = { page: number | null; source: string | null; footer?: string };
 
 /**
  * 정지 자리 하나. segment 는 구간 번호(0부터), at 은 기준 시각(초), dur 는 앞 자리에서 여기까지의 이동 시간(ms)이다.
@@ -74,10 +74,13 @@ export type SegmentPlanJson = {
 	canvas?: { [key: string]: JsonValue };
 	/** 요소마다 덧씌운 값. 적지 않은 구간에는 없다 */
 	adjust?: { [key: string]: JsonValue }[];
+	links?: { [key: string]: JsonValue }[];
+	marks?: { at: string; text: string; nth?: number; bold?: true; accent?: true }[];
 };
 
 /** 펴 놓은 덱. 정지 자리는 덱 차례이고 번호(0부터)로 가린다 */
 export type TimelineJson = {
+	firstPage?: number;
 	canvas: { w: 1280; h: 720 | 800 };
 	theme: string;
 	/** 덱 전체 글자. 적지 않은 덱에는 없다 */
@@ -141,7 +144,7 @@ export type PlaybackEffectJson = { frame: FrameJson } | { settle: number } | { a
 export type PlaybackInitial = (timeline: TimelineJson, at: number, now: number) => PlaybackJson;
 
 /** 사건 하나를 받아 다음 상태와 효과를 정한다. 효과가 없는 사건은 빈 효과다. 상태나 사건의 꼴이 틀리면 던진다 */
-export type PlaybackStep = (state: PlaybackJson, event: PlaybackEventJson) => { state: PlaybackJson; effects: PlaybackEffectJson[] };
+export type PlaybackStep = (state: PlaybackJson, event: PlaybackEventJson, loopMs?: number) => { state: PlaybackJson; effects: PlaybackEffectJson[] };
 
 /** 키(물리 키의 code)가 일으키는 사건. 되풀이되는 키와 목록 밖의 키는 null 이다 */
 export type KeyCommand = (key: { code: string; repeat: boolean }) => PlaybackEventJson | null;
@@ -163,6 +166,9 @@ export type LinkSnapshotJson = {
 	total: number;
 	/** 발표 시계를 아직 재지 않는다. 그때 elapsedMs 는 0 이다 */
 	clockWaiting?: true;
+	looping?: true;
+	loopSeconds?: number;
+	loopPaused?: true;
 	time: number;
 	elapsedMs: number;
 	/** 작업 공간에서 노트를 뺀 화면 서명 */
@@ -179,6 +185,7 @@ export type LinkSnapshotJson = {
 	zoom?: ZoomJson;
 	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
 	zoomTurn?: number;
+	fullscreen?: 'on' | 'off';
 	tool?: DrawingTool;
 };
 
@@ -191,7 +198,7 @@ export type ZoomJson = { x: number; y: number; w: number; h: number };
  * 되돌린다. 이 셋은 보낸 발표자 보기(win)와 그 창이 보고 있던 확대의 차례(turn)를 함께 싣는다
  */
 export type LinkOrderJson = {
-	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
+	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'pauseLoop' | 'resumeLoop' | 'endLoop' | 'coverBlack' | 'coverWhite' | 'enterFullscreen' | 'exitFullscreen' | 'aim' | 'zoom' | 'unzoom' | DrawingTool; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
 };
 
 export type DrawingTool = 'off' | 'laser' | 'pen';
@@ -202,6 +209,7 @@ export type TraceJson =
 /** 무대가 내는 면: 지금 자리를 읽게 하고 명령을 받는다 */
 export type LinkSource = {
 	sourceStops?: readonly number[];
+	fallbackStops?: readonly [number, number][];
 	state(): LinkSnapshotJson;
 	onCommand(order: LinkOrderJson): void;
 	onTrace?(win: string, turn: number, data: TraceJson): void;

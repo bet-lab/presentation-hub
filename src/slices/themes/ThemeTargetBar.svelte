@@ -7,7 +7,7 @@
 
 	let {
 		mode, deck, title, showDeckId = false, duplicateDecks = new Set<string>(), slideCount, usingId, usingName, selected, place, stop, total, editHref, decks, canChooseDeck,
-		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction
+		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction, editTheme, insertTemplate, application
 	}: {
 		mode: 'compare' | 'enlarged';
 		/** 비어 있으면 내장 견본 덱을 보는 중이다 */
@@ -35,6 +35,10 @@
 		language?: string;
 		chooseDeck: (id: string) => void;
 		useAction?: Snippet<[ThemeMeta]>;
+		/** 보던 장면에서 초안을 여는 단추. 검사 칸이나 초안이 열려 있으면 그쪽에 있다 */
+		editTheme?: Snippet<[ThemeMeta]>;
+		insertTemplate?: Snippet;
+		application?: Snippet;
 	} = $props();
 
 	let pickingDeck = $state(false);
@@ -102,10 +106,12 @@
 				{#if editHref}
 					<Button variant="outline" href={editHref} class="max-sm:w-full [@media(hover:none)]:min-h-11">덱 편집 열기</Button>
 				{/if}
+				{#if selected && editTheme}<span class="contents max-sm:*:w-full">{@render editTheme(selected)}</span>{/if}
 				{#if selected && usingId && useAction}
 					{@render useAction(selected)}
 				{/if}
 			</div>
+			{@render application?.()}
 		</section>
 	{:else}
 		<section aria-label="견본 덱 안내" data-target-summary="specimen"
@@ -132,12 +138,16 @@
 						</p>
 					{/if}
 				</div>
-				{#if canChooseDeck}
-					<Button variant="outline" bind:ref={pickTrigger} aria-expanded={pickingDeck}
-						class="max-sm:w-full [@media(hover:none)]:min-h-11"
-						onkeydown={onPickerKey}
-						onclick={() => { pickingDeck = !pickingDeck; }}>적용할 덱 선택</Button>
-				{/if}
+				<div class="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
+					{#if selected && editTheme}<span class="contents max-sm:*:w-full">{@render editTheme(selected)}</span>{/if}
+					{@render insertTemplate?.()}
+					{#if canChooseDeck}
+						<Button variant="outline" bind:ref={pickTrigger} aria-expanded={pickingDeck}
+							class="max-sm:grow [@media(hover:none)]:min-h-11"
+							onkeydown={onPickerKey}
+							onclick={() => { pickingDeck = !pickingDeck; }}>적용할 덱 선택</Button>
+					{/if}
+				</div>
 			</div>
 			{#if pickingDeck && canChooseDeck}
 				<div class="min-w-0 space-y-2 border-t border-border pt-2" role="group" aria-label="적용할 덱 목록">
@@ -198,6 +208,7 @@
 		{#if editHref}
 			<Button variant="outline" href={editHref} class="shrink-0 [@media(hover:none)]:min-h-11">덱 편집 열기</Button>
 		{/if}
+		{@render application?.()}
 	</div>
 {:else if selected || total > 0}
 	<!-- 휴대폰에서는 바로 위의 고르개 셋이 같은 덱, 테마, 자리를 보이므로 그림에 자리를 준다. 옆자리가 좁은 화면에서는 아래 줄로 내려 접히지 않게 하고, 넓은 화면에서는 검색 칸의 글과 같은 높이에 둔다 -->

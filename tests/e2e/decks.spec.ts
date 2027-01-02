@@ -478,17 +478,17 @@ test('받을 수 있는 오프라인 파일이 없으면 이유를 말하고, �
 		state = next;
 		await openDecks(page, '/decks', 'demo');
 		await (await deckMenuItem(page, DEMO_TITLE, '내보내기…', card(page, 'demo'))).click();
-		await expect(dialog).toContainText('파일을 받은 사람이 노트를 읽을 수 있습니다.');
+		await expect(dialog).toContainText('노트를 뺀 파일을 받습니다.');
 		// 읽기 전용인 곳에서는 이름을 바꿀 수 없다
 		await expect(dialog.getByTestId('export-name')).toHaveText('demo.html');
 		await expect(dialog.getByRole('button', { name: '이름 바꾸기' })).toHaveCount(0);
 		await expect(dialog.getByTestId('export-state')).toContainText(text);
 		if (next === 'ready' || next === 'placeholder') {
-			await expect(get).toHaveAttribute('href', '/decks/demo/offline');
+			await expect(get).toHaveAttribute('href', /^\/decks\/demo\/offline\?notes=off&tag=.+&generation=.+$/);
 			await expect(get).toHaveAttribute('download', 'demo.html');
-			await dialog.getByRole('checkbox', { name: '발표자 노트 포함' }).uncheck();
-			await expect(dialog).toContainText('노트를 뺀 파일을 받습니다.');
-			await expect(get).toHaveAttribute('href', '/decks/demo/offline?notes=off');
+			await dialog.getByRole('checkbox', { name: '발표자 노트 포함' }).check();
+			await expect(dialog).toContainText('파일을 받은 사람이 노트를 읽을 수 있습니다.');
+			await expect(get).toHaveAttribute('href', /^\/decks\/demo\/offline\?tag=.+&generation=.+$/);
 			await expect(get).toHaveAttribute('download', 'demo.html');
 		} else {
 			await expect(get).toHaveCount(0);
@@ -525,7 +525,8 @@ test('받는 창에서 HTML·PDF·ZIP을 바로 고르고 PDF 두 방식의 쪽�
 		await expect(html).toBeChecked();
 		await expect(dialog.getByRole('radio')).toHaveCount(3);
 		await expect(name).toHaveText('demo.html');
-		await expect(notes).toBeChecked();
+		await expect(notes).not.toBeChecked();
+		await expect(dialog.getByRole('combobox', { name: '발표 구성' })).toHaveCount(0);
 	};
 	await openDecks(page, '/decks', 'demo');
 	await show();
@@ -534,23 +535,30 @@ test('받는 창에서 HTML·PDF·ZIP을 바로 고르고 PDF 두 방식의 쪽�
 	// ZIP 은 HTML 처럼 구워 둔 파일이고 노트를 뺄 수 있다. HTML을 고르면 노트 설정이 남는다
 	await dialog.getByRole('radio', { name: 'ZIP' }).check();
 	await expect(name).toHaveText('demo.zip');
-	await expect(link).toHaveAttribute('href', '/decks/demo/offline?format=zip');
+	await expect(link).toHaveAttribute('href', /offline\?format=zip&notes=off&tag=/);
+	await notes.check();
+	await expect(link).toHaveAttribute('href', /offline\?format=zip&tag=/);
 	await expect(link).toHaveAttribute('download', 'demo.zip');
 	await notes.uncheck();
-	await expect(link).toHaveAttribute('href', '/decks/demo/offline?format=zip&notes=off');
+	await expect(link).toHaveAttribute('href', /offline\?format=zip&notes=off&tag=/);
 	await html.check();
 	await expect(name).toHaveText('demo.html');
-	await expect(link).toHaveAttribute('href', '/decks/demo/offline?notes=off');
+	await expect(link).toHaveAttribute('href', /offline\?notes=off&tag=/);
 
 	// PDF 를 고른 채 닫아도 다시 열면 HTML 이다. 닫기 전에 읽던 장면 수는 늦게 와도 다시 연 창의 쪽 수가 되지 않는다
+	await dialog.getByRole('button', { name: '취소' }).click();
 	const late = Promise.withResolvers<void>();
 	const answered = Promise.withResolvers<void>();
-	await page.route('**/decks/demo/stops', async (route) => {
+	await page.route('**/decks/demo/export?run=', async (route) => {
+		const response = await route.fetch();
+		const list = await response.json();
+		list.slides[0].stops = 99;
 		await late.promise;
-		await route.fulfill({ json: { stops: 99 } }).catch(() => {});
+		await route.fulfill({ response, json: list }).catch(() => {});
 		answered.resolve();
 	}, { times: 1 });
-	const counting = page.waitForRequest('**/decks/demo/stops');
+	const counting = page.waitForRequest('**/decks/demo/export?run=');
+	await show();
 	await pdf.check();
 	await steps.check();
 	await counting;
@@ -620,7 +628,9 @@ test('받는 창에서 HTML·PDF·ZIP을 바로 고르고 PDF 두 방식의 쪽�
 	await page.keyboard.press('Escape');
 	await cut;
 	await expect(dialog).toHaveCount(0);
-	expect(asked).toEqual([['slide'], ['stop'], ['stop']].map(([pages]) => ['POST', { format: 'pdf', pages, missing: [] }]));
+	expect(asked).toEqual([['slide'], ['stop'], ['stop']].map(([pages]) => ['POST', {
+		format: 'pdf', pages, missing: [], selection: { run: '', tag: expect.any(String), generation: expect.any(String) }
+	}]));
 
 	// 구운 파일이 없는 덱도 PDF 는 만들어 본다. 슬라이드가 없으면 만들지 않는다
 	for (const [next, can] of [['failed', true], ['empty', false]] as const) {
@@ -640,11 +650,6 @@ test('두 덱에서 PDF 누락이 바뀌어도 각 덱의 예전 쪽수와 확�
 		await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 60000\nevent: decks\ndata: {"revision":"new"}\n\n' }).catch(() => {});
 	});
 	const requests: unknown[] = [];
-	let stops = 0;
-	await page.route('**/decks/demo/stops', (route) => {
-		stops++;
-		return route.fulfill({ json: { stops: 9 } });
-	});
 	const dialog = page.getByRole('dialog', { name: '내보내기' });
 	const modes = dialog.getByRole('radiogroup', { name: 'PDF 출력 방식' });
 	const warning = dialog.locator('[data-component-warning]');
@@ -676,7 +681,6 @@ test('두 덱에서 PDF 누락이 바뀌어도 각 덱의 예전 쪽수와 확�
 	await expect(warning).toContainText('2번 · sample-card');
 	await expect(warning).not.toContainText('pie-chart');
 	expect(requests).toEqual([[], [], []]);
-	expect.soft(stops).toBe(1);
 	refresh.resolve();
 	await expect(dialog.locator('#pdf-stop-total')).toHaveText('9쪽');
 	await dialog.getByRole('radio', { name: '슬라이드별 PDF' }).check();
@@ -694,7 +698,7 @@ test('PDF 누락이 목록과 다르면 두 출력 방식 모두 예전 쪽수�
 		const list = await response.json();
 		list.revision = current ? 'new' : 'old';
 		const demo = list.decks.find((deck: { id: string }) => deck.id === 'demo');
-		Object.assign(demo, current ? { missing: moved } : { segmentCount: 1 });
+		Object.assign(demo, current ? { missing: moved, tag: '"' + '0'.repeat(64) + '"' } : { segmentCount: 1 });
 		await route.fulfill({ response, json: list });
 	});
 	await page.route('**/events', async (route) => {
@@ -704,7 +708,12 @@ test('PDF 누락이 목록과 다르면 두 출력 방식 모두 예전 쪽수�
 			body: 'retry: 60000\nevent: decks\ndata: {"revision":"new"}\n\n'
 		}).catch(() => {});
 	});
-	await page.route('**/decks/demo/stops', (route) => route.fulfill({ json: { stops: current ? 9 : 1 } }));
+	await page.route('**/decks/demo/export?run=', async route => {
+		const response = await route.fetch();
+		const list = await response.json();
+		if (!current) list.slides = [{ ...list.slides[0], stops: 1 }];
+		await route.fulfill({ response, json: list });
+	});
 	await page.route('**/decks/demo/export', (route) => route.fulfill({ status: 409, json: { missing } }));
 	await openDecks(page, '/decks', 'demo');
 	await (await deckMenuItem(page, DEMO_TITLE, '내보내기…', card(page, 'demo'))).click();

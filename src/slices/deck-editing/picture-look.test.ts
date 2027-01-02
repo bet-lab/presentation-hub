@@ -1,7 +1,7 @@
 /** 그림의 이름이 보이는 것이 달라질 때만 바뀌고, 서버가 그 이름의 그림만 그리는지 본다. */
 import { describe, expect, it } from 'vitest';
 import { formatDeck, type DeckJson, type KeptTakeJson, type SegmentJson } from './format.wire.ts';
-import { documentLanguage, lookName, openLook, pictureDeck, pictureUrl, readPictureWant, shownTake, type PictureWant } from './picture-look.client.ts';
+import { contentName, documentLanguage, lookName, openLook, pictureDeck, pictureUrl, readPictureWant, shownTake, type PictureWant } from './picture-look.client.ts';
 import { useTakes } from './takes.client.ts';
 
 const generation = { id: 'a'.repeat(16) };
@@ -232,4 +232,10 @@ it('앞 장의 제외가 쪽 번호나 이어지는 시간에 영향을 줄 때�
 	expect(name(true, false, 'other')).toBe(name(false, false, 'other'));
 	expect(name(true, true)).not.toBe(name(false, true));
 	expect(name(true, false, 'old')).not.toBe(name(false, false, 'old'));
+});
+
+it('부분 강조만 다른 슬라이드를 구별하고 평문 이름은 유지한다', () => {
+	const plain = contentName(segment);
+	expect(contentName({ ...segment, marks: [{ at: '/title', text: '처음', bold: true }] })).not.toBe(plain);
+	expect(plain).toBe('13a8e15180bcd5c8');
 });

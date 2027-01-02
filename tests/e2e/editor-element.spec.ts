@@ -494,7 +494,7 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
 	await controls.open((deck) => {
 		deck.theme = 'night-field';
-		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes }, beats: [] }];
+		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes }, beats: [] }];
 	});
 	const at = await middle(said(page, TITLE));
 	await page.mouse.click(at.x, at.y);
@@ -520,6 +520,15 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 		expect(adjust(deck, 'boxes')).toEqual([expect.objectContaining({ at: '/boxes/0', size: 48, font: expect.any(String) })]);
 		await expect(said(tab, TITLE)).not.toHaveCSS('font-family', family);
 	});
+	const link = page.locator('[data-element-link]');
+	async function webLink(at: string, url: string) {
+		await link.getByRole('combobox', { name: '링크', exact: true }).selectOption('web');
+		await link.getByRole('textbox', { name: '웹 주소' }).fill(url);
+		await controls.save('setLinks', () => button(link, '적용').click(), async (_, deck) => {
+			expect(deck.segments[0].links?.at(-1)).toMatchObject({ at, to: { url } });
+		});
+	}
+	await webLink('/boxes/0', 'https://example.org/text');
 	// 두 번 누르면 그 상자의 글 칸으로 간다
 	const again = await middle(said(page, TITLE));
 	await page.mouse.dblclick(again.x, again.y);
@@ -532,6 +541,7 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	await order.click();
 	await page.getByRole('option', { name: /^4\./ }).click();
 	await expect(panel(page)).toHaveCount(0);
+	await webLink('/boxes/3', 'https://example.org/');
 	// 다른 상자의 글을 쓰던 중에 두 번 눌러도 쓰던 글을 저장하고 누른 상자의 글로 간다
 	await order.click();
 	await page.getByRole('option', { name: /^1\./ }).click();
@@ -555,7 +565,7 @@ test('자유 배치에서 상자의 글을 쓰다가 무대에서 다른 상자�
 	const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
 	const other = boxes.findIndex((one: { kind: string }, index: number) => index > 0 && one.kind === 'text');
 	await controls.open((deck) => {
-		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes }, beats: [] }];
+		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes }, beats: [] }];
 	});
 	const words = page.getByRole('textbox', { name: '글', exact: true });
 	/** 쓰는 글을 무대가 다 그릴 때까지 기다린다 */
@@ -1045,7 +1055,7 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 		await controls.open(async (deck) => {
 			deck.segments = [
 				{ id: 'cover', scene: 'cover', sceneVersion: 1, seed: 1, props: await preview('cover'), beats: [], adjust: [{ at: '/title', ...fixed }] },
-				{ id: 'boxes', scene: 'free-layout', sceneVersion: 2, seed: 2, props: { boxes }, beats: [] },
+				{ id: 'boxes', scene: 'free-layout', sceneVersion: 3, seed: 2, props: { boxes }, beats: [] },
 				{ id: 'number', scene: 'big-number', sceneVersion: 1, seed: 3, props: await preview('big-number'), beats: [] }
 			];
 		});
@@ -1105,7 +1115,7 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 		const props = await preview('free-layout');
 		const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
 		await controls.open((deck) => {
-			deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes }, beats: [] }];
+			deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes }, beats: [] }];
 		});
 		const pressed = await page.evaluateHandle(() => {
 			const seen: string[] = [];
@@ -1159,5 +1169,49 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 			expect(adjust(deck)).toEqual([{ at: '/title', move: [expect.any(Number), 0] }]);
 			return Promise.resolve();
 		});
+	});
+});
+
+test.describe('그림 링크의 터치', () => {
+	test.use({ hasTouch: true, isMobile: true });
+
+	test('화면을 채운 그림에서 쓸거나 가장자리를 누르면 넘기고 가운데는 링크를 따른다', async ({ controls }) => {
+		const image = (await preview('free-layout')).boxes[3];
+		const props = { boxes: [{ ...image, x: 0, y: 0, width: 1280, height: 720 }] };
+		const slide = { scene: 'free-layout', sceneVersion: 2, seed: 1, props, beats: [] };
+		await controls.open(deck => {
+			deck.segments = [
+				{ ...slide, id: 'first', links: [{ at: '/boxes/0', to: { segment: 'last' } }] },
+				{ ...slide, id: 'middle', links: [{ at: '/boxes/0' }] },
+				{ ...slide, id: 'last' }
+			];
+		});
+		const page = await controls.present(0);
+		try {
+			await page.setViewportSize({ width: 390, height: 844 });
+			const finger = await page.context().newCDPSession(page);
+			const swipe = async (x: number) => {
+				await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 195, y: 422 }] });
+				await finger.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: 422 }] });
+				await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+			};
+			const at = async (stop: number) => {
+				await expect(page).toHaveURL(new RegExp('&at=' + stop + '$'));
+				await page.evaluate(() => window.__deck.ready());
+			};
+			await expect(page.locator('.ph-stage:not([inert]) [data-ph-link]')).toBeVisible();
+			await swipe(70);
+			await at(1);
+			await page.touchscreen.tap(195, 422);
+			await expect(page.locator('.ph-missing-notice')).toContainText('링크가 꺼져 있습니다.');
+			await swipe(320);
+			await at(0);
+			await page.touchscreen.tap(365, 422);
+			await at(1);
+			await page.touchscreen.tap(25, 422);
+			await at(0);
+			await page.touchscreen.tap(195, 422);
+			await at(2);
+		} finally { await page.close(); }
 	});
 });

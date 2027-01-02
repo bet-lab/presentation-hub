@@ -24,7 +24,7 @@ test.beforeEach(async ({ page, controls }) => {
 		deck.segments = [
 			{ id: 'words', scene: 'title', sceneVersion: 1, seed: 1, props: { title: '규칙과 무늬' }, beats: [] }, row,
 			{ id: 'grid', scene: 'image-grid', sceneVersion: 1, seed: 2, props: { title: '두 그림', pictures: [image('앞'), image('뒤')] }, beats: [] },
-			{ id: 'free', scene: 'free-layout', sceneVersion: 2, seed: 3, props: { boxes: [] }, beats: [] },
+			{ id: 'free', scene: 'free-layout', sceneVersion: 3, seed: 3, props: { boxes: [] }, beats: [] },
 			{ id: 'large', scene: 'full-image', sceneVersion: 3, seed: 4, props: { image: old, caption: '무늬', fit: 'fill', zoom: 2, centerX: 0.3, centerY: 0.4 }, beats: [] }
 		];
 	});
@@ -306,7 +306,7 @@ test('직접 조작하는 동안에는 받지 않고, 엑셀의 표는 그림으
 	await expect(hint(page)).toHaveText('직접 조작을 끝낸 뒤 그림을 넣으세요.');
 	await drop();
 	await notice(page, '직접 조작을 끝낸 뒤 그림을 넣으세요.');
-	await button(page, '조작 종료').click();
+	await button(page, '직접 조작 끝내기').click();
 	await cover(page).focus();
 	await paste(page, buffer, { 'text/plain': '봄\t12', 'text/html': '<table><tr><td>봄</td><td>12</td></tr></table>' });
 	await controls.unchanged();

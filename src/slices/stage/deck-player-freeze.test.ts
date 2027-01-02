@@ -216,3 +216,28 @@ describe('그림을 세워 두기', () => {
 		expect(h.remembered.at(-1)).toBe(1);
 	});
 });
+
+it('반복을 이동 중 멈춰도 진행도와 시각이 이어지고, 종료한 이동에는 도착 후 대기도 걸지 않는다', async () => {
+	const prior = location.href;
+	try {
+		history.replaceState(null, '', '?loop=5');
+		const { h } = await presenting({ ...FLOW, stops: FLOW.stops.map((stop, i) => i === 1 ? { ...stop, autoAfter: 1500 } : stop) });
+		tap('ArrowRight');
+		await pass(h, 2);
+		tap('KeyK');
+		await pass(h, 10);
+		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 1, t: 0.25, time: 0.2 });
+		tap('KeyK');
+		await pass(h, 1);
+		expect(h.playback.frames.at(-1)).toMatchObject({ stop: 1, t: 0.5, time: 0.4 });
+		tap('KeyX');
+		await pass(h, 5);
+		expect(h.timers()).not.toContain(1500);
+		tap('Home');
+		tap('ArrowRight');
+		await pass(h, 8);
+		expect(h.timers()).toContain(1500);
+	} finally {
+		history.replaceState(null, '', prior);
+	}
+});

@@ -5,6 +5,14 @@ export class Next {
 	declare private readonly nominal: void;
 }
 
+export class EnterFullscreen {
+	declare private readonly nominal: void;
+}
+
+export class ExitFullscreen {
+	declare private readonly nominal: void;
+}
+
 export class Prev {
 	declare private readonly nominal: void;
 }
@@ -12,6 +20,18 @@ export class Prev {
 export class GoTo {
 	declare private readonly nominal: void;
 	constructor(readonly at: StopIndex) {}
+}
+
+export class PauseLoop {
+	declare private readonly nominal: void;
+}
+
+export class ResumeLoop {
+	declare private readonly nominal: void;
+}
+
+export class EndLoop {
+	declare private readonly nominal: void;
 }
 
 export class ResetClock {
@@ -62,7 +82,7 @@ export class Command {
 		readonly win: WindowId,
 		readonly seq: CommandSeq,
 		readonly restart: RestartId,
-		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut | SelectTool
+		readonly action: Next | Prev | GoTo | PauseLoop | ResumeLoop | EndLoop | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut | SelectTool | EnterFullscreen | ExitFullscreen
 	) {}
 }
 

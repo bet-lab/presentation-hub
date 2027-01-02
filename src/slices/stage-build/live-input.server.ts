@@ -30,6 +30,7 @@ export type LiveInput = {
 	media: string[];
 	segmentIds: string[];
 	sourceIndices?: number[];
+	firstPage?: number;
 	canvas: { w: number; h: number };
 	hasPlaceholder: boolean;
 	stageFailed: boolean;
@@ -128,6 +129,7 @@ export async function inputOf(
 	return {
 		...(notes && { notes }),
 		...(opened.sourceIndices && { sourceIndices: opened.sourceIndices }),
+		...(deck.firstPage && { firstPage: deck.firstPage }),
 		input, derived, deckHash, mediaHash, render, scenes, theme, media: [...media], segmentIds, hasPlaceholder, canvas: presenter.canvas,
 		stageFailed: !current.lastBuild?.ok,
 		state: !segments.length ? 'empty' : failed || missing.length || !current.lastBuild?.ok ? 'failed' : 'checking'

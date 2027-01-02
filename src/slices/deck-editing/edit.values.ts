@@ -39,13 +39,25 @@ export class Fields {
 		return new Fields({ ...this.data, segments: rows.map((row) => row.data) });
 	}
 
+	withSplit(id: SegmentId, next: SegmentId): Fields {
+		const runs = this.data['runs'];
+		if (!Array.isArray(runs)) return this;
+		return this.with(new Fields({ runs: runs.map(run => {
+			const ids: string[] = run.segments;
+			if (!ids.includes(id.text)) return run;
+			return { ...run, segments: ids.flatMap(value => value === id.text ? [value, next.text] : value === next.text ? [] : [value]) };
+		}) }));
+	}
+
 	inSectionOf(other: Fields): Fields {
 		return this.with(new Fields({ section: other.data['section'] ?? null, skip: other.data['skip'] ?? null }));
 	}
 
 	withProps(props: Props, { links, marks }: Annotations): Fields {
 		return this.with(new Fields({
-			props: props.json, links: links.length ? links : null, marks: marks.length ? marks : null
+			props: props.json, links: links.length ? links : null, marks: marks.length ? marks.map(({ style, ...place }) => ({
+				...place, ...(style & 1 && { bold: true }), ...(style & 2 && { accent: true })
+			})) : null
 		}));
 	}
 

@@ -69,3 +69,22 @@ export const nearestWeight = ({ weights }: ThemeFamily, weight: number): number 
 
 /** 「700 굵게」 */
 export const weightLabel = (weight: number): string => [String(weight), WEIGHT_LABELS.get(weight)].filter(Boolean).join(' ');
+
+/** CSS의 bolder와 현재 굵기가 같은 파일·같은 축 값을 쓰면 획을 덧그리는 굵기도 제공하지 않는다. */
+export function sameBoldWeight(weight: number, faces: readonly string[]) {
+	if (!faces.length || !Number.isFinite(weight)) return false;
+	const ranges = faces.map(face => face.trim().split(/\s+/).map(value =>
+		value === 'normal' ? 400 : value === 'bold' ? 700 : Number(value)));
+	if (ranges.some(range => range.some(value => !Number.isFinite(value)))) return false;
+	// CSS Fonts의 굵기 맞춤은 400~500에서만 500까지 굵은 쪽, 가는 쪽, 나머지 굵은 쪽 순서다.
+	function matched(asked: number) {
+		const candidates = ranges.map(range => Math.max(Math.min(...range), Math.min(asked, Math.max(...range))));
+		const lighter = Math.max(...candidates.filter(value => value <= asked));
+		const heavier = Math.min(...candidates.filter(value => value >= asked));
+		if (asked > 500 || (asked >= 400 && heavier <= 500)) return Number.isFinite(heavier) ? heavier : lighter;
+		return Number.isFinite(lighter) ? lighter : heavier;
+	}
+	const bolder = weight < 350 ? 400 : weight < 550 ? 700 : Math.max(900, weight);
+	const bold = matched(bolder);
+	return bold === matched(weight) || (bolder >= 600 && bold < 600);
+}

@@ -30,7 +30,7 @@ async function restored(
 	});
 	if (!response.ok || response.headers.get('etag') !== receipt.tag || response.headers.get('x-deck-writable') !== '1' ||
 		response.headers.has('x-deck-held')) return null;
-	const file = readNoteFile(await response.json(), store.id);
+	const file = readNoteFile(await response.json(), store.id, store.runStops);
 	const values = file && sameNotePosition(file, item) && requestedValues(file, item);
 	if (!values || (receipt.applied === 'screen' && values.note !== item.source) ||
 		(receipt.applied === 'note' && Object.entries(values.props).some(([key, text]) => text !== item.props[key]))) return null;

@@ -1125,7 +1125,8 @@ export function createMoveDrawing(o: MoveDrawingOptions): MoveDrawing {
 			recordFailure(work, why);
 			return;
 		}
-		// 전체 비교는 정지 자리만 차례로 연다. 이웃의 매체 실패로 지금 장면까지 놓치지 않도록 미리 띄우지 않는다.
+		// 전체 비교와 한 장만 찍을 때는 숨은 이웃을 불러오기 전에 뺀다. 이웃의 매체 실패로 지금 장면까지 놓치지 않는다.
+		// 전환으로 겹쳐 보이는 층은 남긴다.
 		work.draws = o.onlyCurrent ? draws.filter((draw) => !(draw.visibility instanceof Hidden)) : draws;
 		present(work);
 		// 한 틱에는 주 장면 하나만 센다. 모핑은 두 그림을 고정해 update가 없어도 프레임은 흐른다.

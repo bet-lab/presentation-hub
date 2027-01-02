@@ -15,7 +15,7 @@ const IMAGE = 'media:fffa7f97b54be645c45ec17f6dc9815413e777d6950e68372ca0dfcf6de
 const VIDEO = 'media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449';
 const TEXT = '같은 문장';
 const image = { kind: 'image', src: IMAGE, caption: TEXT };
-const box = { kind: 'text', x: 95, y: 170, width: 400, height: 50, rotation: 0, appear: 0, text: TEXT,
+const box = { kind: 'text', x: 95, y: 170, width: 400, height: 50, rotation: 0, group: 0, appear: 0, text: TEXT,
 	font: '--font-sans', color: '--color-text-primary' };
 
 const scenes = [
@@ -41,7 +41,7 @@ const scenes = [
 ];
 
 test.use({ viewport: { width: 1440, height: 900 }, own: { fill: (root: string) => putDeck(root, ID, deckJson({
-	id: ID, title: '같은 값의 물체', segments: scenes.map(({ scene, props, beats = [] }) => ({ id: scene, scene, sceneVersion: scene === 'free-layout' ? 2 : 1, seed: 1, props, beats }))
+	id: ID, title: '같은 값의 물체', segments: scenes.map(({ scene, props, beats = [] }) => ({ id: scene, scene, sceneVersion: scene === 'free-layout' ? 3 : 1, seed: 1, props, beats }))
 })) } });
 test.describe.configure({ timeout: 180_000 });
 

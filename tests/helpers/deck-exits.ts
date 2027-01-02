@@ -6,7 +6,7 @@ import type { HubApp } from '../../src/apps/hub-server/compose.ts';
 /** 시험이 하나씩 여는 출구 */
 export const DECK_EXITS = [
 	'present', 'presenter', 'presenter-card', 'card', 'capture', 'stops', 'inspection', 'thumbnail', 'version-capture', 'version-stops', 'version-thumbnail',
-	'picture', 'version-picture', 'embed', 'list', 'slides', 'bake-input', 'baked-file', 'pdf', 'check', 'review', 'final'
+	'picture', 'version-picture', 'embed', 'list', 'slides', 'bake-input', 'baked-file', 'pdf', 'png', 'check', 'review', 'final'
 ] as const;
 export type DeckExit = (typeof DECK_EXITS)[number];
 
@@ -29,7 +29,7 @@ export const HUB_ANSWERS = {
 	// 구워 둔 HTML 이나 ZIP 파일을 그대로 내려준다
 	offline: ['baked-file'],
 	// PDF 는 PDF 명령과 같은 함수로 열고 같은 요청을 지어 찍는다. 실험의 HTML 과 ZIP 은 굽기 명령이 만든다
-	exportDeck: ['pdf', 'baked-file'],
+	exportDeck: ['pdf', 'png', 'baked-file'],
 	decks: ['list', 'bake-input'], workspaceDecks: ['list'],
 	slides: ['slides'], workspaceSlides: ['slides'],
 	// 원문이 아닌 답은 실험을 견준 것과 검사한 후보를 찍는 명령(썸네일과 같은 길), 보관한 최종본(HTML 은 자동 굽기와 같은 길)이다
@@ -56,7 +56,7 @@ export const DECK_READERS = [
  */
 export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/decks.server.ts': ['readerFor'],
-	'src/apps/open-deck.server.ts': ['openDeck', 'openDeckSource', 'openInspectionDeck'],
+	'src/apps/open-deck.server.ts': ['openDeckSource', 'openInspectionDeck', 'openOriginalSource'],
 	'src/apps/deck-version.server.ts': ['openUsedVersion'],
 	'src/apps/look-picture.server.ts': ['openDeckVersion', 'openDeckWithTakes'],
 	// 매체 검사는 쓰지 않는 버전의 매체까지 이름만 모은다
@@ -72,7 +72,7 @@ export const DECK_OPENED_AT: Record<string, readonly string[]> = {
 	'src/apps/hub-server/authoring.server.ts': ['openDeckWithMedia'],
 	'src/apps/hub-server/compose.ts': [
 		'deckReviewApi', 'deckSaveApi', 'keptDeck', 'listDecksForScreen', 'listSlides', 'openBakeDeck', 'openDeck', 'openDeckText', 'openDeckWithMedia',
-		'openInspectionWithMedia', 'openLookWithMedia', 'openPdfDeck', 'openVersionWithMedia', 'reopenedDeck'
+		'openInspectionWithMedia', 'openLookWithMedia', 'openPdfDeck', 'openPresentation', 'openVersionWithMedia', 'reopenedDeck'
 	],
 	// 미리 찍을 그림을 고르려고 읽는다. 그림은 썸네일과 편집 화면의 그림을 청할 때와 같은 길로 찍는다
 	'src/apps/hub-server/listed-pictures.server.ts': ['listDecks', 'openDeckWithTakes'],

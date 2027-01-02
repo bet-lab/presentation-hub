@@ -11,9 +11,11 @@
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { DragDropManager } from '@dnd-kit/dom';
 	import { DragDropProvider, DragOverlay, type DragDropEventHandlers } from '@dnd-kit/svelte';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import X from '@lucide/svelte/icons/x';
 	import SearchField from '$hub-ui/parts/SearchField.svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
+	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { dragPlugins } from './drag.client.ts';
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
 	import type { EditorPart, EditorView } from './editor.client.ts';
@@ -21,8 +23,12 @@
 	import { cellAfter, goToCell } from './scene-choice.client.ts';
 	import { chooseAll, liftRow, neighbor, pickRow, segmentRows, writing, type MoveLift, type MoveRequest, type Row } from './segment-list.client.ts';
 	import { showRow } from './segment-moves.client.ts';
-	import { gapStops, isSettled, markGap, nearestMark, placeText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
+	import { gapStops, sectionStanding, sectionStep, unchangedDrop, markGap, nearestMark, moveText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
 	import { searchRows } from './segment-search.client.ts';
+	import SectionName from './SectionName.svelte';
+	import { consecutive } from './sections.client.ts';
+	import RunEditor from './RunEditor.svelte';
+	import SkipItems from './SkipItems.svelte';
 	import { tileGrid } from './slide-view.client.ts';
 	import { touchChoice } from './touch-choice.svelte.ts';
 
@@ -46,7 +52,16 @@
 	let lifted = $state.raw<MoveLift | null>(null);
 	let mark = $state.raw<Mark | null>(null);
 	let keyboard = $state(false);
+	/** 처음 열어 보기만 했을 때는 아래 줄 그대로다. 직접 고르면 한 장도 메뉴를 연다. */
+	let picked = $state(false);
+	let menu = $state(false);
+	let menuIds = $state.raw<string[]>([]);
+	const aimed = () => {
+		const { chosen } = actions.current();
+		return !hidden && chosen.length === menuIds.length && chosen.every((id, index) => id === menuIds[index]);
+	};
 	let speech = $state('');
+	let naming = $state<ReturnType<typeof SectionName>>();
 	let origin: HTMLElement | null = null;
 	/** 이어서 고를 때 처음 고른 구간 */
 	let anchor: string | null = null;
@@ -84,7 +99,7 @@
 	const carriedObject = $derived(carried + (carried.endsWith('장') ? '을' : '를'));
 	/** 아래 줄에 보이는 글. 옮기는 동안에는 놓을 자리다 */
 	const status = $derived.by(() => {
-		if (lifted) return gap === null ? '놓을 자리로 옮기세요.' : placeText(deck.segments, lifted.ids, gap, shown);
+		if (lifted) return gap === null ? '놓을 자리로 옮기세요.' : moveText(deck, lifted.ids, gap, shown, mark?.side);
 		if (view.chosen.length > 1) return `${view.chosen.length}장 선택` + (hidden === view.chosen.length ? ' · 모두 검색에 가려져 있습니다.' : hidden ? ` · ${hidden}장은 검색에 가려져 있고, 옮기면 함께 움직입니다.` : '');
 		return searching ? `${shown.length}장 찾음` : `${entries.rows.length}장 · 장면 ${entries.count}개`;
 	});
@@ -144,6 +159,7 @@
 		const now = actions.current();
 		const next = pickRow(now, by === 'toggle' && now.chosen.length > 1 ? entries.rows : shown, row.id, anchor, by);
 		anchor = next.anchor;
+		picked = true;
 		actions.choose(next.ids, next.now === now.segment?.id ? undefined : { segment: next.now, beat: 0 }, focus);
 		speech = by === 'one' ? '' : `슬라이드 ${next.ids.length}장을 골랐습니다.`;
 	}
@@ -157,6 +173,7 @@
 		speech = `슬라이드 ${actions.current().chosen.length}장을 골랐습니다.`;
 	}
 	function leaveChoice() {
+		picked = false;
 		fingers.end();
 		actions.choose([]);
 		speech = '선택을 해제했습니다.';
@@ -199,7 +216,7 @@
 		keyboard = false;
 	}
 	function finish(at: number | null) {
-		const start = lifted;
+		const start = lifted && mark && deck.sections ? { ...lifted, side: mark.side } : lifted;
 		const back = origin;
 		release();
 		if (!start) return;
@@ -212,12 +229,16 @@
 		move({ lift: start, gapOf: () => at, done: (ids) => ids ? placed(ids) : canceled(), back: () => focusSegment(start.id) });
 	}
 	function placed(ids: readonly string[]) {
-		const numbers = actions.current().deck.segments.flatMap(({ id }, index) => ids.includes(id) ? [index + 1] : []);
+		const now = actions.current().deck;
+		const numbers = now.segments.flatMap(({ id }, index) => ids.includes(id) ? [index + 1] : []);
 		speech = numbers.length > 1 ? `슬라이드 ${numbers.length}장을 ${numbers[0]}번부터 놓았습니다.` : `${numbers[0]}번째 자리에 놓았습니다.`;
+		const name = now.sections?.find(item => item.id === now.segments[numbers[0] - 1]?.section)?.name;
+		if (now.sections) speech += name ? ' 「' + name + '」 구역' : ' 구역 없음';
 	}
 
 	/** 보이는 이웃을 하나 넘은 자리. 옮길 것이 모두 가려졌거나 그쪽에 보이는 칸이 없으면 null이다 */
 	function beside(now: EditorView, ids: readonly string[], step: number): Mark | null {
+		if (now.deck.sections) return sectionStep(now.deck, shown, ids, step, null);
 		const id = now.deck.segments[neighbor(now, ids, step, shown)]?.id;
 		return id && shown.some((row) => ids.includes(row.id)) ? { id, side: step < 0 ? 'before' : 'after' } : null;
 	}
@@ -226,7 +247,7 @@
 		const now = actions.current();
 		const next = beside(now, start.ids, step);
 		if (!now.writable || !next) return;
-		if (searching) {
+		if (searching || deck.sections) {
 			lifted = start;
 			keyboard = true;
 			origin = button(start.id);
@@ -259,7 +280,8 @@
 			return { id: shown[index]?.id ?? '', left, right, top, bottom };
 		}), { x, y });
 		const at = next && markGap(deck.segments, next);
-		return !next || at === null || lifted.ids.includes(next.id) || isSettled(deck.segments, lifted.ids, at) ? null : next;
+		if (!next || at === null || lifted.ids.includes(next.id)) return null;
+		return unchangedDrop(deck, lifted.ids, at, next.side) ? null : next;
 	}
 	const onDragStart: DragDropEventHandlers['onDragStart'] = ({ operation }) => {
 		const id = String(operation.source?.id).replace(/^tile:/, '');
@@ -306,6 +328,7 @@
 
 	/** 집은 채 설 수 있는 자리들과 지금 선 자리의 번호. 처음에는 집은 자리다 */
 	function standing(start: MoveLift, now: Mark | null) {
+		if (deck.sections) return sectionStanding(deck, shown, start.ids, now, []);
 		const stops = gapStops(deck.segments, shown, start.ids);
 		const at = (item: Mark) => restIndex(deck.segments, start.ids, markGap(deck.segments, item) ?? 0);
 		const home = now ?? { id: start.id, side: 'before' as const };
@@ -314,13 +337,15 @@
 	const [BY_KEY, BY_BUTTON] = ['Enter로 놓습니다.', '놓기 단추를 누르면 옮깁니다.'];
 	function aim(start: MoveLift, next: Mark, hint: string) {
 		mark = next;
-		speech = placeText(deck.segments, start.ids, markGap(deck.segments, next) ?? 0, shown) + ' ' + hint;
+		speech = moveText(deck, start.ids, markGap(deck.segments, next) ?? 0, shown, next.side) + ' ' + hint;
 		button(next.id)?.scrollIntoView({ block: 'nearest' });
 	}
 	/** 집은 채 방향키로 놓을 자리를 고른다. */
 	function carry(key: string, start: MoveLift, hint = BY_KEY) {
 		const { stops, from } = standing(start, mark);
-		const next = stepStop({ deck: deck.segments, shown, ids: start.ids, stops, columns }, from, key);
+		const next = deck.sections && (key === 'ArrowLeft' || key === 'ArrowRight')
+			? key === 'ArrowLeft' ? Math.ceil(from) - 1 : Math.floor(from) + 1
+			: stepStop({ deck: deck.segments, shown, ids: start.ids, stops, columns }, Math.max(0, Math.floor(from)), key);
 		if (next === null) return false;
 		const to = stops[next];
 		if (to) aim(start, to, hint);
@@ -398,7 +423,7 @@
 
 	/** Esc는 집은 것을 놓고, 찾던 말을 지우고, 여럿 고른 것을 푼 다음 전체 보기를 닫는다. 초점이 편집기의 머리줄에 있어도 같다. */
 	function escape(event: KeyboardEvent) {
-		if (event.isComposing || event.keyCode === 229 || event.defaultPrevented || !(event.target instanceof Node)) return;
+		if (menu || event.isComposing || event.keyCode === 229 || event.defaultPrevented || !(event.target instanceof Node)) return;
 		if (keyboard && event.key === 'Tab' && list.contains(event.target)) return finish(null);
 		if (event.key !== 'Escape' || (lifted && !keyboard)) return;
 		const bar = event.target instanceof Element && !!event.target.closest('[data-editor-bar]') && !writing(event.target);
@@ -411,6 +436,7 @@
 		else if (view.chosen.length > 1) leaveChoice();
 		else close();
 	}
+	let editor: ReturnType<typeof RunEditor>;
 </script>
 
 <svelte:window onkeydowncapture={(event) => { fingers.type(event); escape(event); }} onscrollcapture={rescan} onpointermovecapture={fingers.move} onpointerupcapture={fingers.move} />
@@ -440,8 +466,22 @@
 			</ol>
 			{#if !cells.length}<p class="p-3 text-muted-foreground">검색에 맞는 슬라이드가 없습니다.</p>{/if}
 		</div>
-		<div class="foot flex min-h-bar flex-wrap items-center gap-1 border-t px-3 py-1.5" role="group" aria-label="고른 슬라이드 옮기기">
+		<div class="foot flex min-h-bar flex-wrap items-center gap-1 border-t px-3 py-1.5" role="group" aria-label="고른 슬라이드">
 			<p class={['mr-auto min-w-0 tabular-nums', lifted || view.chosen.length > 1 ? 'font-medium' : 'text-muted-foreground']} data-grid-status>{#if lifted}<span class="font-semibold">{carriedObject}</span> {status}{:else}{status}{/if}</p>
+			{#if !lifted && !hidden && view.chosen.length && (picked || view.chosen.length > 1 || view.segment?.skip)}
+				<DropdownMenu.Root bind:open={menu} onOpenChange={(open) => { if (open) { picked = true; menuIds = view.chosen; } }}>
+					<DropdownMenu.Trigger aria-label="고른 슬라이드 메뉴" title="고른 슬라이드 메뉴" class="grid size-8 place-items-center rounded-md hover:bg-muted {touch}">
+						<Ellipsis size={16} aria-hidden="true" />
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Content align="end" class="w-56" aria-label="슬라이드 메뉴">
+						<DropdownMenu.Group>
+							<DropdownMenu.GroupHeading>슬라이드 {view.chosen.length}장</DropdownMenu.GroupHeading>
+							<DropdownMenu.Item class={touch} disabled={!view.writable || !consecutive(deck, view.chosen)} onSelect={() => { if (aimed()) naming?.open(); }}>구역으로 묶기…</DropdownMenu.Item>
+							<SkipItems {view} {actions} {aimed} show={run => editor.show(run)} />
+						</DropdownMenu.Group>
+					</DropdownMenu.Content>
+				</DropdownMenu.Root>
+			{/if}
 			{#if view.chosen.length > 1 && !lifted}<Button variant="ghost" class={touch} onclick={() => { leaveChoice(); if (stop) focusSegment(stop); }}>선택 해제</Button>{/if}
 			{#if lifted && keyboard}
 				<Button variant="ghost" class={touch} onclick={() => finish(null)}>취소</Button>
@@ -451,6 +491,7 @@
 			<Button variant="outline" class={touch} title="Alt+→" disabled={!view.writable || !steps.on} onclick={() => shiftChosen(1)}>뒤로 옮기기</Button>
 		</div>
 		<p class="sr-only" id={uid + '-keys'}>방향키로 슬라이드를 오가고 Enter로 엽니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다. 떨어진 슬라이드는 {onApple() ? '⌘' : 'Ctrl'}와 방향키로 초점만 옮긴 뒤 Shift와 스페이스로 고릅니다.{view.writable ? ' 스페이스로 집고 방향키로 놓을 자리를 고른 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
+		<SectionName {view} {actions} bind:this={naming} back={() => { if (current) focusSegment(current); }} />
 		<p class="sr-only" role="status">{speech}</p>
 	</section>
 	<DragOverlay dropAnimation={null}>
@@ -458,6 +499,8 @@
 			style:left="{tagAt.x}px" style:top="{tagAt.y}px" bind:this={tag} data-grid-tag>{carried}</div>
 	</DragOverlay>
 </DragDropProvider>
+
+<RunEditor bind:this={editor} {view} {actions} restore={() => { if (stop) focusSegment(stop); }} />
 
 <style>
 	.grid-panel { display: grid; grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); height: 100%; min-height: 0; }

@@ -699,15 +699,18 @@ describe('stageScreen', () => {
 
 	it('편집기는 같은 세대의 필드와 파일을 보존하고 검사를 통과한 미리보기만 넣는다', () => {
 		const current = { generation: { dir: '/somewhere', manifest, themeErrors: [] }, lastBuild: null, commit: null };
-		const view = editorScreen(current, () => null);
+		const view = editorScreen(current, () => null).screen;
 		expect(view?.generation.sceneMetas.scenes.map((scene) => scene.id)).toEqual(['sample-card', 'title']);
 		expect(view?.generation.scenes.title).toEqual({
 			js: '/g/0123456789abcdef/scenes/title-b.js',
 			css: ['/g/0123456789abcdef/scenes/title-c.css']
 		});
 		expect(view?.previews).toEqual({ title: { title: '제목' } });
-		expect(editorScreen(current, () => '입력 오류')?.previews).toEqual({});
-		expect(editorScreen({ generation: null, lastBuild: null, commit: null }, () => null)).toBeNull();
+		expect(editorScreen(current, () => '입력 오류').screen?.previews).toEqual({});
+		expect(editorScreen({ generation: null, lastBuild: null, commit: null }, () => null)).toEqual({ screen: null, unbuilt: null });
+		const lastBuild = { ok: false as const, errors: [{ rule: 'install-failed', scene: null, message: '내려받지 못했다' }] };
+		expect(editorScreen({ generation: null, lastBuild, commit: null }, () => null)).toEqual({ screen: null, unbuilt: lastBuild });
+		expect(editorScreen({ ...current, lastBuild }, () => null).unbuilt).toBeNull();
 		expect(JSON.stringify(view)).not.toContain('/somewhere');
 	});
 
@@ -727,13 +730,13 @@ describe('stageScreen', () => {
 		};
 		expect(stageScreen(current).generation?.scenes.map(({ id }) => id)).toEqual(['sample-card', 'title']);
 		expect(generationSummary(current).scenes).toEqual(['sample-card', 'title']);
-		const view = editorScreen(current, () => null);
+		const view = editorScreen(current, () => null).screen;
 		expect(view?.previews).toEqual({ title: { title: '제목' } });
 		expect(view?.generation).toMatchObject({ commit, failedPins });
 		expect(view?.generation.scenes[pinned]).toEqual({ js: '/g/0123456789abcdef/scenes/title-p.js', css: [] });
 		expect(view?.generation.sceneMetas.scenes.map(({ id }) => id)).toEqual(['sample-card', 'title', pinned]);
 		// 세대가 묶은 장면을 부르지 않았으면 빈 목록이다
-		expect(editorScreen({ ...current, generation: { dir: '/somewhere', manifest, themeErrors: [] } }, () => null)?.generation.failedPins).toEqual([]);
+		expect(editorScreen({ ...current, generation: { dir: '/somewhere', manifest, themeErrors: [] } }, () => null).screen?.generation.failedPins).toEqual([]);
 	});
 
 	it('발표 문서의 부트 값에는 그 덱의 구간이 쓰는 장면만 싣는다', () => {

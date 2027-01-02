@@ -48,7 +48,7 @@ test('애셋 목록이 늦게 와도 쓰던 상자의 글 칸을 다른 상자�
 	const deck: DeckJson = await current.json();
 	// 글 둘과 도형 뒤에 그림이 있다
 	const { boxes } = JSON.parse(await readFile('src/scenes/free-layout/preview.json', 'utf8'));
-	const free = { id: 'free', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: boxes.slice(0, 4) }, beats: [] };
+	const free = { id: 'free', scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes: boxes.slice(0, 4) }, beats: [] };
 	const written = await page.request.put(hub.url + api, {
 		headers: { origin: hub.url, 'if-match': current.headers().etag }, data: { ...deck, segments: [free, ...deck.segments] }
 	});

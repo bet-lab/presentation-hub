@@ -27,6 +27,7 @@ const operations: EditJson[] = [
 	{ kind: 'move', ids: ['b'], index: 0 },
 	{ kind: 'duplicate', index: 0, ids: ['copy'], parts: [], clip },
 	{ kind: 'remove', ids: ['a'] },
+	{ kind: 'setSkip', ids: ['b', 'a'], skip: true },
 	{ kind: 'split', id: 'a', at: 0.3, newId: 'c' },
 	{ kind: 'unlinkPart', id: 'b' },
 	{ kind: 'setProps', id: 'a', props: { title: '다른' } },
@@ -39,6 +40,7 @@ const operations: EditJson[] = [
 	{ kind: 'setFrame', id: 'b', source: null, pageFrame: false },
 	{ kind: 'setDeck', title: '밤', theme: 'night', pageFrame: true, type: { scale: 1.2, title: { weight: 700 } } },
 	{ kind: 'setCanvas', canvas: { w: 1280, h: 800 }, redraw: ['a'] },
+	{ kind: 'setLinks', id: 'a', links: [{ at: '/title', to: { segment: 'b' } }] },
 	{ kind: 'setAdjust', id: 'a', adjust: [{ at: '/title', size: 40 }] }
 ];
 
@@ -47,6 +49,14 @@ const accept = <T extends { ok: true } | { ok: false; errors: unknown }>(result:
 	if (!isSuccess(result)) throw new Error(JSON.stringify(result));
 	return result;
 };
+
+it('이어진 두 장 중 고른 장만 제외하고 섞인 두 장을 다시 포함하면 원문이 된다', () => {
+	const alone = accept(applyEdit(deck, { kind: 'setSkip', ids: ['a'], skip: true }, scenes)).deck;
+	expect(alone.segments).toStrictEqual([{ ...first, skip: true }, second]);
+	const both = accept(applyEdit(alone, { kind: 'setSkip', ids: ['a', 'b'], skip: null }, scenes));
+	expect(both.deck).toStrictEqual(deck);
+	expect(accept(applyEdit(both.deck, both.inverse, scenes)).deck).toStrictEqual(alone);
+});
 
 it('모양을 바꿔도 구역과 링크, 강조는 그대로 둔다', () => {
 	const additions = {
@@ -138,6 +148,16 @@ describe('비율이 다른 덱으로 복사하기', () => {
 		return accept(applyEdit(to, { kind: 'duplicate', index: 0, ids, parts: [], clip, ...(redraw && { redraw }) }, scenes)).deck;
 	};
 
+	it('슬라이드를 복제하거나 다른 덱에서 붙여 넣어도 구성에 새 장을 넣지 않는다', () => {
+		const runs = [{ id: 'short', name: '요약', segments: ['a'] }];
+		const target = { ...at('target', wide, [plain]), runs };
+		for (const from of [target, at('other', tall, [plain])]) {
+			const result = paste(from, target);
+			expect(result.segments).toHaveLength(2);
+			expect(result.runs).toEqual(runs);
+		}
+	});
+
 	it('만든 비율이 받는 덱과 다르면 적고, 원래 비율의 덱으로 돌아오면 지운다', () => {
 		const moved = paste(at('tall', tall, [plain]), at('wide', wide));
 		expect(moved.segments[0]?.canvas).toEqual(tall);
@@ -182,6 +202,9 @@ describe('거절과 이력', () => {
 		[{ kind: 'setEnters', items: [{ id: 'b', enter: null }, { id: 'b', enter: null }] }, '/ids'],
 		[{ kind: 'setEnters', items: [{ id: 'gone', enter: null }] }, '/id'],
 		[{ kind: 'setEnters', items: [] }, '/items'],
+		[{ kind: 'setSkip', ids: [], skip: true }, '/ids'],
+		[{ kind: 'setSkip', ids: ['a', 'a'], skip: true }, '/ids'],
+		[{ kind: 'setSkip', ids: ['a', 'gone'], skip: null }, '/id'],
 		[{ kind: 'setNotes', id: 'gone', notes: null }, '/id'],
 		[{ kind: 'setFrame', id: 'b', source: '  ' }, '/segments/0/source'],
 		[{ kind: 'setDeck', title: '  ' }, '/title']
@@ -301,4 +324,27 @@ it('서로 다른 덱 길이와 위치에서 연속 이동을 전부 되돌리�
 			expect(formatDeck(state.deck)).toBe(after);
 		}
 	}
+});
+
+it('발표 구성 저장과 삭제는 한 번에 되돌리고 장을 지워도 참조를 남긴다', () => {
+	const runs = [{ id: 'r', name: '요약', segments: ['b', 'a'] }];
+	const saved = accept(applyEdit(deck, { kind: 'setDeck', runs }, scenes));
+	expect(saved.deck.runs).toEqual(runs);
+	expect(accept(applyEdit(saved.deck, saved.inverse, scenes)).deck).toEqual(deck);
+	for (const op of [{ kind: 'remove', ids: ['b'] }, { kind: 'setDeck', runs: null }] satisfies EditJson[]) {
+		const changed = accept(applyEdit(saved.deck, op, scenes));
+		expect(changed.deck.runs).toEqual(op.kind === 'remove' ? runs : undefined);
+		expect(accept(applyEdit(changed.deck, changed.inverse, scenes)).deck).toEqual(saved.deck);
+	}
+	expect(applyEdit(deck, { kind: 'setDeck', runs: [{ ...runs[0], segments: ['a', 'a'] }] }, scenes).ok).toBe(false);
+});
+
+it('나눈 장을 쓰는 모든 구성에 뒤쪽을 넣고 한 번에 되돌리고 다시 한다', () => {
+	const runs = [['a', 'b'], ['b', 'a'], ['b']].map((segments, i) => ({ id: String(i), name: String(i), segments }));
+	const before = { ...deck, runs };
+	const next = accept(edit(startHistory(before), { kind: 'split', id: 'a', at: 0.3, newId: 'c' }, scenes)).history;
+	expect(next.deck.runs?.map(run => run.segments)).toEqual([['a', 'c', 'b'], ['b', 'a', 'c'], ['b']]);
+	const previous = accept(undo(next, scenes)).history;
+	expect(previous.deck).toEqual(before);
+	expect(accept(redo(previous, scenes)).history.deck).toEqual(next.deck);
 });

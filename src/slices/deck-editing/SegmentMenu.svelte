@@ -7,6 +7,8 @@
 	import CopyPlus from '@lucide/svelte/icons/copy-plus';
 	import FolderInput from '@lucide/svelte/icons/folder-input';
 	import FolderOutput from '@lucide/svelte/icons/folder-output';
+	import Download from '@lucide/svelte/icons/download';
+	import ImageDown from '@lucide/svelte/icons/image-down';
 	import LayersMinus from '@lucide/svelte/icons/layers-minus';
 	import Scissors from '@lucide/svelte/icons/scissors';
 	import Trash from '@lucide/svelte/icons/trash-2';
@@ -14,24 +16,26 @@
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
-	import { copyReference, showClipped } from './editor-tab.svelte.ts';
+	import { copySlides, showClipped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
 	import { removalText, removeSlides, removeUsed, usedVersion } from './removal.svelte.ts';
 	import { clipSelection, duplicateSelection } from './segment-list.client.ts';
 	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
-	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
+	import { consecutive } from './sections.client.ts';
+	import RunEditor from './RunEditor.svelte';
+	import SkipItems from './SkipItems.svelte';
 	import { entrances } from './timeline-controls.client.ts';
 
-	let { view, actions, open = $bindable(), from, at, aimed, restore, send }: EditorPart & {
+	let { view, actions, open = $bindable(), from, at, aimed, restore, send, group, png, exportFile }: EditorPart & {
 		/** 메뉴를 연 때의 덱 */
 		from: DeckJson | undefined;
-		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void;
+		open: boolean; at: { x: number; y: number } | HTMLElement | null; aimed(): boolean; restore(): void; send(way: SendWay): void; group(): void; png(): void; exportFile(): void;
 	} = $props();
-	/** 보내기 창을 열었으면 초점은 그 창의 것이다. */
-	let sending = false;
+	/** 메뉴에서 창을 열었으면 초점은 그 창의 것이다. */
+	let openedDialog = false;
 	const anchor = $derived(!at || at instanceof HTMLElement ? at : {
 		getBoundingClientRect: () => DOMRect.fromRect({ x: at.x, y: at.y })
 	});
@@ -48,7 +52,7 @@
 	const part = () => ({ view: actions.current(), actions });
 	/** 연 때의 대상이 아니면 명령을 버린다. */
 	const onAimed = (command: () => unknown) => () => { if (aimed()) command(); };
-	const sendOnAimed = (way: SendWay) => onAimed(() => { sending = true; send(way); });
+	const sendOnAimed = (way: SendWay) => onAimed(() => { openedDialog = true; send(way); });
 
 	/** 고른 구간 모두의 전환을 한 번에 바꾼다. */
 	function enter(kind: string) {
@@ -62,6 +66,7 @@
 		if (typeof result === 'string') showFailure(result, () => void take(cut, from));
 		else if (result) showClipped(actions, result);
 	}
+	let editor: ReturnType<typeof RunEditor>;
 </script>
 
 {#snippet lines(name: string, more: string[])}
@@ -69,8 +74,8 @@
 {/snippet}
 
 <DropdownMenu.Root bind:open>
-	<DropdownMenu.Content class="w-56 outline-none" align="start" collisionPadding={8} customAnchor={anchor} aria-label="슬라이드 메뉴" data-segment-menu
-		onCloseAutoFocus={(event) => { event.preventDefault(); if (sending) sending = false; else restore(); }}>
+	<DropdownMenu.Content class={['w-56 outline-none', view.chosen.length === 1 && '[@media(hover:none)]:[&_[data-slot=dropdown-menu-separator]]:my-0']} align="start" collisionPadding={8} customAnchor={anchor} aria-label="슬라이드 메뉴" data-segment-menu
+		onCloseAutoFocus={(event) => { event.preventDefault(); if (openedDialog) openedDialog = false; else restore(); }}>
 		<DropdownMenu.Group>
 			{#if view.chosen.length > 1}<DropdownMenu.GroupHeading>슬라이드 {view.chosen.length}장</DropdownMenu.GroupHeading>{/if}
 			<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={onAimed(() => duplicateSelection(part()))}>
@@ -100,14 +105,26 @@
 				</DropdownMenu.RadioGroup>
 			</DropdownMenu.SubContent>
 		</DropdownMenu.Sub>
+		<DropdownMenu.Item class={item} disabled={!view.writable || !consecutive(view.deck, view.chosen)} onSelect={onAimed(() => { openedDialog = true; group(); })}>
+			<FolderInput aria-hidden="true" />구역으로 묶기…
+		</DropdownMenu.Item>
+		<SkipItems {view} {actions} {aimed} show={run => editor.show(run)} />
 		<DropdownMenu.Separator />
 		<!-- 보내기와 참조는 저장된 지금 덱의 구간을 가리킨다 -->
 		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={sendOnAimed('copy')}><FolderInput aria-hidden="true" />다른 덱으로 복사…</DropdownMenu.Item>
 		<DropdownMenu.Item class={item} disabled={!view.writable} onSelect={sendOnAimed('move')}>
 			<FolderOutput aria-hidden="true" />다른 덱으로 이동…
 		</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => { openedDialog = true; exportFile(); })}>
+			<Download aria-hidden="true" />내보내기…
+		</DropdownMenu.Item>
+		{#if view.chosen.length === 1}
+			<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => { openedDialog = true; png(); })}>
+				<ImageDown aria-hidden="true" />PNG로 저장
+			</DropdownMenu.Item>
+		{/if}
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><AtSign aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copySlides(actions))}><AtSign aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
 		<!-- 무엇이 사라지는지를 누르기 전에 적는다. 버전이 있으면 지금 쓰는 버전 하나와 슬라이드 전체를 따로 고른다 -->
 		{#if version && usable.length > 1}
@@ -140,3 +157,4 @@
 		</DropdownMenu.Item>
 	</DropdownMenu.Content>
 </DropdownMenu.Root>
+<RunEditor bind:this={editor} {view} {actions} {restore} />

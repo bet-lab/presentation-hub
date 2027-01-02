@@ -7,7 +7,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { EditorActions, EditorView } from './editor.client.ts';
 	import { dropInGap, type MoveLift, type MoveRequest } from './segment-list.client.ts';
-	import { linkedMove, type LinkedMovePlan } from './segment-order.client.ts';
+	import { linkedMove, moveText, unchangedDrop, type LinkedMovePlan } from './segment-order.client.ts';
 	import { numbers } from './take-removal.client.ts';
 
 	let { actions }: { actions: EditorActions } = $props();
@@ -17,7 +17,7 @@
 	 * alone은 고른 것만, together는 끊기는 것이 없게 함께 옮기는 것이다. 그렇게 옮길 자리가 없으면 together는 null이다.
 	 * 글은 끊기는 묶음들, 그 가운데 고른 것, 함께 움직일 것의 번호다
 	 */
-	type Asked = { request: MoveRequest; plan: LinkedMovePlan; alone: Move; together: Move | null; groups: string[]; picked: string; range: string };
+	type Asked = { request: MoveRequest; plan: LinkedMovePlan; alone: Move; together: Move | null; groups: string[]; picked: string; range: string; places: string[] };
 	let asked = $state.raw<Asked | null>(null);
 
 	const planOf = (view: EditorView, { lift, gapOf }: MoveRequest) =>
@@ -27,13 +27,17 @@
 		const view = actions.current();
 		const { lift, gapOf, done } = request;
 		const gap = gapOf(lift.ids, view);
-		if (gap === null) return done(null);
+		if (gap === null || (lift.side && unchangedDrop(view.deck, lift.ids, gap, lift.side))) return done(null);
 		const plan = view.writable && lift.revision === view.revision ? planOf(view, request) : null;
 		if (!plan) return done(dropInGap({ view, actions }, lift, gap) ? lift.ids : null);
 		const { order, groups, wide } = plan;
 		const numbered = (ids: readonly string[]) => numbers(order.flatMap((id, index) => ids.includes(id) ? [index + 1] : []));
+		const places = view.deck.sections ? [
+			'고른 슬라이드 · ' + moveText(view.deck, lift.ids, gap, view.deck.segments, lift.side),
+			...(wide ? ['함께 옮기기 · ' + moveText(view.deck, wide.ids, wide.gap, view.deck.segments, lift.side)] : [])
+		] : [];
 		asked = {
-			request, plan, alone: { lift, gap }, together: wide && { lift: { ...lift, ids: wide.ids }, gap: wide.gap },
+			request, plan, places, alone: { lift, gap }, together: wide && { lift: { ...lift, ids: wide.ids }, gap: wide.gap },
 			groups: groups.map(numbered), picked: numbered(groups.flat().filter((id) => lift.ids.includes(id))), range: numbered(wide?.ids ?? [])
 		};
 		shown = true;
@@ -58,6 +62,7 @@
 			<Dialog.Title>이어진 슬라이드의 연결이 끊깁니다</Dialog.Title>
 			<Dialog.Description class="text-balance break-keep">
 				{#if asked}{asked.groups.join('과 ')}은 {asked.groups.length > 1 ? '각각 ' : ''}한 장면을 이어서 보여 주는 슬라이드입니다. {asked.together && asked.picked ? `이 가운데 ${asked.picked}만 옮기면` : '이 자리로 옮기면 차례가 바뀌어'} 앞뒤 화면이 이어지지 않습니다.{asked.together ? ` 함께 옮기면 ${asked.range}이 모두 움직입니다.` : ''}{/if}
+				{#each asked?.places ?? [] as text (text)}<span class="mt-1 block wrap-anywhere">{text}</span>{/each}
 			</Dialog.Description>
 		</Dialog.Header>
 		<Dialog.Footer>

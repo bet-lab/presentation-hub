@@ -107,7 +107,7 @@ export type DeckPlayerOptions = {
 export type DeckPosition = {
 	readonly at: number; readonly total: number; readonly time: number; readonly segment: number;
 	readonly seen: number; readonly unseen: Unseen | null;
-	readonly seenSegment: number; readonly seenBeat: number;
+	readonly seenSegment: number; readonly seenPage?: number; readonly seenBeat: number;
 	readonly seenId: string; readonly seenProgress: number;
 	/** 전환을 그리고 있는 동안에만 나가는 구간의 마지막 정지 자리 */
 	readonly transitionFrom?: number;
@@ -141,6 +141,8 @@ export type DeckPlayer = {
 	cover(on: boolean): void;
 	/** 확대한 동안 자동 진행의 대기만 멈춘다. 그림은 이어 움직이고, 풀면 남은 시간만 더 기다린다 */
 	pause(on: boolean): void;
+	/** 자동 반복의 시간과 일시정지. 종료하면 진행 중인 이동의 대기도 거둔다. */
+	loop(ms: number | null, paused: boolean): void;
 	/** 지금 덱의 캔버스. 연 덱이 없으면 null 이다 */
 	canvas(): LogicalCanvas | null;
 	/**
@@ -160,7 +162,7 @@ export type DeckPlayer = {
 	halt(): void;
 	/** 지금 덱에서 선 자리. 연 덱이 없으면 null 이다 */
 	position(): DeckPosition | null;
-	/** 몇째 구간(1부터)의 도착 자리. 덱에 없는 번호면 null 이다 */
+	/** 표시 번호에 해당하는 슬라이드의 도착 자리. 덱에 없는 번호면 null 이다 */
 	arrival(slide: number): number | null;
 	/** 그 구간의 자리 가운데 진행도가 가장 가까운 자리. 구간이 덱에 없으면 null 이다 */
 	find(place: DeckPlace): number | null;
@@ -205,6 +207,9 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	/** 앞으로 가는 동안이라 프레임마다 tick 을 넣는다 */
 	let ticking = false;
 	let cancelTick: (() => void) | null = null;
+	let loopMs: number | undefined;
+	let pausedMove: number | undefined;
+	let endedMove: number | undefined;
 	let frozen = false;
 	let covered = false;
 	/** 지금 자리의 자동 진행 대기 */
@@ -215,8 +220,12 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	let clocked = 0;
 	let away = 0;
 	const clock = (): number => (clocked = o.effects.now() - away);
-	/** 닿은 자리에 세워 두었는지 */
-	const resting = (): boolean => (frozen || covered) && session !== null && session.settled;
+	/** 일시정지는 이동 중에도 바로 멈춘다. 멈춘 채 직접 넘기면 새 이동은 도착까지 보여 준다. */
+	const resting = (): boolean => {
+		if (session === null) return false;
+		if (pausedMove !== undefined) return session.move?.number === pausedMove || session.settled;
+		return (frozen || covered) && session.settled;
+	};
 	/** 세워 둔 이동. 장면 시각과 CSS 움직임이 함께 멈춰 있다 */
 	let rested: Move | null = null;
 	/** 지금 이동을 세울 때면 세우고, 풀 때면 멈춘 데서 잇는다. 그사이 시작한 새 이동은 움직임을 스스로 맞춘다 */
@@ -344,13 +353,13 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	 * 프레임 효과를 실행한다. 이동 번호가 바뀌면 새 이동을 시작한다(시계를 흐르게 할지와 직전 무대를 보존할지를 가르도록 이동 방향을 넘긴다).
 	 * 프레임의 값이 맞지 않으면 덱을 없애고 false 다
 	 */
-	const runFrame = (current: Session, json: FrameJson, direction: MoveDirection, tick?: number): boolean => {
+	const runFrame = (current: Session, json: FrameJson, direction: MoveDirection, resumes: boolean, tick?: number): boolean => {
 		const frame = readFrame(json);
 		if (frame instanceof InvalidValue || stopAt(current.showing.plan, frame.stop) === null) {
 			fatal(current, `재생이 낸 프레임의 값이 맞지 않다: ${JSON.stringify(json)}`);
 			return false;
 		}
-		const again = direction === 'resume' && current.place.value === frame.stop.value;
+		const again = resumes && current.place.value === frame.stop.value;
 		current.place = frame.stop;
 		current.time = frame.time.seconds;
 		// 전환의 from은 구간 번호다. 실제로 그 구간을 떠나는 프레임일 때만 직전 자리를 연결한다.
@@ -368,6 +377,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			current.move = move;
 			current.settled = false;
 			if (changed) {
+				if (endedMove !== undefined) endedMove = again ? json.move : undefined;
 				current.audience.began(frame.stop.value);
 				o.watch.began(json.move, again);
 			}
@@ -410,19 +420,19 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 	const step = ({ event, session: current, resumes }: Fed): void => {
 		let result: ReturnType<PlaybackStep>;
 		try {
-			result = o.stepPlayback(current.state, event);
+			result = o.stepPlayback(current.state, event, loopMs);
 		} catch (error) {
 			fatal(current, `재생이 사건을 받지 못했다: ${errorMessage(error)}`);
 			return;
 		}
 		current.state = result.state;
-		const direction: MoveDirection = 'next' in event || 'autoDue' in event || 'tick' in event
+		const direction: MoveDirection = loopMs !== undefined || 'next' in event || 'autoDue' in event || 'tick' in event
 			? 'forward' : 'prev' in event ? 'previous' : resumes ? 'resume' : 'jump';
 		let drew = false;
 		for (const effect of result.effects) {
 			if (session !== current) return;
 			if ('frame' in effect) {
-				if (!runFrame(current, effect.frame, direction, 'tick' in event ? event.tick : undefined)) return;
+				if (!runFrame(current, effect.frame, direction, resumes, 'tick' in event ? event.tick : undefined)) return;
 				drew = true;
 			} else if ('settle' in effect) {
 				const move = current.move;
@@ -430,7 +440,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				move.settle();
 			} else if ('autoAfter' in effect) {
 				auto.stop();
-				if (!o.advances || (current.run !== null && restAt(current.showing.timeline, current.run.course, current.place.value) !== null)) continue;
+				if (!o.advances || effect.autoAfter.move === endedMove) continue;
+				if (current.run !== null && restAt(current.showing.timeline, current.run.course, current.place.value) !== null) continue;
 				const { move, ms } = effect.autoAfter;
 				auto.start(ms, () => feed({ autoDue: move }, current), carried ?? undefined);
 				carried = null;
@@ -441,7 +452,8 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 					return;
 				}
 				answer(current.showing, stopJson(current.showing.message.seq, at));
-				o.watch.arrived(at.value);
+				// 도착 직후에도 장면 시각은 흐를 수 있어 standing()으로는 이 그림을 얻지 못한다.
+				o.watch.arrived(at.value, objectStage(drawing, current.showing, at.value));
 			}
 		}
 		if (session !== current) return;
@@ -590,7 +602,7 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 		// 첫 이동을 시작한 뒤에 알려야 그 다음 이동에서 안내를 거둘 수 있다.
 		if (session === opened && o.watch.missingScenes) {
 			const missing = plan.segments.flatMap(({ scene, index }) =>
-				message.scenes.find(scene) ? [] : [{ number: index.value + 1, scene: scene.text }]);
+				message.scenes.find(scene) ? [] : [{ number: index.value + (timeline.firstPage ?? 1), scene: scene.text }]);
 			if (missing.length) o.watch.missingScenes(missing);
 		}
 	};
@@ -657,6 +669,16 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 			auto.cover(on);
 		},
 		pause: auto.pause,
+		loop: (ms, hold) => {
+			loopMs = ms ?? undefined;
+			pausedMove = hold ? session?.move?.number : undefined;
+			if (ms === null) {
+				endedMove = session?.move?.number;
+				auto.stop();
+				carried = null;
+			}
+			schedule();
+		},
 		canvas: () => session?.showing.plan.canvas ?? null,
 		open,
 		key: (press) => {
@@ -683,16 +705,21 @@ export function createDeckPlayer(o: DeckPlayerOptions): DeckPlayer {
 				at: place.value, total: stops.length, time, segment: stops[place.value]?.segment.value ?? 0,
 				seen, unseen: audience.unseen(),
 				...(seen === place.value && !session.settled && session.transitionFrom !== null && { transitionFrom: session.transitionFrom }),
-				seenSegment, seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment),
+				seenSegment, ...(timeline.firstPage && { seenPage: timeline.firstPage + seenSegment }), seenBeat: seen - stops.findIndex((stop) => stop.segment.value === seenSegment),
 				seenId: timeline.segments[seenSegment]?.id ?? '', seenProgress: stops[seen]?.progress.value ?? 0
 			};
 		},
 		arrival: (slide) => {
-			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === slide - 1) ?? -1;
+			const index = slide - (session?.showing.timeline.firstPage ?? 1);
+			const at = session?.showing.plan.stops.findIndex((stop) => stop.segment.value === index) ?? -1;
 			return at < 0 ? null : at;
 		},
 		find: (place) => (session === null ? null : findPlace(session.showing.timeline, place)),
-		slide: (segment) => (session?.showing.timeline.segments.findIndex(({ id }) => id === segment) ?? -1) + 1 || null,
+		slide: (segment) => {
+			const timeline = session?.showing.timeline;
+			const index = timeline?.segments.findIndex(({ id }) => id === segment) ?? -1;
+			return index < 0 ? null : index + (timeline?.firstPage ?? 1);
+		},
 		missing: () => drawing.missing(),
 		// 고른 테마를 바꾸고 지금 자리(가는 중이면 가던 자리)로 건너뛰어 그 테마로 다시 그린다. key·theme 에는 번호가 없어 덱의 seq 로 답한다
 		theme: (change) => {

@@ -63,6 +63,10 @@ export type ThemePorts = {
 };
 /** 고정한 참고 원문을 읽고 편집하며, 반영과 복원에 필요한 매체를 같은 저장소에서 확인한다. */
 export type LibraryPorts = {
+	candidate?(
+		source: LibraryFile[], draft: { generation: string; from: string; id: string; name: string; height: number; input: Record<string, string> },
+		catalog: LibraryFile[], workspace?: string
+	): Promise<{ files: LibraryFile[] } | { message: string } | null>;
 	presents?: {
 		decks(): Promise<LibraryFile[]>;
 		pause(): Promise<void>;
@@ -206,7 +210,7 @@ export type ReviewDeck = {
 /** 실험을 견주고 돌려보낼 때는 덱의 꼴만 읽는다. 장면 선언과 매체는 합칠 때 검사한다. */
 export type ReviewPorts = {
 	deck(text: string, id: string): ReviewDeck | null;
-	presentation?(text: string, id: string): ReviewDeck | null;
+	presentation?(text: string, id: string, run?: string, order?: string): ReviewDeck | null;
 	difference(before: ReviewDeck | null, after: ReviewDeck): { moved: string[]; settings: string[] };
 	name(segment: ReviewSegment): Promise<string>;
 	/**

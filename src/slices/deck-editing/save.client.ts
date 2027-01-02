@@ -32,7 +32,7 @@ const HELD = '파일이 허브 밖에서 바뀌어 저장을 잠시 멈췄습니
 /** 이력은 편집기가 소유한다. replace는 최초 열기 또는 서버 값 채택에만 쓴다. */
 type SavePort = DeckAddress & DeckCodec<DeckJson> & {
 	replace(deck: DeckJson): void;
-	onSaved?(): void;
+	onSaved?(tag: string): void;
 	/**
 	 * base에서 고친 내 덱을 바깥 덱 위에 얹는다. 겹치거나 애매하면 null이고, 그때와 이 함수가 없을 때는 사람이 고른다.
 	 * accept는 얹은 덱이 편집의 새 기준이 된 뒤에 한 번 부른다.
@@ -566,7 +566,7 @@ export function createDeckSave(port: SavePort) {
 			unread = gone = stale = sceneChange = false;
 			if (replace) port.replace(file.deck);
 			else if (resolved) acceptMerge(file.deck, resolved.accept);
-			if (resolved) port.onSaved?.();
+			if (resolved) port.onSaved?.(file.saved.tag.text);
 			added?.accept();
 		} catch {
 			if (!signal.aborted && !outdated()) {
@@ -598,7 +598,7 @@ export function createDeckSave(port: SavePort) {
 			if (response.status === 204 && tag) {
 				const saved = new SavedDeck(tag, body);
 				current = accepted(current, saved);
-				port.onSaved?.();
+				port.onSaved?.(tag.text);
 				refusal = null;
 				clearConflict(saved);
 				joins = 0;
@@ -810,7 +810,7 @@ export function createDeckSave(port: SavePort) {
 				refusal = null;
 				clearConflict(current, { start, from });
 				acceptMerge(deck, accept);
-				port.onSaved?.();
+				port.onSaved?.(tag.text);
 				return;
 			}
 			// 거절된 번호로는 다시 보낼 수 없다. 앞서 답을 잃은 합치기가 먼저 저장됐는지는 다음 조회로 확인한다.

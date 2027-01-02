@@ -61,21 +61,25 @@ export function stageScreen(current: GenerationsJson, check: CheckPreview, base:
 
 /**
  * 주소와 필드 선언, 넣을 수 있는 미리보기는 모두 같은 빌드에서 읽는다. 덱이 커밋에 묶은 장면을 쓰므로 파일과 선언에는 그 장면도 있고,
- * 넣을 장면을 고르는 미리보기에는 없다. commit 은 그 세대의 장면 코드와 내용이 같은 커밋이다(Generations.withCommit)
+ * 넣을 장면을 고르는 미리보기에는 없다. commit 은 그 세대의 장면 코드와 내용이 같은 커밋이다(Generations.withCommit).
+ * 세대가 아직 없으면 screen 이 null 이고, 마지막 빌드가 실패했으면 그 결과를 unbuilt 에 싣는다
  */
 export function editorScreen(current: GenerationsJson & { commit: string | null }, check: CheckPreview) {
 	const { generation } = stageScreen(current, check);
-	if (!generation || !current.generation) return null;
+	if (!generation || !current.generation) return { screen: null, unbuilt: current.lastBuild?.ok === false ? current.lastBuild : null };
 	const { id, player, scenes, themes } = generation;
 	const { manifest } = current.generation;
 	const previews = Object.fromEntries(scenes.flatMap(({ id, preview, previewError }) =>
 		!previewError && isJsonValue(preview) && preview && typeof preview === 'object' && !Array.isArray(preview)
 			? [[id, preview] as const] : []));
 	return {
-		generation: {
-			id, player, themes, sceneMetas: sceneMetasOf(current), scenes: sceneUrls(manifest, manifest.scenes),
-			failedPins: manifest.failedPins ?? [], commit: current.commit
+		screen: {
+			generation: {
+				id, player, themes, sceneMetas: sceneMetasOf(current), scenes: sceneUrls(manifest, manifest.scenes),
+				failedPins: manifest.failedPins ?? [], commit: current.commit
+			},
+			previews
 		},
-		previews
+		unbuilt: null
 	};
 }

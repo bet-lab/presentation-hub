@@ -89,6 +89,15 @@ const source = (at = 0) => ({
 });
 
 describe('발표자 보기 열기', () => {
+	it('구운 파일의 발표자 주소에 자동 반복을 남기지 않아 종료 후 다시 열어도 반복하지 않는다', () => {
+		const win = fakeWindow('', 'file:///deck/index.html?loop=5&mode=show');
+		const link = startStageLink(win, source());
+		teardown.push(link.close);
+		link.openPresenter();
+		expect(win.opens[0]?.url).toBe(`file:///deck/index.html?mode=show#presenter&s=${link.token}`);
+		expect(new URL(win.location.href).searchParams.get('loop')).toBe('5');
+	});
+
 	it('처음 연 두 창은 확인한 태그만 소진하고 저장본 선택과 세션·자리·나머지 주소를 지킨다', () => {
 		const base = 'https://hub.test/w/test/decks/talk/';
 		const first = '?view=talk&saved=' + 'a'.repeat(64);

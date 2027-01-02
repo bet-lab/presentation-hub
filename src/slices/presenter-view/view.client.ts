@@ -16,6 +16,7 @@ import { centerItem } from './reel.client.ts';
 import { createRehearsal } from './rehearsal-panel.client.ts';
 import type { LiveReview } from './review-live.client.ts';
 import type { MarkHistory } from './review-store.client.ts';
+import { createShortcuts } from './shortcuts.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unreadText, unseenText, type UnseenState } from './unseen.client.ts';
@@ -51,6 +52,9 @@ export type LinkState = {
 	total: number;
 	/** 발표 화면이 아직 시간을 재지 않는다 */
 	clockWaiting?: true;
+	looping?: true;
+	loopSeconds?: number;
+	loopPaused?: true;
 	time: number;
 	elapsedMs: number;
 	connected: boolean;
@@ -68,9 +72,10 @@ export type LinkState = {
 	zoom?: { x: number; y: number; w: number; h: number };
 	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
 	zoomTurn?: number;
+	fullscreen?: 'on' | 'off';
 	tool?: DrawingTool;
 };
-export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool;
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'pauseLoop' | 'resumeLoop' | 'endLoop' | 'coverBlack' | 'coverWhite' | 'enterFullscreen' | 'exitFullscreen' | 'aim' | 'zoom' | 'unzoom' | DrawingTool;
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = {
 	/** aim 은 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다 */
@@ -273,7 +278,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		if (shownAt === null) return;
 		overview.updateNotes();
 		parts.main.dataset.notes = notes.draw(deck.stops[shownAt]) ? 'some' : 'none';
-		drawNextNotes(shownAt + 1 < deck.stops.length ? shownAt + 1 : null);
+		drawNextNotes(shownAt, shownNext);
 		agent?.draw();
 	});
 	const timer = createTimer(doc, {
@@ -306,6 +311,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	/** 마지막 상태를 받은 시각 */
 	let receivedAt = 0;
 	let shownAt: number | null = null;
+	let shownNext: number | null = null;
 	/** 끊긴 때. 이어져 있으면 null 이다 */
 	let lostAt: number | null = null;
 
@@ -323,6 +329,17 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			: { place, elapsedMs: elapsed() };
 	}, o.markHistory?.(book));
 
+	const tools = marks?.tools ?? element(doc, 'div', 'ph-mark-tools');
+	if (!marks) parts.strip.before(tools);
+	const shortcuts = createShortcuts(parts.main, tools, !!deck.source, !!marks);
+	const fullscreen = button(doc, 'ph-audience-screen', '');
+	fullscreen.hidden = true;
+	parts.cover.after(fullscreen);
+	fullscreen.addEventListener('click', (event) => {
+		if (event.detail > 0) fullscreen.blur();
+		if (last?.fullscreen) send(last.fullscreen === 'on' ? 'exitFullscreen' : 'enterFullscreen');
+	});
+
 	const drawClock = (): void => timer.draw(elapsed(), last?.clockWaiting === true);
 
 	const whereText = (at: number): string => {
@@ -338,27 +355,31 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		const stop = deck.stops[at];
 		if (stop === undefined) return;
 		const count = places.get(stop.segment.value) ?? 1;
-		parts.placeNow.textContent = String(slideNumber(stop));
+		parts.placeNow.textContent = String(stop.segment.value + 1);
 		parts.placeBeat.textContent = beatText(stop, places);
 		const beat = count > 1 ? `, 장면 ${count}개 가운데 ${stop.beat.value + 1}번째` : '';
-		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${slideNumber(stop)}번째${beat}`);
+		parts.place.setAttribute('aria-label', `슬라이드 ${places.size}장 가운데 ${stop.segment.value + 1}번째${beat}`);
 	};
 
-	const drawNextNotes = (following: number | null): void => {
+	const drawNextNotes = (at: number, following: number | null): void => {
 		parts.cue.textContent = following === null ? '' :
-			nextCue(notes.read(deck.stops[following - 1]), notes.read(deck.stops[following]));
+			nextCue(notes.read(deck.stops[at]), notes.read(deck.stops[following]));
 	};
 
 	const revealStop = (at: number): void => centerItem(parts.strip, parts.stops[at]);
 
+	const followingAt = (at: number, total: number): number | null =>
+		at + 1 < total ? at + 1 : last?.looping && total > 1 ? 0 : null;
+
 	const drawPlace = (at: number, total: number): void => {
-		if (at === shownAt) return;
+		const following = followingAt(at, total);
+		if (at === shownAt && following === shownNext) return;
+		shownNext = following;
 		shownAt = at;
 		drawPlaceNumber(at);
 		parts.where.textContent = whereText(at);
-		const following = at + 1 < total ? at + 1 : null;
 		parts.nextWhere.textContent = following === null ? '' : whereText(following);
-		drawNextNotes(following);
+		drawNextNotes(at, following);
 		parts.main.dataset.last = following === null ? 'true' : 'false';
 		nowFrame.show(at);
 		nextFrame.show(following);
@@ -371,10 +392,13 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	};
 
 	// 기본은 두 창을 연 판이다. 이 세션에서 직접 저장한 노트로만 달라진 판도 이어 간다.
-	const opened = new URL(deck.frame.href).searchParams.get('input') || null;
+	const frame = new URL(deck.frame.href);
+	const opened = frame.searchParams.get('input') || null;
 	/** 작업 공간에서는 지금 자리가 같아도 다른 구간의 순서가 바뀔 수 있다. 옛 문서는 양쪽이 아는 값만 견준다. */
 	const mismatched = (state: LinkState): boolean => {
-		if (opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input)) return true;
+		// 발표 구성 밖의 편집은 전체 덱의 입력 판만 바꾼다. 이때 두 창이 받은 구성의 화면 서명을 견준다.
+		const sameRun = frame.searchParams.has('order') && state.screen && state.screen === deck.source?.screen;
+		if (!sameRun && opened !== null && state.input !== undefined && state.input !== opened && !o.writer?.matches(state.input)) return true;
 		if (deck.source?.screen && state.screen !== undefined && state.screen !== deck.source.screen) return true;
 		const anchor = deck.stops[state.at]?.anchor;
 		return !!anchor && !!state.spot && (anchor.id !== state.spot.id || anchor.progress !== state.spot.progress);
@@ -393,7 +417,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 
 	let different = false;
 	let notice = '';
-	const number = createSlideNumber({ total: places.size, now: () => o.now(), go: (slide) => goSlide(slide), changed: () => drawStatus(linkOf(last)) });
+	const number = createSlideNumber({ first: deck.stops[0] ? slideNumber(deck.stops[0]) : 1, total: places.size, now: () => o.now(), go: (slide) => goSlide(slide), changed: () => drawStatus(linkOf(last)) });
 	const stopLayout = mountLayout(parts.main, parts.layout, deck.canvas.w / deck.canvas.h, memory, number);
 	/** 이음 상태의 자리에 그린 번호의 글 */
 	let shownTyped = '';
@@ -430,6 +454,30 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		setTool(parts.cover, text === '' ? COVER_LABEL.open : COVER_LABEL.covered, 'B');
 	};
 
+	let loopButtons: { pause: HTMLButtonElement; end: HTMLButtonElement } | null = null;
+	const drawLoop = (state: LinkState | null): void => {
+		// 반복 여부만 아는 옛 발표 화면에는 새 명령을 보내지 않는다.
+		if (!state?.loopSeconds) {
+			loopButtons?.pause.remove();
+			loopButtons?.end.remove();
+			loopButtons = null;
+			return;
+		}
+		if (!loopButtons) {
+			const pause = button(doc, 'ph-presenter-step ph-loop-toggle', '');
+			const end = button(doc, 'ph-presenter-step ph-loop-end', '');
+			pause.setAttribute('aria-keyshortcuts', 'K');
+			end.setAttribute('aria-keyshortcuts', 'X');
+			setTool(end, '자동 반복 끝내기', 'X');
+			pause.addEventListener('click', event => press(last?.loopPaused ? 'resumeLoop' : 'pauseLoop')(event));
+			end.addEventListener('click', event => press('endLoop')(event));
+			parts.cover.after(pause, end);
+			loopButtons = { pause, end };
+		}
+		loopButtons.pause.toggleAttribute('data-resume', !!state.loopPaused);
+		setTool(loopButtons.pause, state.loopPaused ? '자동 반복 이어 하기' : '자동 반복 일시정지', 'K');
+	};
+
 	/** 마지막으로 받은 상태를 그린다. 복구 단추를 거둘 때 그 단추에 있던 초점만 옮긴다. */
 	const draw = (received = false): void => {
 		const state = last;
@@ -444,14 +492,21 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		notes.linked(usable && !different);
 		const place = markTarget(deck, usable && !state?.unseen?.blank ? state : null);
 		marks?.draw(place);
-		if (received || !place) rehearsal?.receive(place, !!state?.cover, !!state?.unseen, !!state?.unseen?.failed);
+		if (received || !place) rehearsal?.receive(place, !!state?.cover, !!state?.unseen, !!state?.unseen?.failed, !!state?.looping);
 		// 가린 동안에는 이전과 다음이 걷기만 하므로 처음과 마지막 자리에서도 쓸 수 있다
 		const covered = state?.cover !== undefined;
 		parts.prev.disabled = !usable || state === null || (state.at <= 0 && !covered);
 		// 마지막 자리를 불러오지 못했으면 다음이 그 자리를 다시 부른다
-		parts.next.disabled = !usable || state === null || (state.at >= state.total - 1 && !covered && state.unseen?.failed !== true);
+		parts.next.disabled = !usable || state === null || (followingAt(state.at, state.total) === null && !covered && state.unseen?.failed !== true);
 		parts.cover.disabled = !usable;
+		drawLoop(usable ? state : null);
 		drawCover(usable ? state?.cover : null);
+		fullscreen.hidden = !usable || !state?.fullscreen;
+		const active = state?.fullscreen === 'on';
+		if (!fullscreen.hidden && fullscreen.getAttribute('aria-pressed') !== String(active)) {
+			fullscreen.setAttribute('aria-pressed', String(active));
+			setTool(fullscreen, active ? '청중 화면 전체화면 끝내기' : '청중 화면 전체화면');
+		}
 		// 다시 이어졌을 때 가림을 먼저 되살리고 확대한 영역을 그 아래에 그린다
 		parts.zoom.draw(usable ? state : null);
 		drawing?.draw(state?.tool ?? 'off', state?.zoomTurn, !usable || !state?.tool || covered || !!state.zoom);
@@ -513,7 +568,16 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 	const desktop = mountDesktop(parts, deck, memory, o.loadPicture, drawing?.buttons);
 	const unmark = book?.subscribe(desktop.marked);
 	const unwatchCommands = agent && notes.watchWrite?.(desktop.commands);
+	// 이미 연결된 발표에서 청중이 최신 원문을 다시 연 경우에만 따라간다. 작성 중인 노트와 요청은 지킨다.
+	let linkedScreen = false;
 	const port = o.connect((state) => {
+		if (frame.searchParams.has('order') && state.connected && state.screen && deck.source?.screen) {
+			if (linkedScreen && state.screen !== deck.source.screen && !rehearsal?.status() &&
+				!notes.element.matches('[data-editing], [data-composing]') && !parts.main.querySelector('dialog[open], #nr-panel:not([hidden])')) {
+				linkedScreen = false;
+				root.ownerDocument.defaultView?.location.reload();
+			} else if (state.screen === deck.source.screen) linkedScreen = true;
+		}
 		if (!state.connected || state.run !== last?.run || state.at !== last?.at) drawing?.show({ kind: 'clear' });
 		last = state;
 		receivedAt = o.now();
@@ -562,9 +626,15 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		prev: () => send('prev'),
 		first: () => send('goto', 0),
 		last: () => send('goto', deck.stops.length - 1),
+		loopKey: code => {
+			if (!loopButtons) return null;
+			if (code === 'KeyK') return () => send(last?.loopPaused ? 'resumeLoop' : 'pauseLoop');
+			if (code === 'KeyX') return () => send('endLoop');
+			return null;
+		},
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
-		zoom: parts.zoom, drawing,
+		zoom: parts.zoom, drawing, shortcuts,
 		notes,
 		marks,
 		number,
@@ -610,6 +680,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		watchFrame?.disconnect();
 		stopTicking();
 		stopKeys();
+		shortcuts.stop();
 		stopLayout();
 		overview.stop();
 		port.close();

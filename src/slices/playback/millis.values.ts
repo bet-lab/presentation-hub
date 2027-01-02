@@ -23,6 +23,10 @@ export class Millis {
 		return new Millis(Math.min(Number.MAX_VALUE, Math.max(0, later - earlier)));
 	}
 
+	atLeastOneSecond(): Millis {
+		return this.value >= 1000 ? this : new Millis(1000);
+	}
+
 	isZero(): boolean {
 		return this.value === 0;
 	}

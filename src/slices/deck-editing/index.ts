@@ -20,6 +20,7 @@ export {
 } from './preview.client.ts';
 export type { EditorProps, EditorPosition, EditorCommand } from './editor.client.ts';
 export { default as Editor } from './Editor.svelte';
+export { providePresentKeys } from './present-keys.svelte.ts';
 export { provideEditorPins } from './editor-pins.svelte.ts';
 export { provideEditorMedia } from './editor-media.svelte.ts';
 export { provideEditorFinals } from './editor-finals.svelte.ts';
@@ -28,3 +29,4 @@ export { default as SlideList } from './SlideList.svelte';
 export { default as TakeChooser } from './TakeChooser.svelte';
 export { provideChooserAddress } from './chooser-address.svelte.ts';
 export { editorNames } from './review-names.client.ts';
+export { provideEditorExport } from './editor-export.svelte.ts';

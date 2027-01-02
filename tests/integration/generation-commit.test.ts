@@ -23,7 +23,7 @@ it('장면을 커밋한 그대로 지은 세대에만 커밋을 주고, 커밋�
 	const rebuilt = (count: number) => vi.waitFor(() => expect(events).toHaveLength(count), { timeout: 45_000 });
 
 	expect(await commit()).toBe(first);
-	expect(editorScreen(await generations.withCommit(), () => null)?.generation).toMatchObject({ commit: first, failedPins: [] });
+	expect(editorScreen(await generations.withCommit(), () => null).screen?.generation).toMatchObject({ commit: first, failedPins: [] });
 
 	// 덱만 저장하는 동안에는 장면을 마지막으로 바꾼 커밋 그대로다
 	await repo.commit({ 'decks/talk/deck.json': deck('none') });

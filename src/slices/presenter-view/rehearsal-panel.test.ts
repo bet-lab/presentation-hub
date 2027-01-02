@@ -19,9 +19,10 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-function presenter(workspace = false) {
+function presenter(workspace = false, firstPage?: number) {
 	const deck = readPresenterBoot(JSON.stringify({
-		mode: 'presenter', title: '연습', canvas: { w: 1280, h: 720 }, stops,
+		mode: 'presenter', title: '연습', canvas: { w: 1280, h: 720 },
+		stops: firstPage ? stops.map(stop => ({ ...stop, page: firstPage + stop.segment })) : stops,
 		...(workspace ? { frame: '/w/draft/decks/talk/card', tag: '"' + 'b'.repeat(64) + '"', screen: revision }
 			: { frame: '/decks/talk/card?input=' + revision })
 	}), 'https://hub.test');
@@ -337,4 +338,12 @@ it('다른 판의 표시를 거르고, 지금 장면의 반복을 끝까지 넘�
 	expect(select?.value).toBe('2');
 	v.click('앞 장면부터 다시');
 	expect(v.send.mock.calls).toEqual([['goto', 1], ['goto', 1]]);
+});
+
+it('연습 목표와 지난 기록에 발표 때의 표시 번호가 남는다', () => {
+	const v = presenter(false, 11);
+	v.start(1);
+	v.pass(2000);
+	expect(document.querySelector('[aria-label="슬라이드 12 목표 시간(초)"]')).toBeTruthy();
+	expect(v.finish().stops.map(point => point.page)).toEqual([11, 12, 12, 13]);
 });
