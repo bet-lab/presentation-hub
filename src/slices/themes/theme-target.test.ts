@@ -1025,3 +1025,38 @@ it('다른 탭이 바꾼 테마를 읽으면 앞의 결과와 되돌리기 알�
 	expect(hideResult).toHaveBeenCalledWith('deck-theme:/api/decks/pages');
 	await screen.close();
 });
+
+it.each([
+	['다른 덱', { query: '?deck=other&segment=a&beat=0&stop=0' }],
+	['다른 공간', { query: '?deck=pages&segment=life&beat=0&stop=0', workspace: 'trial' }],
+	['테마를 적은 주소', { query: '?deck=pages&segment=life&beat=0&stop=0&theme=paper-register' }],
+	['편집기에서 오지 않은 주소', { query: '?deck=pages' }]
+])('앞에서 고른 테마를 %s에 옮기지 않는다', async (_, next) => {
+	await (await mountScreen({ query: '?deck=pages&theme=night-field&view=detail' })).close();
+	const screen = await mountScreen({ ...next, extraDecks: [{ id: 'other', title: '다른 덱' }] });
+	expect(screen.moves.filter((search) => search.includes('night-field'))).toEqual([]);
+	await screen.close();
+});
+
+it('크게 보기에서도 적용하기 전에 덱 전체를 비교할 수 있고, 지금 쓰는 테마와 견본에는 두지 않는다', async () => {
+	const screen = await mountScreen({ query: '?deck=pages&theme=night-field&large=1' });
+	const compare = () => screen.target.querySelector('[data-diff-start]');
+	expect(compare()?.textContent?.trim()).toBe('덱 전체 비교');
+	screen.look('?deck=pages&theme=default&large=1');
+	await settle();
+	expect(compare()).toBeNull();
+	screen.look('?theme=night-field&large=1');
+	await settle();
+	expect(compare()).toBeNull();
+	await screen.close();
+});
+
+it('크게 보기에서 검사를 켜지 않아도 초안을 열 단추가 하나 있다', async () => {
+	const screen = await mountScreen({ query: '?deck=pages&theme=night-field&large=1' });
+	for (const query of ['?deck=pages&theme=night-field&large=1', '?theme=night-field&large=1', '?theme=night-field&large=1&inspect=1']) {
+		screen.look(query);
+		await settle();
+		expect(screen.target.querySelectorAll('#edit-theme'), query).toHaveLength(1);
+	}
+	await screen.close();
+});
