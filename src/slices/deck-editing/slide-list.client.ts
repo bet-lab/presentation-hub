@@ -61,3 +61,13 @@ export function slideList({ generation, scenes, decks, times, since }: Input): S
 	}
 	return list;
 }
+
+/** PDF 창에는 고른 구성의 제목과 쪽수만 보낸다. 빠진 장의 글과 발표자 노트는 싣지 않는다. */
+export function pdfOutline(original: OpenDeckJson, shown: OpenDeckJson, scenes: SceneMetaListJson) {
+	const runs = original.ok ? (original.deck.runs ?? []).map(({ id, name }) => ({ id, name })) : [];
+	const metas = new Map(scenes.scenes.map((meta) => [meta.id, meta]));
+	const slides = shown.ok ? shown.deck.segments.map((row) => ({
+		id: row.id, title: segmentTitle(row, metas.get(row.scene)), stops: row.beats.length + 1
+	})) : [];
+	return { runs, slides };
+}

@@ -28,3 +28,4 @@ export { default as SlideList } from './SlideList.svelte';
 export { default as TakeChooser } from './TakeChooser.svelte';
 export { provideChooserAddress } from './chooser-address.svelte.ts';
 export { editorNames } from './review-names.client.ts';
+export { provideEditorExport } from './editor-export.svelte.ts';

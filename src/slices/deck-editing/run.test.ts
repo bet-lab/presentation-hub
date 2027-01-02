@@ -153,3 +153,10 @@ it('원래 구성에서 빠진 다음 조각과 새 장은 같은 part라도 나
 		deck: { segments: [{ id: 'b' }, { id: 'tail' }] }
 	});
 });
+
+it('발표 주소 없이 출력할 때도 지워진 구성과 모두 제외한 구성을 구별한다', () => {
+	const gone = runOutput.forOutput(source(deck).opened, 'gone');
+	expect(gone).toMatchObject({ ok: false, errors: [{ message: runOutput.missing }] });
+	const empty = runOutput.forOutput(source({ ...deck, segments: deck.segments.map(row => ({ ...row, skip: true })) }).opened, run);
+	expect(empty).toMatchObject({ ok: false, errors: [{ message: runOutput.empty }] });
+});

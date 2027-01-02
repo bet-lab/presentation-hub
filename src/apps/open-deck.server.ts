@@ -1,5 +1,5 @@
 // 허브의 발표·카드·캡처와 PDF가 같은 세대의 장면 칸을 보고 같은 파생본을 고른다.
-import { forOutput, runOutput, selectRun, type RunAddress } from '../slices/deck-editing/index.server.ts';
+import { forOutput, pdfOutline, runOutput, selectRun, type RunAddress } from '../slices/deck-editing/index.server.ts';
 import { openDeckSource, openInspectionDeck, openOriginalSource } from './decks.server.ts';
 import { missingSlides, openedDeckMediaUses, presenterDeck } from '../slices/deck-catalog/index.server.ts';
 import type { MediaShelf } from '../slices/media/index.server.ts';
@@ -27,8 +27,13 @@ export const openInspectionWithMedia = async (o: OpenInput, shelf: MediaShelf) =
 
 /** PDF를 찍는 바로 그 덱에서 창에 알릴 누락을 찾는다. */
 export async function openPdfDeck(input: OpenInput, shelf: MediaShelf) {
-	const result = await openDeckWithMedia(input, shelf);
-	return { ...result, missing: missingSlides(result.opened) };
+	const original = await openOriginalSource(input);
+	// 파일에는 발표 재접속 주소가 필요 없다. 주소 길이로 출력할 순서를 제한하지 않는다.
+	const opened = forOutput(original.opened, input.address?.run);
+	return {
+		...await withMedia(input, shelf, opened), tag: original.tag, missing: missingSlides(opened),
+		...pdfOutline(original.opened, opened, input.scenes)
+	};
 }
 
 /** 서버와 굽기 자식이 동일한 덱에서 노트와 매체 사용처를 함께 얻는다. uses는 파생본을 고를 매체이고 held는 덱이 쓰는 모든 매체다. */

@@ -24,7 +24,13 @@ const Wanted = v.union([
 			v.strictObject({ copy: v.pipe(v.string(), v.regex(/^[a-f0-9]{64}$/)) })
 		])
 	}),
-	v.strictObject({ format: v.literal('pdf'), pages: v.picklist(['slide', 'stop']), missing: v.exactOptional(missing) }),
+	v.strictObject({ format: v.literal('pdf'), pages: v.picklist(['slide', 'stop']), missing: v.exactOptional(missing),
+		range: v.exactOptional(v.strictObject({
+			run: v.string(), tag: v.pipe(v.string(), v.regex(/^"[a-f0-9]{64}"$/)),
+			generation: v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/)),
+			ids: v.pipe(v.array(v.pipe(v.string(), v.nonEmpty())), v.nonEmpty())
+		}))
+	}),
 	v.strictObject({ format: v.picklist(['html', 'zip']), notes: v.boolean() })
 ]);
 type Baked = Exclude<v.InferOutput<typeof Wanted>, { format: 'pdf' | 'png' }>;
@@ -87,6 +93,12 @@ export function createDeckExport(o: DeckExportPorts) {
 	let busy = false;
 	return async (request: Request, id: string, workspace?: string): Promise<Response> => {
 		const { signal } = request;
+		if (request.method === 'GET') {
+			const runs = new URL(request.url).searchParams.getAll('run');
+			if (o.deckIdIssue(id) || runs.length > 1) return plainText(400, '덱과 발표 구성을 확인해 주세요.');
+			const read = workspace === undefined ? o.live : o.workspace(workspace, signal);
+			return o.print(id, { format: 'preview', run: runs[0] ?? '' }, signal, read, workspace);
+		}
 		const wanted = await wantedFile(request);
 		if (wanted === null || o.deckIdIssue(id) || (workspace === undefined && wanted.format !== 'pdf' && wanted.format !== 'png')) return plainText(400, '내보낼 덱과 형식을 읽지 못했습니다.');
 		if (busy) return plainText(429, '다른 파일을 만드는 중입니다. 끝난 뒤 다시 받아 주세요.');

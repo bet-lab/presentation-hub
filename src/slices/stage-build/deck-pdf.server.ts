@@ -1,6 +1,6 @@
 import { failedCaptureStop } from '../../platform/capture-browser.server.ts';
 import { deckIsMissing, sceneMetasOf, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
-import { stopPlaces } from './stop-places.server.ts';
+import { slideNumber, stopPlaces } from './stop-places.server.ts';
 import { preparePdf, type PreparedPdf, type ExpandPrintDeck, type PdfEngineJson, type PdfPagesJson, type PdfRequestJson, type PdfResultJson } from './pdf-request.server.ts';
 import { deckFile, NO_SLIDES_TO_EXPORT, plainText } from './serve.server.ts';
 
@@ -8,8 +8,10 @@ import { deckFile, NO_SLIDES_TO_EXPORT, plainText } from './serve.server.ts';
 export type ReadDeck = <T>(use: (snapshot: GenerationsJson, contentRoot: string) => Promise<T>) => Promise<T>;
 type Missing = { segment: string; number: number; scene: string }[];
 type Copy = { text: string; originals: readonly string[] };
+type Range = { run: string; tag: string; generation: string; ids: string[] };
 type Wanted =
-	| { format: 'pdf'; pages: PdfPagesJson; missing?: Missing }
+	| { format: 'preview'; run: string }
+	| { format: 'pdf'; pages: PdfPagesJson; missing?: Missing; range?: Range }
 	| { format: 'png'; generation: string; segment: string; beat: number; source: { tag: string } | { copy: string } };
 type Ready = Extract<PreparedPdf, { ok: true }>;
 type Failure = Extract<PdfResultJson, { ok: false }>;
@@ -18,8 +20,9 @@ type DeckPrintPorts = {
 	hubRoot: string;
 	engine: PdfEngineJson;
 	readCopy(id: string, name: string, workspace?: string): Promise<Copy | undefined>;
-	openDeck(o: { contentRoot: string; id: string; scenes: SceneMetaListJson } & Partial<Copy>): Promise<{
-		opened: OpenedDeckJson; derived: DerivedMediaJson; missing: Missing; tag?: string
+	openDeck(o: { contentRoot: string; id: string; scenes: SceneMetaListJson; address?: { run: string } } & Partial<Copy>): Promise<{
+		opened: OpenedDeckJson; derived: DerivedMediaJson; missing: Missing; tag?: string;
+		runs: { id: string; name: string }[]; slides: { id: string; title: string; stops: number }[]
 	}>;
 	expandDeck: ExpandPrintDeck;
 	capturePdf(o: PdfRequestJson, signal: AbortSignal): Promise<PdfResultJson>;
@@ -31,7 +34,7 @@ function oneSlide(ready: Ready, wanted: Extract<Wanted, { format: 'png' }>, id: 
 	const { segments, sourceIndices, firstPage } = ready;
 	const first = segments.indexOf(wanted.segment);
 	const index = new Set(segments.slice(0, first)).size;
-	const number = firstPage === undefined ? (sourceIndices?.[index] ?? index) + 1 : firstPage + index;
+	const number = slideNumber(index, sourceIndices, firstPage);
 	return { ...ready, file: `${id}-${number}-${wanted.beat + 1}` };
 }
 
@@ -42,10 +45,31 @@ function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSig
 		const source = wanted.format === 'png' ? wanted.source : null;
 		const copy = source && 'copy' in source ? await o.readCopy(id, source.copy, workspace) : undefined;
 		if (source && 'copy' in source && !copy) return plainText(409, '편집본을 열 수 없습니다. 다시 받아 주세요.');
-		const { opened, derived, missing, tag } = await o.openDeck({ contentRoot, id, scenes: sceneMetasOf(snapshot), ...copy });
+		const range = wanted.format === 'pdf' ? wanted.range : undefined;
+		const run = wanted.format === 'preview' ? wanted.run : range?.run;
+		const { opened, derived, missing: allMissing, tag, runs, slides } = await o.openDeck({
+			contentRoot, id, scenes: sceneMetasOf(snapshot), ...copy, ...(run && { address: { run } })
+		});
 		signal.throwIfAborted();
 		if (deckIsMissing(opened) !== null) return plainText(404, '덱을 찾을 수 없습니다.');
 		if (generation === null) return plainText(503, '허브가 아직 덱을 열 수 없습니다. 잠시 뒤 다시 받아 주세요.');
+		const headers = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' };
+		// 범위에는 발표 화면에서 센 쪽 번호를 쓴다. 기존 파일과 PNG의 진단 번호는 그대로 둔다.
+		const firstPage = opened.ok && typeof opened.deck.firstPage === 'number' ? opened.deck.firstPage : 1;
+		const positions = new Map(slides.map((row, index) => [row.id, slideNumber(index, undefined, firstPage)]));
+		const warnings = range || wanted.format === 'preview'
+			? allMissing.map(row => ({ ...row, number: positions.get(row.segment) ?? row.number })) : allMissing;
+		if (wanted.format === 'preview') {
+			if (!opened.ok) return plainText(409, opened.errors[0]?.rule === 'deck-empty' ? opened.errors[0].message : '덱 목록에서 문제를 확인해 주세요.');
+			const rows = slides.map(slide => ({ ...slide, number: positions.get(slide.id) }));
+			return Response.json({ tag, generation: generation.manifest.id, runs, slides: rows, missing: warnings }, { headers });
+		}
+		const selected = range && new Set(range.ids);
+		if (range && (range.tag !== tag || range.generation !== generation.manifest.id ||
+			range.ids.some(id => !positions.has(id)))) {
+			return Response.json({ changed: true }, { status: 409, headers });
+		}
+		const missing = selected ? warnings.filter(row => selected.has(row.segment)) : warnings;
 		if (wanted.format === 'png') {
 			if (generation.manifest.id !== wanted.generation || ('tag' in wanted.source && wanted.source.tag !== tag)) {
 				return plainText(409, '덱이나 장면이 바뀌었습니다. 편집기에서 다시 확인해 주세요.');
@@ -57,18 +81,18 @@ function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSig
 		// 덱 원문이 같아도 장면만 달라질 수 있다. 누락이 모두 해소되면 알릴 장이 없다.
 		if (seen && missing.length && (seen.length !== missing.length || missing.some(({ segment, number, scene }, i) =>
 			segment !== seen[i].segment || number !== seen[i].number || scene !== seen[i].scene))) {
-			return Response.json({ missing }, { status: 409, headers: { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } });
+			return Response.json({ missing }, { status: 409, headers });
 		}
 		if (!opened.ok && opened.errors[0]?.rule === 'deck-empty') return plainText(409, NO_SLIDES_TO_EXPORT);
 		const prepared = await preparePdf({
-			id, generation, opened, derived, pages: wanted.format === 'pdf' ? wanted.pages : wanted,
+			id, generation, opened, derived, pages: wanted.format === 'pdf' ? wanted.pages : wanted, selected,
 			engine: o.engine, contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
 		});
 		if (!prepared.ok && prepared.reason === 'unknown-stop') return plainText(409, prepared.summary);
 		if (!prepared.ok) return plainText(409, wanted.format === 'png'
 			? '덱이나 테마에 문제가 있어 PNG를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.'
 			: '덱에 문제가 있어 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.');
-		return wanted.format === 'png' ? oneSlide(prepared, wanted, id) : { ...prepared, file: id };
+		return wanted.format === 'png' ? oneSlide(prepared, wanted, id) : { ...prepared, file: id, ...(range && { firstPage }) };
 	});
 }
 
@@ -96,7 +120,7 @@ export function createDeckPrint(o: DeckPrintPorts) {
 			const result = await (wanted.format === 'png' ? o.capturePng : o.capturePdf)(ready.request, signal);
 			if (result.ok) {
 				const bytes = Buffer.from('png' in result ? result.png : result.pdf);
-				return deckFile(ready.file, wanted.format, { bytes, size: bytes.length });
+				return deckFile(ready.file, 'png' in result ? 'png' : 'pdf', { bytes, size: bytes.length });
 			}
 			console.error(`${id} 덱의 ${format}를 찍지 못했다(${result.stop === null ? '덱을 열지 못했다' : `정지 자리 ${result.stop + 1}`}): ${result.message}`);
 			return failed(ready, result, format);
