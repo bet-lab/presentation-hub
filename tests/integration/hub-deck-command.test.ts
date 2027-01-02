@@ -442,7 +442,7 @@ describe('hub deck restore', () => {
 
 	it('현재 파일에 지원하지 않는 구간 열쇠가 있으면 지난 판으로 덮지 않는다', async () => {
 		const { root, first, hub, read } = await setup();
-		const text = JSON.stringify({ ...talk, segments: [{ ...talk.segments[0], skip: true }] });
+		const text = JSON.stringify({ ...talk, segments: [{ ...talk.segments[0], futureSlide: true }] });
 		await put(root, { [file('talk')]: text });
 		expect(await hub('deck', 'restore', 'talk', short(first))).toMatchObject({ code: 1, stderr: expect.stringContaining('업데이트') });
 		expect(await read('talk')).toBe(text);

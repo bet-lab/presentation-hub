@@ -4,14 +4,16 @@ import { showThemes } from './compare-harness.svelte.ts';
 import { deckThemes } from './deck-theme.svelte.ts';
 import { legacyTheme } from './theme.wire.ts';
 
-const { showResult, showWorking, hideResult } = vi.hoisted(() => ({
+const { showResult, showWorking, hideResult, showFailure } = vi.hoisted(() => ({
 	showResult: vi.fn<(message: string, o?: { action?: { run: () => void } }) => void>(),
-	showWorking: vi.fn<(id: string, message: string) => void>(), hideResult: vi.fn<(id: string) => void>()
+	showWorking: vi.fn<(id: string, message: string) => void>(), hideResult: vi.fn<(id: string) => void>(),
+	showFailure: vi.fn<(message: string, retry: () => void) => void>()
 }));
 vi.mock('$app/paths', () => ({
 	resolve: (_route: string, { id }: { id: string }) => '/decks/' + id + '/edit'
 }));
 vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking, hideResult }));
+vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure, clearFailure: vi.fn() }));
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -19,13 +21,14 @@ const TAG = '"' + '0'.repeat(64) + '"';
 const nothing = async () => {};
 const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** 덱 하나를 보는 화면. PUT 은 answer 가 풀릴 때까지 답하지 않는다. */
-async function screen(answer: Promise<Response>) {
+/** 덱 하나를 보는 화면. PUT 은 answer 가 풀릴 때까지 답하지 않는다. listed 는 테마 목록을 물을 때마다 답할 id 다. */
+async function screen(answer: Promise<Response>, listed: () => Promise<string[]> = async () => ['paper', 'night', 'ink']) {
+	const puts: string[] = [];
 	const deck = { v: 1, id: 'rules', title: '규칙', theme: 'ink', segments: [{ id: 'a', seed: 1, props: {} }] };
 	vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
 		if (url === '/api/themes') {
 			return Response.json({
-				themes: ['paper', 'night', 'ink'].map((id) => ({ ...legacyTheme(id), name: id })), reasons: { v: 1, like: [], dislike: [] },
+				themes: (await listed()).map((id) => ({ ...legacyTheme(id), name: id })), reasons: { v: 1, like: [], dislike: [] },
 				issues: [], decks: [{ id: 'rules', theme: deck.theme }], writable: true, held: false
 			});
 		}
@@ -37,6 +40,7 @@ async function screen(answer: Promise<Response>) {
 		}
 		if (url !== '/api/decks/rules') return Response.json({}, { status: 404 });
 		if (init?.method !== 'PUT') return Response.json(deck, { headers: { etag: TAG, 'x-deck-writable': '1' } });
+		puts.push(JSON.parse(String(init.body)).theme);
 		const result = await answer;
 		if (result.status === 204) deck.theme = JSON.parse(String(init.body)).theme;
 		return result;
@@ -55,7 +59,7 @@ async function screen(answer: Promise<Response>) {
 	await settle();
 	const use = (id: string) => target.querySelector<HTMLButtonElement>(`[data-use="${id}"]`);
 	return {
-		target, close, moves, use,
+		target, close, moves, puts, use,
 		order: () => [...target.querySelectorAll('[data-theme-row]')].map((row) => row.getAttribute('data-theme-row'))
 	};
 }
@@ -128,6 +132,28 @@ it('저장하지 못하면 단추를 다시 누를 수 있게 돌려놓는다', 
 	resolve(Response.json({}, { status: 403 }));
 	await vi.waitFor(() => expect(use('night')?.disabled).toBe(false));
 	expect(use('night')?.textContent).toBe('이 덱에 쓰기');
+	expect(target.querySelector('[data-using="ink"]')).not.toBeNull();
+	await close();
+});
+
+it('누른 뒤 새 목록을 받기 전에 화면을 떠나면 앞서 읽은 목록으로 저장하지 않고 알린다', async () => {
+	const later = Promise.withResolvers<string[]>();
+	let asked = 0;
+	const { close, puts, use } = await screen(Promise.resolve(new Response(null, { status: 204 })), () => asked++ ? later.promise : Promise.resolve(['paper', 'night', 'ink']));
+	use('night')?.click();
+	await vi.waitFor(() => expect(asked).toBeGreaterThan(1));
+	await close();
+	later.resolve(['paper', 'night', 'ink']);
+	await vi.waitFor(() => expect(showFailure.mock.lastCall?.[0]).toContain('화면을 옮겨 덱의 테마를 바꾸지 않았습니다'));
+	expect(puts).toEqual([]);
+});
+
+it('누른 뒤 그 테마가 삭제됐으면 저장하지 않고 알린다', async () => {
+	let asked = 0;
+	const { target, close, puts, use } = await screen(Promise.resolve(new Response(null, { status: 204 })), async () => asked++ ? ['paper', 'ink'] : ['paper', 'night', 'ink']);
+	use('night')?.click();
+	await vi.waitFor(() => expect(showFailure.mock.lastCall?.[0]).toContain('테마를 찾지 못했습니다'));
+	expect(puts).toEqual([]);
 	expect(target.querySelector('[data-using="ink"]')).not.toBeNull();
 	await close();
 });

@@ -4,7 +4,9 @@ import type { JsonObject, JsonValue } from './format.wire.ts';
 import type { InspectorAsset, InspectorLibrary } from './inspector.wire.ts';
 import type { MediaKind } from './media-kinds.client.ts';
 import { pathOf, pointerOf, textHolders } from './overlay.values.ts';
-import type { FieldJson } from './ports.ts';
+import type { ElementTool } from './element-tool.svelte.ts';
+import type { PictureTurns } from './picture-turns.client.ts';
+import type { DeckLanguage, FieldJson, ThemeLanguages } from './ports.ts';
 import { isJsonObject, Props } from './props.values.ts';
 
 export type FieldPath = (string | number)[];
@@ -15,6 +17,10 @@ export type InspectorContext = EditorPart & {
 	at: string | undefined;
 	/** 무대의 글을 새로 고른 횟수. 자리가 같아도 새로 골랐는지 이것으로 안다. */
 	picks: number;
+	/** 무대에서 요소를 고르고 재는 도구 */
+	tool?: Pick<ElementTool, 'seek' | 'clear' | 'picked'>;
+	/** 고른 그림의 차례. 무대와 함께 쓴다 */
+	turns: PictureTurns;
 };
 /** shift는 목록 칸에서 끼우거나 빼거나 옮긴 항목이다. 덧씌운 값이 그 항목을 따라간다 */
 export type Change = (value: JsonValue, preview?: boolean, shift?: ItemShift) => string;
@@ -134,10 +140,15 @@ export function beatNotes(view: EditorView, index: number, notes: string): EditJ
 	return { kind: 'setBeats', id: segment.id, beats };
 }
 
-export function themeOptions(library: InspectorLibrary, generation: EditorView['generation']): Option[] {
-	return (['adopted', 'candidate'] as const).flatMap((status) => library.themes
-		.filter((theme) => theme.status === status && Object.hasOwn(generation.themes, theme.id))
-		.map(({ id, name }) => ({ value: id, label: status === 'candidate' ? name + ' · 후보' : name })));
+/** 덱의 언어를 정했으면 그 언어를 지원하는 테마부터 놓고, 나머지에는 까닭을 적는다. 맞지 않는 테마도 목록에 남긴다 */
+export function themeOptions(
+	library: InspectorLibrary, generation: EditorView['generation'], language?: DeckLanguage, rules?: ThemeLanguages | null
+): Option[] {
+	const usable = (['adopted', 'candidate'] as const).flatMap((status) => library.themes
+		.filter((theme) => theme.status === status && Object.hasOwn(generation.themes, theme.id)));
+	return usable.sort((a, b) => rules ? rules.rank(language, a.languages) - rules.rank(language, b.languages) : 0).map(({ id, name, status, languages }) => ({
+		value: id, label: [name, status === 'candidate' && '후보', rules?.note(language, languages)].filter(Boolean).join(' · ')
+	}));
 }
 
 // media에는 px 판독 여부만 있다. 확실한 이름이 없으면 그림과 영상을 함께 제공한다.
@@ -189,6 +200,10 @@ export function sameItem(before: JsonValue[], after: JsonValue[], index: number)
 	// 같은 값이 이어지면 그 항목과 다음 항목 중 어느 쪽을 지웠는지 구별할 수 없다.
 	return after.length > before.length || text(after.slice(after.length - rest.length)) !== text(rest);
 }
+
+/** 그 번호의 항목이 내용까지 그대로인지. 바깥에서 바뀐 목록에서는 고친 항목과 새로 온 항목을 가를 수 없어 이것만 믿는다 */
+export const sameValue = (before: JsonValue[], after: JsonValue[], index: number) =>
+	index < before.length && JSON.stringify(before[index]) === JSON.stringify(after[index]);
 
 const names = new Map(Object.entries({
 	text: '글', image: '그림', shape: '도형', video: '영상', rect: '사각형', ellipse: '타원', bar: '막대', line: '선',

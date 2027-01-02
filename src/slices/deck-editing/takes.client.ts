@@ -27,7 +27,7 @@ export function written<T extends object>(value: T): T {
 	return copy;
 }
 
-/** 구간이나 버전에서 버전마다 다른 것만 뽑는다. 구간의 id·part·section·take·takes 와 버전의 이름표·at 은 모습이 아니다 */
+/** 구간이나 버전에서 버전마다 다른 것만 뽑는다. 구간의 id·part·section·skip·take·takes 와 버전의 이름표·at 은 모습이 아니다 */
 export function lookOf(from: LookJson): LookJson {
 	const { scene, sceneVersion, seed, props, range, beats, enter, notes, source, pageFrame, canvas, adjust, links, marks } = from;
 	return written({
@@ -73,7 +73,7 @@ function useTake(segment: SegmentJson, id: string, code: TakeCode): SegmentJson 
 	const scene = code.sceneOf(wanted.at === undefined ? { scene: wanted.scene } : { scene: wanted.scene, at: wanted.at });
 	if (scene === null) return { refused: 'undrawable', segment: segment.id };
 	return written({
-		id: segment.id, ...lookOf(wanted), scene, part, section,
+		id: segment.id, ...lookOf(wanted), scene, part, section, skip: segment.skip,
 		takes: takes.map((take): TakeJson => {
 			if (take.id === id) return { ...labelOf(take), use: true };
 			return take.use ? kept(labelOf(take), lookOf(segment), code.commit) : take;

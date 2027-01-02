@@ -971,6 +971,15 @@ describe('withBoot', () => {
 		expect(html.match(/id="ph-boot"/g)).toHaveLength(1);
 	});
 
+	it('영어 덱을 실은 문서만 lang 을 en 으로 바꾸고, 한국어·혼합·정하지 않은 덱과 열지 못한 덱의 문서는 ko 다', () => {
+		const lang = (language?: string) => /<html lang="(\w+)">/.exec(withBoot(PLAYER_HTML, '0123456789abcdef', {
+			mode: 'capture', deck: { title: '<html lang="fr">', ...(language && { language }) }, sceneMetas: { scenes: [] }, generation: '0123456789abcdef',
+			scenes: {}, themes: {}, derived: []
+		}))?.[1];
+		expect(['en', 'ko', 'mixed', undefined].map(lang)).toEqual(['en', 'ko', 'ko', 'ko']);
+		expect(withBoot(PLAYER_HTML, '0123456789abcdef', LARGE_BOOT)).toContain('<html lang="ko">');
+	});
+
 	it('withTitle 은 탭 제목만 바꾸고, 제목의 <, >, & 를 글자로 적는다', () => {
 		const html = withTitle(withBoot(PLAYER_HTML, '0123456789abcdef', LARGE_BOOT), '분기 실적 <요약> & 전망');
 		expect(html).toContain('<title>분기 실적 &lt;요약&gt; &amp; 전망</title>');

@@ -147,6 +147,19 @@ describe('메시지', () => {
 		});
 	});
 
+	it('원본 정지 자리는 발표용 장수보다 커도 되며, 옛 발표 화면은 보내지 않는다', () => {
+		const base = { restart: 'r1', rev: 4, at: 2, total: 3, time: 12.5, elapsedMs: 3000 };
+		for (const value of [base, { ...base, sourceAt: 6 }]) {
+			const wire = { t: 'state', state: value };
+			const parsed = parseMessage(wire);
+			if (!(parsed instanceof StateMessage)) throw new Error('발표 상태가 아니다');
+			expect(serializeMessage(parsed)).toEqual(wire);
+		}
+		for (const sourceAt of [-1, 0.5, null]) {
+			expect(parseMessage({ t: 'state', state: { ...base, sourceAt } })).toBeInstanceOf(InvalidMessage);
+		}
+	});
+
 	it.each(['input', 'screen'])('상태의 %s 판은 전달할 때마다 보존하고 잘못된 판은 거절한다', (key) => {
 		const base = { restart: 'r1', rev: 4, at: 2, total: 9, time: 12.5, elapsedMs: 3000 };
 		for (let i = 0; i < 64; i++) {

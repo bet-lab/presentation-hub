@@ -15,17 +15,18 @@ export const MERGED = 'deck-merged-takes';
 
 type Chosen = Pick<EditorView, 'deck' | 'chosen' | 'writable'>;
 const chosenIn = ({ deck, chosen }: Chosen) => deck.segments.filter(({ id }) => chosen.includes(id));
+const includedFirst = (rows: SegmentJson[]) => rows.find((row) => !row.skip) ?? rows[0];
 const numberOf = ({ deck }: Pick<EditorView, 'deck'>, id: string) => deck.segments.findIndex((row) => row.id === id) + 1;
 
 /** 합치면 무엇이 되는지. 합칠 수 없는 슬라이드가 있으면(stuck) 그 까닭이다. 두 장 이상 골랐을 때만 묻는다 */
 export function mergeText(view: Chosen): { ready: boolean; stuck: boolean; text: string } {
 	const rows = chosenIn(view);
-	const [first] = rows;
+	const first = includedFirst(rows);
 	const linked = rows.find(({ part }) => part !== undefined);
 	if (linked) return { ready: false, stuck: true, text: `${numberOf(view, linked.id)}번은 이어진 슬라이드라 버전으로 합칠 수 없습니다. 먼저 연결을 끊으세요.` };
 	return {
 		ready: view.writable && rows.length > 1, stuck: false,
-		text: first ? `맨 앞 ${numberOf(view, first.id)}번의 모습을 쓰고, 나머지는 그 슬라이드의 버전으로 남깁니다` : ''
+		text: first ? `${first === rows[0] ? '맨 앞 ' : '발표에 포함한 '}${numberOf(view, first.id)}번의 모습을 쓰고, 나머지는 그 슬라이드의 버전으로 남깁니다` : ''
 	};
 }
 
@@ -49,7 +50,7 @@ function carry(before: readonly (string | undefined)[], after: readonly (string 
 	}
 }
 
-/** 고른 슬라이드를 맨 앞 슬라이드의 버전으로 합친다. 물러나는 모습에 적을 장면의 커밋을 안 뒤에 한다. keep은 합치거나 되돌리기 바로 앞에 부른다 */
+/** 발표에 포함한 첫 슬라이드에 합친다. 모두 제외했으면 맨 앞에 합친다. 물러나는 모습에 적을 장면의 커밋을 안 뒤에 한다. keep은 합치거나 되돌리기 바로 앞에 부른다 */
 export function mergeSelection({ view, actions }: EditorPart, keep?: () => void): void {
 	if (!view.writable || view.chosen.length < 2) return;
 	/** 고른 슬라이드의 내용까지 적은 글 */
@@ -64,7 +65,8 @@ export function mergeSelection({ view, actions }: EditorPart, keep?: () => void)
 			return;
 		}
 		const rows = chosenIn(now);
-		const [first, ...others] = rows;
+		const first = includedFirst(rows);
+		const others = rows.filter((row) => row !== first);
 		if (!first) return;
 		const commit = now.generation.commit ?? null;
 		const op: EditJson = { kind: 'mergeTakes', id: first.id, ids: now.chosen, made: today(), commit };

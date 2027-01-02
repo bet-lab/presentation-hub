@@ -2,8 +2,8 @@ import type { Page } from 'playwright';
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { drawInOrder, type DeckStopJson, type MissingJson } from './deck-stop-order.server.ts';
-import type { BodyGapsJson, InspectScreen, MeasureBody, ReadTextSizes, ServeMedia, TextSizesJson } from './ports.ts';
-import { takeStops } from './stops.server.ts';
+import type { BodyResultJson, InspectScreen, MeasureBody, ReadTextSizes, ServeMedia, TextSizesJson } from './ports.ts';
+import { takeStops, unmigratedInPage } from './stops.server.ts';
 
 /**
  * 문서마다 그려 볼 자리(indices)와, 내용이 다 든 모습이라 본문의 균형을 잴 자리(settled. 재지 않을 문서는 null). 문서의 덱은 모두 정지
@@ -22,26 +22,20 @@ const missingInPage = (): MissingJson[] => {
 	return deck.missing().map(({ segment, item, font }) => ({ segment, item, font }));
 };
 
-/** 옮기지 못한 구간에 무대가 놓는 상자(stage 의 unmigratedBox). 제목 줄과 까닭 줄을 잇는다 */
-const unmigratedInPage = (): string | null => {
-	const box = document.querySelector('[data-unmigrated-scene]');
-	return box && [...box.querySelectorAll('p')].map((line) => line.textContent).join('. ');
-};
-
 /** 본문을 찍는 한도. 준비를 마친 화면이라 바로 찍힌다 */
 const BODY_LIMIT = 5_000;
 /** 쪽 번호와 출처 줄은 장면의 그림이 아니다. Playwright 는 이 스타일을 찍는 동안만, 무대의 그림자 트리 안까지 건다 */
 const NO_PAGE_FRAME = '.ph-page-frame { visibility: hidden !important }';
 
 /** 본문의 위아래 빈자리. 이 값은 경고에만 쓰므로, 재지 못한 것을 그 자리의 실패로 만들지 않는다 */
-async function bodyGaps(page: Page, body: MeasureBody): Promise<BodyGapsJson | null> {
+async function bodyGaps(page: Page, body: MeasureBody, settled: boolean): Promise<BodyResultJson> {
 	try {
-		const clip = await page.evaluate(body.find);
-		if (clip === null) return null;
+		const clip = await page.evaluate(body.find, settled);
+		if (clip === null || 'reason' in clip) return { clearance: clip };
 		const { x, y, width, height } = clip;
 		return await body.measure(await page.screenshot({ clip: { x, y, width, height }, style: NO_PAGE_FRAME, timeout: BODY_LIMIT }), clip);
 	} catch {
-		return null;
+		return { clearance: null };
 	}
 }
 
@@ -71,9 +65,9 @@ export async function captureDeckStops(
 						const findings = await page.evaluate(ports.inspect, { ...o.canvas, quote: true });
 						if (typeof findings === 'string') throw new Error(findings);
 						const missing = await page.evaluate(missingInPage);
-						const body = at === o.documents[document]?.settled ? await bodyGaps(page, ports.body) : null;
+						const body = await bodyGaps(page, ports.body, at === o.documents[document]?.settled);
 						const type = await readType(page, ports.type);
-						drawn.push({ at, ok: true, findings, missing, ...(body && { body }), ...(type && { type }) });
+						drawn.push({ at, ok: true, findings, missing, ...body, ...(type && { type }) });
 					})
 				);
 				return { drawn, failure: result.ok ? null : result };

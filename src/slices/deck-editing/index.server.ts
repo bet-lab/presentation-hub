@@ -1,4 +1,5 @@
 // 편집과 판 1 덱의 읽기·쓰기. 장면 판 올리기와 전환의 짝 판정은 재생 쪽에서 한다.
+export { forInspection, forOutput, outputDeck, presentationOf } from './output.client.ts';
 export { readerFor, readDeckShape, checkPreview, deckIdIssue, duplicateDeck, openDeckText, openDeckVersion, openUsedVersion, validateDeck, type DeckIssueJson, type OpenDeckJson } from './deck.wire.ts';
 export { formatDeck, replaceSegmentProps } from './format.wire.ts';
 export type { BeatJson, DeckJson, JsonObject, JsonValue, LookJson, SegmentJson, TakeJson, TransitionJson } from './format.wire.ts';
@@ -24,7 +25,7 @@ export { editSegments, passSegments, type Place, type SegmentEdit } from './segm
 export {
 	addSegmentTakes, keepSegmentTakes, labelSegmentTake, listTakes, mergeSegmentTakes, pairSegmentTakes, removeSegmentTakes, splitSegmentTake, useSegmentTake
 } from './take-command.client.ts';
-export { deckReviewApi } from './review.server.ts';
+export { deckReviewApi } from './review.client.ts';
 export { deckSaveApi } from './save.server.ts';
 export { createPresentCopies } from './present-copy.server.ts';
 export { missingSavedPresenter, presentIfSaved, withSavedPresentation, type PresentationQuery, type SavedPresentation } from './present-saved.server.ts';

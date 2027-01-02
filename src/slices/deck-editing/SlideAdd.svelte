@@ -14,8 +14,9 @@
 	import { addSlides, openTarget } from './slide-change.client.ts';
 	import type { Slide } from './slide-find.client.ts';
 	import type { SlideDeckJson } from './slide-list.wire.ts';
-	import { alikeDecks } from './slide-view.client.ts';
+	import { alikeDecks, themedSlides } from './slide-view.client.ts';
 	import { announceAdded, type SlideSpace } from './slide-work.svelte.ts';
+	import ThemedSlides from './ThemedSlides.svelte';
 
 	let { decks, space, added }: {
 		/** 최근에 고친 덱부터 */
@@ -152,7 +153,7 @@
 				</div>
 			</div>
 			<!-- 덱을 고르기 전에도 자리를 두어, 고르는 동안 아래의 단추가 밀리지 않는다. -->
-			<div class="[@media(hover:none)]:[&_[data-slot=select-trigger]]:h-11!" data-slide-place>
+			<div data-slide-place>
 				<InspectorChoice label="넣을 위치" disabled={busy || !receiver} options={places} value={place} fallback="위치를 고르세요"
 					choose={(next) => { place = next; issue = ''; return ''; }} />
 			</div>
@@ -166,7 +167,10 @@
 					</ToggleGroup.Root>
 				</div>
 			{/if}
-			{#if restyled}<p class="text-muted-foreground">글꼴과 색은 이 덱의 테마로 바뀝니다.</p>{/if}
+			{#if target}
+				{#if restyled}<p class="text-muted-foreground">글꼴과 색은 이 덱의 테마로 바뀝니다.</p>{/if}
+				<ThemedSlides theme={target.theme} language={target.language} workspace={space.workspace} slides={themedSlides(slides.filter(({ deck }) => deck.id !== target.id), space.workspace)} />
+			{/if}
 			{#if issue}<p role="alert" class="break-words text-destructive">{issue}</p>{/if}
 			{#if to && !receiver && !opening}
 				<Button variant="outline" size="sm" class="justify-self-start" onclick={() => { if (to) void choose(to); }}>덱 다시 읽기</Button>

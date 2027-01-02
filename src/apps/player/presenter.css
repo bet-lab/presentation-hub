@@ -255,6 +255,79 @@ html[data-presenter] body {
 	opacity: 0.4;
 }
 
+/* 지금 화면 위에서 확대할 곳을 고르고, 청중이 보는 영역을 틀로 두른다. 화면을 가린 안내보다 아래다 */
+.ph-zoom-layer {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	pointer-events: none;
+}
+.ph-zoom-layer:is([data-mode='pick'], [data-mode='move']) {
+	pointer-events: auto;
+	touch-action: none;
+}
+.ph-zoom-layer[data-mode='pick'] {
+	cursor: zoom-in;
+}
+.ph-zoom-layer[data-mode='move'] {
+	cursor: move;
+}
+.ph-zoom-box {
+	position: absolute;
+	box-sizing: border-box;
+	border: 2px solid var(--selected);
+	outline: 1px solid oklch(1 0 0 / 0.8);
+	pointer-events: none;
+}
+/* 확대한 동안에는 청중에게 보이지 않는 바깥을 흐리게 덮는다(액자가 넘친 것을 자른다) */
+.ph-zoom-layer[data-mode='move'] .ph-zoom-box {
+	box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.4);
+}
+.ph-zoom-layer[data-mode='pick'] .ph-zoom-box {
+	background: color-mix(in oklab, var(--selected) 10%, transparent);
+}
+.ph-zoom-box[hidden] {
+	display: none;
+}
+.ph-presenter .ph-zoom-tip {
+	margin-inline-start: auto;
+	color: var(--foreground);
+	font-size: 0.8125rem;
+	white-space: nowrap;
+}
+.ph-presenter .ph-zoom-tip:empty {
+	display: none;
+}
+/* 고르는 동안에는 머리줄의 자리 이름을 안내에 내준다. 자리는 머리 띠에도 있다 */
+.ph-presenter-now .ph-presenter-where:has(~ .ph-zoom-tip:not(:empty)) {
+	display: none;
+}
+/* 머리줄에 선 확대 단추. 줄의 높이를 늘리지 않고, 누르는 자리만 둘레로 넓힌다 */
+.ph-presenter[data-link='linked'] .ph-presenter-now .ph-presenter-where {
+	margin-inline-start: auto;
+}
+/*
+ * 두 그림을 나란히 둔 휴대폰에서는 단추를 빼면 자리나 안내를 적을 폭이 없다. 자리는 머리 띠에 맡기고, 고르는 동안의 안내는 단추를
+ * 옮기지 않게 옆 칸의 머리줄을 비워 두 줄로 적는다.
+ */
+@media (width <= 42rem) {
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-presenter-head:has(.ph-presenter-zoom[aria-pressed='true']) .ph-presenter-where {
+		display: none;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-now .ph-zoom-tip {
+		position: absolute;
+		inset: -0.125rem auto auto calc(100% + 1rem);
+		width: 100%;
+		font-size: 0.75rem;
+		line-height: 1.25;
+		white-space: normal;
+		word-break: keep-all;
+		text-wrap: balance;
+	}
+	.ph-presenter[data-layout='pair'] .ph-presenter-now:has(.ph-zoom-tip:not(:empty)) ~ .ph-presenter-next .ph-presenter-head {
+		visibility: hidden;
+	}
+}
 /* 청중 화면을 가린 동안. 지금 화면을 어둡게 덮고 그 위에 적는다. 발표자 보기는 어두워야 하므로 희게 가렸을 때도 어둡게 덮는다 */
 .ph-presenter-covered {
 	position: absolute;
@@ -277,10 +350,6 @@ html[data-presenter] body {
 	box-shadow: 0 0 0 200vmax rgb(0 0 0 / 0.72);
 	color: var(--warning);
 	font-weight: 600;
-}
-.ph-presenter[data-cover] .ph-presenter-cover {
-	border-color: var(--warning);
-	color: var(--warning);
 }
 
 /* 발표 화면이 닫혔을 때 지금 화면 한가운데에 내는 단추. 그림 위에서도 읽히게 바탕을 채운다 */
@@ -609,10 +678,6 @@ html[data-presenter] body {
 	flex: none;
 	gap: 0.5rem;
 }
-.ph-presenter-step {
-	min-width: 4.5rem;
-	padding: 0.5rem 0.875rem;
-}
 .ph-presenter-strip {
 	container-type: scroll-state;
 	display: flex;
@@ -698,12 +763,6 @@ html[data-presenter] body {
 	.ph-presenter-nav {
 		gap: 0.75rem;
 	}
-	.ph-presenter .ph-presenter-step {
-		min-width: 3rem;
-		min-height: 2.625rem;
-		padding-inline: 0.5rem;
-		font-size: 0.875rem;
-	}
 	.ph-presenter-segment + .ph-presenter-segment {
 		margin-inline-start: 0.5rem;
 	}
@@ -724,25 +783,6 @@ html[data-presenter] body {
 	.ph-presenter-steps:only-of-type {
 		grid-column: 1 / -1;
 	}
-	.ph-presenter .ph-presenter-nav :is(.ph-presenter-steps, .ph-mark-tools) button {
-		flex: 1 1 0;
-		min-width: 2.75rem;
-		min-height: 2.75rem;
-		padding: 0.0625rem;
-		line-height: 1.25;
-		white-space: normal;
-	}
-	@container (max-width: 15rem) {
-		.ph-presenter .ph-presenter-nav :is(.ph-presenter-steps, .ph-mark-tools) button {
-			font-size: 0.8125rem;
-		}
-	}
-	@container (max-width: 12rem) {
-		.ph-mark-tools button span {
-			display: block;
-			margin-inline-start: 0;
-		}
-	}
 	@container nav (width < 21rem) {
 		.ph-presenter-steps {
 			grid-column: 1 / -1;
@@ -762,7 +802,6 @@ html[data-presenter] body {
 	}
 }
 @media (pointer: coarse), (max-width: 48rem) {
-	.ph-presenter .ph-presenter-step,
 	.ph-presenter .ph-presenter-strip .ph-presenter-stop {
 		min-width: 2.75rem;
 		min-height: 2.75rem;
@@ -772,12 +811,6 @@ html[data-presenter] body {
 @media (48rem < width <= 72rem) and (pointer: coarse) {
 	.ph-presenter-nav {
 		gap: 0.5rem;
-	}
-	.ph-presenter-steps {
-		gap: 0.25rem;
-	}
-	.ph-presenter .ph-presenter-nav :is(.ph-presenter-steps, .ph-mark-tools) button {
-		padding-inline: 0.375rem;
 	}
 }
 
@@ -921,9 +954,6 @@ html[data-presenter] body {
 	position: static;
 	margin: 0;
 	padding: 0.375rem 0.75rem;
-}
-.ph-presenter-step[aria-expanded='true'] {
-	background: var(--accent);
 }
 .ph-overview {
 	grid-area: 1 / 1 / -1 / -1;
@@ -1314,23 +1344,12 @@ html[data-presenter] body {
 .ph-mark-tools {
 	flex: none;
 }
-.ph-presenter :is(.ph-mark-tools, .ph-mark-panel, .ph-mark-toast) button {
+.ph-presenter :is(.ph-mark-panel, .ph-mark-toast) button {
 	min-height: 2.25rem;
 	padding: 0.375rem 0.625rem;
 	white-space: nowrap;
 	font-size: 0.875rem;
 }
-.ph-mark-tools kbd::before {
-	content: attr(data-key);
-}
-.ph-mark-tools :is(kbd, span) {
-	margin-inline-start: 0.375rem;
-	font: inherit;
-	font-size: 0.8125rem;
-	color: var(--muted-foreground);
-	font-variant-numeric: tabular-nums;
-}
-.ph-mark-tools [data-limited] span,
 .ph-mark-issue {
 	color: var(--warning);
 }
@@ -1534,17 +1553,6 @@ html[data-presenter] body {
 .ph-mark-memo {
 	white-space: pre-wrap;
 }
-@media (max-width: 60rem), (max-height: 35rem), (pointer: coarse) {
-	.ph-mark-tools kbd {
-		display: none;
-	}
-	.ph-mark-tools {
-		gap: 0.25rem;
-	}
-	.ph-presenter .ph-mark-tools button {
-		padding-inline: 0.4375rem;
-	}
-}
 @media (max-width: 60rem), (max-height: 35rem) {
 	.ph-mark-toast {
 		font-size: 0.8125rem;
@@ -1559,7 +1567,7 @@ html[data-presenter] body {
 	}
 }
 @media (pointer: coarse) {
-	.ph-presenter :is(.ph-mark-tools, .ph-mark-panel, .ph-mark-toast) button {
+	.ph-presenter :is(.ph-mark-panel, .ph-mark-toast) button {
 		min-height: 2.75rem;
 		min-width: 2.75rem;
 	}

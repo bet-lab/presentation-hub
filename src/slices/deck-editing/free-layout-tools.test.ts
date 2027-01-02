@@ -51,7 +51,8 @@ describe('자유 배치의 조작', () => {
 		});
 		for (const kind of ['image', 'video'] as const) {
 			expect(newBox([], -1, canvas, { kind, src: 'media:a' })).toEqual({
-				kind, x: 400, y: 225, width: 480, height: 270, rotation: 0, appear: 0, src: 'media:a', alt: ''
+				kind, x: 400, y: 225, width: 480, height: 270, rotation: 0, appear: 0, src: 'media:a', alt: '',
+				...(kind === 'image' ? { fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } : {})
 			});
 		}
 	});

@@ -2,7 +2,7 @@
 import type { PresenterDeck } from './boot.model.ts';
 import { markedAt, newMark, type MarkBook, type markTarget } from './marks.client.ts';
 import type { Mark, MarkPoint } from './marks.wire.ts';
-import { button, element } from './parts.client.ts';
+import { button, element, setTool } from './parts.client.ts';
 import type { MarkHistory } from './review-store.client.ts';
 import { clockText } from './timer.client.ts';
 
@@ -30,13 +30,9 @@ export function createMarkPanel(
 	const doc = nav.ownerDocument;
 	const tools = element(doc, 'div', 'ph-mark-tools');
 	const shortcut = (text: string, key: string) => {
-		const control = button(doc, '', text);
+		const control = button(doc, '', '');
+		setTool(control, text, key);
 		control.setAttribute('aria-keyshortcuts', key);
-		control.title = text + ' (' + key + ')';
-		const hint = element(doc, 'kbd', '');
-		hint.dataset.key = key;
-		hint.setAttribute('aria-hidden', 'true');
-		control.append(hint);
 		control.disabled = true;
 		tools.append(control);
 		return control;
@@ -44,9 +40,11 @@ export function createMarkPanel(
 	const mark = shortcut('표시', 'M');
 	const memo = shortcut('개인 메모', 'R');
 	memo.setAttribute('aria-description', '이 브라우저에만 저장하는 개인 메모');
-	const history = button(doc, '', '기록');
-	const count = element(doc, 'span', '', '0');
-	history.append(' ', count);
+	const history = button(doc, 'ph-tool', '');
+	const total = element(doc, 'span', '', '기록 0개');
+	const count = element(doc, 'span', 'ph-tool-value');
+	count.ariaHidden = 'true';
+	history.append(total, count);
 	tools.append(history);
 	nav.querySelector('.ph-presenter-strip')?.before(tools);
 
@@ -299,11 +297,14 @@ export function createMarkPanel(
 			else stop.removeAttribute('aria-description');
 		});
 		hasEntries = marks.length > 0;
-		count.textContent = String(marks.length) + '개';
+		total.textContent = `기록 ${marks.length}개`;
+		// 표시한 것이 없으면 수를 화면에 적지 않는다
+		count.textContent = hasEntries ? String(marks.length) : '';
+		count.hidden = !hasEntries;
 		availability();
 		const limited = book.unreadable() || marks.some(book.temporary);
 		history.toggleAttribute('data-limited', limited);
-		history.title = limited ? temporaryText : '표시 기록과 개인 메모';
+		history.dataset.tip = limited ? temporaryText : '표시 기록과 개인 메모';
 		if (listing && panel.open) drawList();
 	};
 	const unsubscribe = book.subscribe(refresh);

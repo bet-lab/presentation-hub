@@ -317,3 +317,19 @@ it.each(['파일 저장', '그리기 실패'])('%s 뒤에는 확정한 덱을 �
 	h.reply({ type: 'preview-migrated', document, load, seq: h.requests.at(-1)?.seq, rows: ['응답'] });
 	expect(await pending).toEqual(['응답']);
 });
+
+it('발표에서 제외한 장을 직접 고를 때만 한 장을 보내고 다시 포함 장으로 돌아온다', () => {
+	const h = open();
+	h.frame.dispatchEvent(new Event('load'));
+	h.ready();
+	const hidden = { ...deck.segments[0], id: 'hide', notes: '비공개 노트', props: { title: '비공개 글', image: 'media:' + 'a'.repeat(64) } };
+	const source: DeckJson = { ...deck, segments: [...deck.segments, { ...hidden, skip: true }] };
+	h.bridge.show(source, target);
+	expect(h.requests.at(-1)).toMatchObject({ input: { deck } });
+	h.bridge.show(source, { segment: 'hide', beat: 0 });
+	expect(h.requests.at(-1)).toMatchObject({ input: { deck: { segments: [hidden] } } });
+	h.bridge.show(source, target);
+	const last = h.requests.at(-1);
+	expect(last).toMatchObject({ input: { deck } });
+	for (const value of [hidden.notes, hidden.props.title, hidden.props.image]) expect(JSON.stringify(last)).not.toContain(value);
+});

@@ -23,6 +23,8 @@ export type {
 	SceneModule,
 	ThemeMessageJson
 } from './message.wire.ts';
+export { createDrawing } from './drawing.client.ts';
+export { ownTouchDrags } from './touch-drag.client.ts';
 export { requestPins } from './request-marks.client.ts';
 export { PLAYER_KEYS, readHubMessage } from './message.wire.ts';
 export { bakedMediaResolver, hubMediaResolver } from './media.client.ts';

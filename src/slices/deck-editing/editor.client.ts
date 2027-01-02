@@ -72,6 +72,8 @@ export type EditorView = {
 	revision: number;
 	/** 사용자가 다른 것을 고르거나 덱을 고칠 때마다 오른다. 허브 밖의 변경, 새로 지은 장면, 저장이 잠긴 것으로는 오르지 않는다 */
 	acts: number;
+	/** 덱이 이 탭의 편집을 거치지 않고 통째로 바뀔 때마다 오른다. 바깥 판을 받거나 합치거나 지난 판을 되돌린 때다. 목록의 번호에 다른 항목이 와 있을 수 있다 */
+	outside?: number;
 	library: number;
 	savedTag: string | null;
 	/** 서버가 그림을 그려 줄 수 있는 덱. 마지막으로 저장을 마친 것이고, 지난 판을 보면 그 판과 커밋이다. 아직 읽지 못했으면 없다 */
@@ -168,5 +170,5 @@ export type EditorPart = {
 export const savedTag = async (actions: EditorActions, signal: AbortSignal): Promise<string | null> =>
 	await actions.saved(signal) ? actions.current().savedTag : null;
 
-/** 자유 배치 무대와 속성의 상자 목록이 함께 고른 상자. 다른 구간에서 고른 것은 쓰지 않는다. */
-export type BoxPick = { segment: string; index: number; by: 'stage' | 'list' };
+/** 자유 배치 무대와 속성의 상자 목록이 함께 고른 상자. index가 속성에 열린 것이고, others는 함께 고른 나머지다. 다른 구간에서 고른 것은 쓰지 않는다. */
+export type BoxPick = { segment: string; index: number; others?: readonly number[]; by: 'stage' | 'list' };

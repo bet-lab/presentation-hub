@@ -33,8 +33,8 @@ const deck = (stops: StopJson[]): ExpandedDeckJson => ({
 const stop = (segment: number, progress: number, pageFrame: StopJson['pageFrame']): StopJson => ({ segment, progress, at: segment, pageFrame });
 
 /** 쪽 틀을 읽은 결과를 견주기 쉬운 값으로: 쪽 번호와 출처 줄, 쪽 틀이 없으면 null */
-const told = (frame: PageFrame | NoPageFrame): { page: number; source: string | null } | null =>
-	frame instanceof NoPageFrame ? null : { page: frame.page.value, source: frame.source instanceof NoSourceLine ? null : frame.source.text };
+const told = (frame: PageFrame | NoPageFrame): { page: number | null; source: string | null } | null =>
+	frame instanceof NoPageFrame ? null : { page: frame.page?.value ?? null, source: frame.source instanceof NoSourceLine ? null : frame.source.text };
 
 describe('편 덱에서 쪽 틀 읽기', () => {
 	it('정지 자리마다 쪽 번호와 출처 줄을 읽고, null 은 쪽 틀이 없는 자리로 읽는다', () => {
@@ -57,7 +57,7 @@ describe('편 덱에서 쪽 틀 읽기', () => {
 			const plan = readPlan(deck([stop(0, 0, null), bad]));
 			return plan instanceof PlanRejected ? plan.detail.text : '받았다';
 		};
-		for (const pageFrame of [{ page: 0, source: null }, { page: 1.5, source: null }, { page: '2', source: null }, { page: 2, source: '' }, { page: 2, source: '  ' }, { page: 2 }, 'on', undefined]) {
+		for (const pageFrame of [{ page: null, source: null }, { page: 0, source: null }, { page: 1.5, source: null }, { page: '2', source: null }, { page: 2, source: '' }, { page: 2, source: '  ' }, { page: 2 }, 'on', undefined]) {
 			expect(rejected(pageFrame), JSON.stringify(pageFrame)).toBe('펴 놓은 덱의 값이 맞지 않다: stops.1.pageFrame');
 		}
 	});
@@ -109,6 +109,17 @@ describe('쪽 틀 층', () => {
 	const layerOf = (root: HTMLElement): HTMLElement | null => layersOf(root).at(0) ?? null;
 	/** 쪽 틀 층 안의 줄 하나 */
 	const lineOf = (root: HTMLElement, name: string): HTMLElement | null => layerOf(root)?.querySelector<HTMLElement>(`.${name}`) ?? null;
+
+	it('번호가 없는 미리보기에서는 출처만 그린다', () => {
+		const plan = readPlan(deck([stop(0, 0, { page: null, source: '출처 A' })]));
+		if (plan instanceof PlanRejected) throw new Error(plan.detail.text);
+		const root = themeRoot();
+		const layer = createPageFrameLayer(root);
+		layer.set(frameOf(1, '출처 A'));
+		layer.set(plan.stops[0].pageFrame);
+		expect(lineOf(root, 'ph-page-source')?.textContent).toBe('출처 A');
+		expect(lineOf(root, 'ph-page-number')).toBeNull();
+	});
 
 	it('쪽 번호와 출처 줄을 테마 뿌리의 그림자 트리에, 장면이 그린 것을 보이는 slot 뒤에 둔 층 하나에 적는다', () => {
 		const root = themeRoot();

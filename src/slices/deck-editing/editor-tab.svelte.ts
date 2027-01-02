@@ -21,6 +21,7 @@ import { REMOVED } from './removal.svelte.ts';
 import { chooseAll } from './segment-list.client.ts';
 import { MERGED } from './segment-merge.svelte.ts';
 import { segmentName } from './segment-reference.client.ts';
+import { LANGUAGE_NOTICE, showLanguage, themeLanguages } from './theme-languages.svelte.ts';
 
 type Controls = {
 	root(): HTMLElement | undefined;
@@ -79,6 +80,7 @@ export async function copyReference(text: string) {
 
 /** 사본과 덱 id에 묶여 있다. 조회·저장 중에도 컴포넌트와 편집 중인 칸은 유지한다. */
 export function openEditorTab(read: () => EditorProps, controls: Controls) {
+	const languages = themeLanguages();
 	let snapshot = $state.raw<EditorSnapshot | null>(null);
 	/** 재생하는 동안 무대가 지나는 자리 */
 	let playing = $state.raw<PreviewTargetJson | null>(null);
@@ -212,6 +214,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 			hideResult('deck-clip');
 			hideResult('deck-cut');
 			hideResult('deck-ratio');
+			hideResult(LANGUAGE_NOTICE);
 			hideResult('element-spread');
 			hideResult('deck-restore');
 			hideResult('deck-draft');
@@ -230,7 +233,7 @@ export function openEditorTab(read: () => EditorProps, controls: Controls) {
 		return bindEditorKeys(
 			root, session, run, controls.locked, () => checking('deck-paste', '그림을 확인하는 중입니다.'),
 			(result) => showClipped(session.actions, result), (ids, canvas) => showReshaped(session.actions, ids, canvas), controls.leave, controls.browse,
-			controls.stage, controls.overview
+			controls.stage, controls.overview, (language) => void showLanguage(languages, session.actions, language)
 		);
 	});
 

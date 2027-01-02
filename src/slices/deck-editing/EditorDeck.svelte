@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import { X } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
@@ -20,6 +20,7 @@
 	import KeptDrafts from './KeptDrafts.svelte';
 	import LinkedMove from './LinkedMove.svelte';
 	import SlideGrid, { type GridPlace } from './SlideGrid.svelte';
+	import { createPictureTurns } from './picture-turns.client.ts';
 	import { segmentName } from './segment-reference.client.ts';
 	import { holdStrayFiles } from './stray-files.client.ts';
 
@@ -60,6 +61,7 @@
 			else root.querySelector<HTMLElement>('[data-editor-stage] [data-scene-browser] input, [data-history-bar] button')?.focus();
 		});
 	}
+	const COVERED = '전체 보기를 닫은 뒤 그림을 붙여넣으세요.';
 	const tab = openEditorTab(() => props, {
 		root: () => root,
 		locked: () => interactive || !!root?.querySelector('[data-pin-active]'),
@@ -68,11 +70,12 @@
 		// 전체 보기가 무대를 덮은 동안에는 보이지 않는 상자와 그림을 고치지 않는다
 		stage: {
 			pictures(files) {
-				if (spread) actions.notify('전체 보기를 닫은 뒤 그림을 붙여넣으세요.');
+				if (spread) actions.notify(COVERED);
 				else canvas?.addPictures(files);
 			},
 			boxes: () => spread ? [] : canvas?.pickedBoxes() ?? [],
 			busy: () => spread ? '전체 보기를 닫은 뒤' : canvas?.boxesLocked() ?? '',
+			parked: () => !spread && !!canvas?.boxesParked(),
 			chooseBoxes: (indexes) => canvas?.chooseBoxes(indexes)
 		},
 		overview: () => spread && grid ? grid : null,
@@ -88,7 +91,12 @@
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
-	const tool = createElementTool(actions);
+	const tool = createElementTool(actions, (index) => canvas?.chooseBoxes([index]));
+	const turns = createPictureTurns(actions, {
+		closed: () => spread ? COVERED : canvas?.closedToPicture() ?? '',
+		ask: (path, ref, show) => canvas?.askCrop(path, ref, show) ?? false
+	});
+	onDestroy(turns.dispose);
 	const arrival = takeArrival(() => props, tab);
 
 	function expand() {
@@ -164,17 +172,17 @@
 					{/snippet}
 					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
-						{#if arrival.notice}<p role="status" class="bg-muted p-2 text-warning">{arrival.notice}</p>{/if}
+						{#if arrival.notice}<p role="status" class="bg-muted px-3 py-2 text-warning">{arrival.notice}</p>{/if}
 						{#if tab.notice}
-							<div class="flex items-start gap-2 bg-muted p-2">
-								<p role="status" class="min-w-0 grow text-warning [@media(hover:none)]:py-1">{tab.notice}</p>
+							<div class="flex items-start gap-2 bg-muted px-3 py-2">
+								<p role="status" class="min-w-0 grow py-0.5 text-warning [@media(hover:none)]:py-1">{tab.notice}</p>
 								<Button aria-label="안내 닫기" variant="ghost" size="icon-sm" class="[@media(hover:none)]:-m-2 [@media(hover:none)]:size-11" onclick={tab.dismiss}><X aria-hidden="true" /></Button>
 							</div>
 						{/if}
 						{#each tab.lost as entry (entry)}
-							<div role="alert" class="grid gap-1 bg-muted p-2" data-draft-lost>
+							<div role="alert" class="grid gap-1 bg-muted px-3 py-2" data-draft-lost>
 								<div class="flex items-start gap-2">
-									<p class="min-w-0 grow text-warning">{entry.label} 칸이 사라져 쓰던 글을 저장하지 못했습니다. 필요하면 옮겨 적으세요.</p>
+									<p class="min-w-0 grow py-0.5 text-warning">{entry.label} 칸이 사라져 쓰던 글을 저장하지 못했습니다. 필요하면 옮겨 적으세요.</p>
 									<Button aria-label="남긴 글 삭제" variant="ghost" size="icon-sm" onclick={() => tab.forget(entry)}><X aria-hidden="true" /></Button>
 								</div>
 								<Textarea readonly rows={3} class="bg-background" aria-label={'저장하지 못한 ' + entry.label} value={entry.text} />
@@ -183,14 +191,14 @@
 						{#if tab.leftovers.length}
 							<KeptDrafts {view} rows={tab.leftovers} resume={tab.resume} discard={tab.discard} closed={() => focus(view.segment?.id ?? null)} />
 						{/if}
-						<EditorCanvas bind:this={canvas} playing={tab.playing} play={() => tab.run('play')} bind:previewing insert={() => list?.openInsert()} {pins} {tool} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
+						<EditorCanvas bind:this={canvas} playing={tab.playing} play={() => tab.run('play')} bind:previewing insert={() => list?.openInsert()} {pins} {tool} {turns} bind:interactive bind:scrubbing bind:layoutBusy {session} {view} {stacked}
 							save={snapshot.save} offline={tab.offline} bring={(opener) => importer?.open(opener)} bind:picked />
 					{/snippet}
 					{#snippet details()}
 						{#if past}
 							<HistoryPanel {view} {session} save={snapshot.save} close={closePast} />
 						{:else}
-							<div inert={previewing} class={previewing ? 'opacity-50' : ''}><Inspector bind:this={inspector} {pins} {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} undo={() => tab.run('undo')} bind:picked /></div>
+							<div inert={previewing} class={previewing ? 'opacity-50' : ''}><Inspector bind:this={inspector} {pins} {view} {actions} resuming={tab.resuming} regions={pins.regions} {tool} {turns} undo={() => tab.run('undo')} bind:picked /></div>
 						{/if}
 					{/snippet}
 				</EditorPanels>

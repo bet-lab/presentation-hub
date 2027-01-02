@@ -10,7 +10,7 @@ const base = { width: 320, height: 160, rotation: 0, appear: 0 };
 const words = { ...base, kind: 'text', x: 60, y: 60, text: '규칙', color: '--color-text-primary', font: '--font-sans' };
 /** 오른쪽 아래 모서리에 붙어 돌아가 있다 */
 const shape = { ...base, kind: 'shape', x: 1040, y: 480, rotation: 90, shape: 'rect', fill: '--color-accent', stroke: '--color-accent' };
-let photo = { ...base, kind: 'image', x: 500, y: 300, src: '', alt: '' };
+let photo = { ...base, kind: 'image', x: 500, y: 300, src: '', alt: '', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 };
 
 test.beforeEach(async ({ page, controls }) => {
 	await controls.open((deck) => {
@@ -18,11 +18,11 @@ test.beforeEach(async ({ page, controls }) => {
 		if (!row) throw new Error('그림이 든 슬라이드가 없다');
 		photo = { ...photo, src: String(row.props.image) };
 		deck.segments = [
-			{ id: 'one', scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: [words, photo, shape] }, beats: [], adjust: [{ at: '/boxes/0/text', size: 60 }] },
-			{ id: 'two', scene: 'free-layout', sceneVersion: 1, seed: 2, props: { boxes: [] }, beats: [] }, row,
-			{ id: 'late', scene: 'free-layout', sceneVersion: 1, seed: 3, props: { boxes: [words, { ...words, x: 700, text: '나중', appear: 1 }] }, beats: [{ at: 1 }], takes: [
+			{ id: 'one', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: [words, photo, shape] }, beats: [], adjust: [{ at: '/boxes/0/text', size: 60 }] },
+			{ id: 'two', scene: 'free-layout', sceneVersion: 2, seed: 2, props: { boxes: [] }, beats: [] }, row,
+			{ id: 'late', scene: 'free-layout', sceneVersion: 2, seed: 3, props: { boxes: [words, { ...words, x: 700, text: '나중', appear: 1 }] }, beats: [{ at: 1 }], takes: [
 				{ id: 'late', name: '버전 1', use: true },
-				{ id: 'late-b', name: '버전 2', scene: 'free-layout', sceneVersion: 1, seed: 3, props: { boxes: [words, { ...words, x: 700, text: '바로' }] }, beats: [{ at: 1 }] }
+				{ id: 'late-b', name: '버전 2', scene: 'free-layout', sceneVersion: 2, seed: 3, props: { boxes: [words, { ...words, x: 700, text: '바로' }] }, beats: [{ at: 1 }] }
 			] }
 		];
 	});

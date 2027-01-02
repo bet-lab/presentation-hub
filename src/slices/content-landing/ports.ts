@@ -129,11 +129,17 @@ type NoteField = {
 };
 export type NoteScenes = { scenes: readonly { id: string; version: number; fields: Record<string, NoteField> }[] };
 
+/** 새 덱의 테마가 덱의 언어와 맞지 않는 까닭과 쓸 수 있는 테마다. 맞거나 어느 한쪽의 언어를 모르면 빈 글이다. */
+export type ThemeRefusal = (
+	themes: readonly { path: string; text: string }[], deck: { theme: string; language?: 'ko' | 'en' | 'mixed' | undefined }
+) => string;
+
 /** 매체를 받지 않는 조립에서도 기존 저장과 복제는 그대로 쓴다. */
 export type DeckSavePorts = {
 	noteScenes?: { live(): Promise<NoteScenes>; workspace(name: string): Promise<NoteScenes> };
 	media?: EditorMediaPorts;
 	presents?: PresentPorts;
+	themeRefusal?: ThemeRefusal;
 	summary(operations: string | null): string | null;
 	idIssue(id: string): DeckIssue | null;
 	/** 슬라이드 목록에서 since로 본 덱이 이 판에서도 그 덱인지 본다. */
@@ -194,11 +200,13 @@ type ReviewSegment = {
 	seed?: number; range?: readonly [number, number]; take?: string; takes?: readonly { id: string; name: string; use?: true }[];
 };
 export type ReviewDeck = {
+	excludedIds?: readonly string[];
 	title: string; canvas: { w: number; h: number }; theme: string; segments: readonly ReviewSegment[];
 };
 /** 실험을 견주고 돌려보낼 때는 덱의 꼴만 읽는다. 장면 선언과 매체는 합칠 때 검사한다. */
 export type ReviewPorts = {
 	deck(text: string, id: string): ReviewDeck | null;
+	presentation?(text: string, id: string): ReviewDeck | null;
 	difference(before: ReviewDeck | null, after: ReviewDeck): { moved: string[]; settings: string[] };
 	name(segment: ReviewSegment): Promise<string>;
 	/**

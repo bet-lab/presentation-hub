@@ -4,7 +4,7 @@ import { stageMotions, type Motions } from './animations.client.ts';
 import { BootRejected, CaptureMode, EmbedMode, PresentMode, type Boot, type PlayerMode } from './boot.model.ts';
 import { readBakedBoot, readBoot } from './boot.wire.ts';
 import { createCaptureWindow, installDeckWindow, type DeckWindow } from './capture.client.ts';
-import { FontTimeout } from './deck.values.ts';
+import { FontTimeout, type DeckSource } from './deck.values.ts';
 import type { LoadSeq, Progress, UpdateRevision } from './scene-input.values.ts';
 import {
 	DeckMessage,
@@ -19,6 +19,8 @@ import {
 	type ThemeNotice
 } from './deck.model.ts';
 import { readElementCommand } from './element-tool.wire.ts';
+import { checkLayout, type LayoutChecks } from './layout-check.client.ts';
+import { inspectStage } from './inspect.client.ts';
 import { navigatorWake, type ScreenWake } from './awake.client.ts';
 import { layoutReceipt, readLayoutCommand } from './free-layout.wire.ts';
 import { standObjects, type ObjectDeck } from './annotation.client.ts';
@@ -29,7 +31,7 @@ import { createPictureSearch, objectsAt } from './picture-object.client.ts';
 import { PreviewClose, PreviewConnect, PreviewPlay, PreviewRequest } from './preview.model.ts';
 import { migratePreview, migrationRequest } from './preview-migrate.client.ts';
 import { createDeckPlayer, type DeckPlayer } from './deck-player.client.ts';
-import { documentEffects, firstFrames, type StageEffects } from './effects.client.ts';
+import { documentEffects, firstFrames, foregroundEffects, type StageEffects } from './effects.client.ts';
 import { createFrameTiming, type ReadFrameTiming } from './frame-timing.client.ts';
 import { ChangeProgress, Load, LoadRejected, ReplyTarget } from './load.model.ts';
 import {
@@ -47,6 +49,7 @@ import {
 	type BootScenes,
 	type PlayerReplyJson
 } from './message.wire.ts';
+import type { ZoomRegion } from './canvas.values.ts';
 import { bakedMediaResolver, derivedMediaResolver, unsavedMediaResolver, type MediaResolver } from './media.client.ts';
 import { createStageFrame, mountSceneModule, type MountedSceneModule, type StageFrame } from './mount.client.ts';
 import type { Job } from './move-drawing.client.ts';
@@ -79,6 +82,7 @@ import type {
 	OpenPresenter,
 	PlaybackInitial,
 	PlaybackStep,
+	RelayTrace,
 	RememberPlace,
 	SceneMetaListJson
 } from './ports.ts';
@@ -137,10 +141,12 @@ export type PlayerOptions = PlayerPorts & {
 		pictures?: typeof createPictureSearch;
 		/** 겹친 물체와 터치로 고를 수 있는 가까운 물체들이다. */
 		candidates?: ReturnType<typeof answerObjectCandidates>;
+		/** 테마 화면이 캡처 틀에 물은 여백과 글자 값 */
+		inspect?: typeof inspectStage;
 		/** 발표 화면에서 앱의 주석 도구가 켜진 동안 물체를 고를 수 있게 한다 */
 		stand(deck: ObjectDeck): ReturnType<typeof standObjects>;
 		/** 캡처 문서에서 장면이 붙인 이름을 읽는 창구를 연다. 장면 검사가 쓴다 */
-		check(deck: ObjectDeck): void;
+		check(deck: ObjectDeck, fontFailed: () => boolean): void;
 	};
 	root: HTMLElement;
 	win: PlayerWindow;
@@ -185,7 +191,7 @@ export type Player = {
 	 * 시작한다. 발표 문서는 그 자리에서 부트 값의 덱을 열고 캡처 문서는 첫 자리에서 연다. embed 문서는 할 일이 없다(부모 창의
 	 * 메시지를 기다린다). 발표자 보기 문서도 할 일이 없다. 시계를 아직 재지 않았으면 흐른 시간은 null 이다
 	 */
-	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number | null): void;
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number | null, relay?: RelayTrace): void;
 };
 
 /** 문서 모드에 맞는 입력과 무대를 연다. close로 대기와 듣기를 거둔다. */
@@ -207,12 +213,16 @@ export function createPlayer(o: PlayerOptions): Player {
 	let moving = new AbortController();
 	// 지금 일의 이동 번호. 새 일마다 하나씩 올린다. 더 큰 번호가 오면 앞 이동의 준비됨(settle)은 취소로 끝난다
 	let moves = 0;
-	const readiness = createReadiness(o.effects);
+	const onlyCurrent = o.mode instanceof CaptureMode && new URLSearchParams(doc.location?.search).has('inspect');
+	const effects = onlyCurrent ? foregroundEffects(o.effects) : o.effects;
+	const readiness = createReadiness(effects);
 	const timing = o.mode instanceof PresentMode && o.observeFrames ? createFrameTiming(o.effects) : undefined;
 	if (timing) o.observeFrames?.(timing.snapshot);
 
 	// 답은 허브 화면(부모 창)에만 보낸다. 발표·캡처 문서는 혼자 선 문서라 답할 곳이 없고, 같은 일을 watch 로 안다
+	let fontFailed = false;
 	const reply = (message: PlayerReplyJson): void => {
+		if (message.type === 'font-unavailable') fontFailed = true;
 		if (embedded) o.win.parent.postMessage(message, o.win.location.origin);
 	};
 	/** 새 일을 시작한다. 앞 일을 그만두게 하고(앞 이동의 settle 도 취소한다) 새 일의 신호와 이동 번호를 돌려준다 */
@@ -240,11 +250,19 @@ export function createPlayer(o: PlayerOptions): Player {
 	});
 	/** 창에서 요청 탭이 차지한 자리. 무대는 남은 자리의 가운데에 선다 */
 	let taken: Room = { right: 0, bottom: 0 };
+	/** 발표 화면이 확대해 보는 영역 */
+	let zoom: ZoomRegion | null = null;
+	const view = {
+		get innerWidth() { return Math.max(1, o.win.innerWidth - taken.right); },
+		get innerHeight() { return Math.max(1, o.win.innerHeight - taken.bottom); },
+		get devicePixelRatio() { return o.win.devicePixelRatio; },
+		get zoom() { return zoom; }
+	};
 	// 모드마다 다른 행동(시작, 해시, 키, 오류 화면). 덱 길이 알리는 일을 먼저 받고 캡처 창구에 넘긴다
 	const page = createDeckDocument({
 		root: o.root,
 		mode: o.mode,
-		effects: o.effects,
+		effects,
 		fullscreen: o.fullscreen,
 		files: {
 			importChunk: (url) => o.importChunk(url),
@@ -266,7 +284,16 @@ export function createPlayer(o: PlayerOptions): Player {
 			slide: (segment) => decks.slide(segment),
 			standing: () => decks.standing(),
 			cover: (on) => decks.cover(on),
-			halt: () => decks.halt()
+			halt: () => decks.halt(),
+			pause: (on) => decks.pause(on),
+			canvas: () => decks.canvas()
+		},
+		zoom: {
+			view,
+			show: (region) => {
+				zoom = region;
+				decks.fit();
+			}
 		},
 		room: (next) => {
 			if (next.right === taken.right && next.bottom === taken.bottom) return;
@@ -281,17 +308,13 @@ export function createPlayer(o: PlayerOptions): Player {
 	const decks: DeckPlayer = createDeckPlayer({
 		timing,
 		root: o.root,
-		view: {
-			get innerWidth() { return Math.max(1, o.win.innerWidth - taken.right); },
-			get innerHeight() { return Math.max(1, o.win.innerHeight - taken.bottom); },
-			get devicePixelRatio() { return o.win.devicePixelRatio; }
-		},
+		view,
 		resolver: unsaved?.resolve ?? o.resolver,
 		importChunk: (url) => o.importChunk(url),
 		styleLoaded: (link) => o.styleLoaded(link),
 		fontLoaded: (link, url) => o.fontLoaded(link, url),
 		dropFonts: (link, urls) => o.dropFonts(link, urls),
-		effects: o.effects,
+		effects,
 		fontTimeout: o.fontTimeout,
 		motions: (root) => o.motions(root),
 		expandDeck: o.expandDeck,
@@ -301,6 +324,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		stepPlayback: o.stepPlayback,
 		keyCommand: o.keyCommand,
 		sceneMode: page.sceneMode,
+		onlyCurrent,
 		advances: page.advances,
 		retries: page.retries,
 		readiness,
@@ -317,7 +341,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		release
 	});
 	const stand = o.mode instanceof PresentMode ? o.objects?.stand(decks) : undefined;
-	if (o.mode instanceof CaptureMode) o.objects?.check(decks);
+	if (o.mode instanceof CaptureMode) o.objects?.check(decks, () => fontFailed);
 	const captureFrame = o.mode instanceof CaptureMode && !Object.is(o.win, o.win.parent);
 	const pictures = o.objects && (embedded || captureFrame)
 		? o.objects.pictures?.(o, o.objects, captureFrame ? () => decks.standing() : null)
@@ -458,9 +482,16 @@ export function createPlayer(o: PlayerOptions): Player {
 		}
 	};
 
+	/** 문서의 lang 을 받은 덱의 언어로 맞춘다. 발표 문서와 구운 파일은 처음부터 적혀 있다 */
+	const speak = ({ deck }: DeckSource): void => {
+		const english = typeof deck === 'object' && deck !== null && 'language' in deck && deck.language === 'en';
+		doc.documentElement.lang = english ? 'en' : 'ko';
+	};
+
 	const onDeck = (message: DeckMessage): void => {
 		if (latest !== null && !message.seq.isAfter(latest)) return;
 		latest = message.seq;
+		speak(message.source);
 		decks.open(message);
 	};
 
@@ -568,7 +599,10 @@ export function createPlayer(o: PlayerOptions): Player {
 			if (!read.input && load !== read.load.value) return;
 			latest = read.seq;
 			load = read.load.value;
-			if (read.input) unsaved?.replace(read.files);
+			if (read.input) {
+				unsaved?.replace(read.files);
+				speak(read.input.source);
+			}
 			decks.preview(read);
 		} else if (read instanceof PreviewPlay) {
 			if (read.document.text !== editor || (latest && !read.seq.isAfter(latest)) || load !== read.load.value) return;
@@ -622,7 +656,7 @@ export function createPlayer(o: PlayerOptions): Player {
 		},
 		deck: capture.window,
 		linkSource: page.linkSource,
-		start: (initialAt, remember, openPresenter, elapsedMs) => page.start(initialAt, remember, openPresenter, elapsedMs)
+		start: (initialAt, remember, openPresenter, elapsedMs, relay) => page.start(initialAt, remember, openPresenter, elapsedMs, relay)
 	};
 }
 
@@ -723,7 +757,7 @@ function documentPlayer(
 export function startPlayer(
 	root: HTMLElement,
 	win: Window & typeof globalThis,
-	ports: PlayerPorts & { media: (ref: string) => string }
+	ports: PlayerPorts & { media: (ref: string) => string; checks: LayoutChecks }
 ): Pick<Player, 'linkSource' | 'start'> & { presenter: string | null; input: string | null } {
 	const boot = documentBoot(root.ownerDocument);
 	// WebKit은 문서 스타일이 늦으면 이때 시작한 이웃 청크까지 기다려야 첫 화면을 그린다.
@@ -751,8 +785,13 @@ export function startPlayer(
 				answer,
 				pictures: createPictureSearch,
 				candidates: answerObjectCandidates(win, picker),
+				inspect: inspectStage,
 				stand: (deck) => standObjects(win, picker, deck),
-				check: (deck) => Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true })
+				check: (deck, fontFailed) => {
+					Object.defineProperty(win, '__deckObjects', { value: watchNames(deck.standing), configurable: true });
+					Object.defineProperty(win, '__deckLayout', { value: (balance: boolean, measured?: (reading: object) => void) =>
+						fontFailed() ? '글꼴을 불러오지 못했습니다.' : checkLayout(deck.standing(), balance, ports.checks, measured), configurable: true });
+				}
 			},
 			dropFonts: (link, urls) => {
 				dropThemeFonts(link, urls);
@@ -784,7 +823,7 @@ export type BakedBootJson = { data: BakedDeckDataJson; media: BakedMediaJson };
 /** 구운 덱에서 발표 화면만 세션과 키를 열고, 발표자 창과 그 안의 캡처 틀은 각자 받는 일만 한다. */
 type BakedPlayerPorts = PlayerPorts & {
 	role: 'stage' | 'presenter';
-	linkStage(source: LinkSource): { initialAt: number | null; initialElapsedMs: number | null; publish: RememberPlace; openPresenter: OpenPresenter };
+	linkStage(source: LinkSource): { initialAt: number | null; initialElapsedMs: number | null; publish: RememberPlace; openPresenter: OpenPresenter; relay?: RelayTrace };
 	showPresenter(data: unknown): void;
 	serveFrame(deck: DeckWindow): void;
 };
@@ -809,5 +848,5 @@ export function startBakedPlayer(root: HTMLElement, win: Window, scenes: BootSce
 		return;
 	}
 	const link = ports.linkStage(player.linkSource);
-	player.start(link.initialAt, link.publish, link.openPresenter, link.initialElapsedMs);
+	player.start(link.initialAt, link.publish, link.openPresenter, link.initialElapsedMs, link.relay);
 }

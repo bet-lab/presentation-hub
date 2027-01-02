@@ -10,7 +10,7 @@ import type { AgentView, connectNoteAgent } from './note-agent.client.ts';
 import type { NoteWriter } from './notes-store.client.ts';
 import { createNotes } from './notes.client.ts';
 import { createOverview } from './overview.client.ts';
-import { beatText, button, element, placesBySegment, slideNumber, stopLabel } from './parts.client.ts';
+import { beatText, button, element, placesBySegment, setTool, slideNumber, stopLabel } from './parts.client.ts';
 import type { LoadPicture } from './pictures.client.ts';
 import { centerItem } from './reel.client.ts';
 import { createRehearsal } from './rehearsal-panel.client.ts';
@@ -19,6 +19,7 @@ import type { MarkHistory } from './review-store.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unreadText, unseenText, type UnseenState } from './unseen.client.ts';
+import { createZoomView, type ZoomView } from './zoom.client.ts';
 
 // 발표자 보기 화면. 발표 화면이 보낸 상태만 그린다: 지금 자리, 전체 자리 수, 경과 시간, 이어져 있는지. 스스로 자리를 정하지 않고,
 // 누른 단추와 키는 명령으로 보내기만 한다(발표 화면이 처리하고 새 상태로 답한다).
@@ -26,6 +27,23 @@ import { unreadText, unseenText, type UnseenState } from './unseen.client.ts';
 // 화면은 머리 띠(덱 제목, 전체 위치, timer.client.ts 의 시계 자리), 지금 화면, 다음 화면, 노트(notes.client.ts), 자리 띠(정지 자리마다 단추), 이전·다음·전체 보기
 // 단추와 이음 상태다. 전체 보기는 overview.client.ts 가 그린다. 배치와 밝기는 플레이어 문서의 presenter.css 가 정한다.
 // 경과 시간은 받은 값에 받은 뒤 지난 시간을 더해 그린다. 끊기면 마지막 값에서 멈춘다.
+
+export type DrawingTool = 'off' | 'laser' | 'pen';
+export type Trace =
+	| { kind: 'laser'; point: { x: number; y: number } | null }
+	| { kind: 'start' | 'add'; points: { x: number; y: number }[] }
+	| { kind: 'end' | 'undo' | 'clear' | 'keep' };
+type DrawingFactory = (root: HTMLElement, o: {
+	canvas(): { w: number; h: number };
+	select(tool: DrawingTool): void;
+	send(data: Trace): void;
+}) => {
+	buttons: HTMLElement;
+	key(code: string): (() => void) | null;
+	draw(tool: DrawingTool, turn: number | undefined, blocked: boolean): void;
+	show(data: Trace): void;
+	close(): void;
+};
 
 /** 발표 화면이 보낸 상태(presenter-link 의 PresenterSnapshot 과 같은 꼴) */
 export type LinkState = {
@@ -46,11 +64,18 @@ export type LinkState = {
 	mediaUnread?: true;
 	/** 청중 화면에 그림이 나오지 않은 자리 */
 	unseen?: UnseenState;
+	/** 청중 화면이 확대해 보이는 영역. 덱 캔버스의 좌표(px)다 */
+	zoom?: { x: number; y: number; w: number; h: number };
+	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
+	zoomTurn?: number;
+	tool?: DrawingTool;
 };
-export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite';
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool;
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = {
-	send(action: LinkAction, at?: number): void;
+	/** aim 은 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다 */
+	send(action: LinkAction, at?: number, zoom?: LinkState['zoom']): void;
+	trace?(data: Trace): void;
 	/** 끊긴 발표 화면을 마지막 자리에서 다시 연다 */
 	reopen(): void;
 	close(): void;
@@ -69,7 +94,8 @@ export type ViewOptions = {
 	/** 구운 덱이 주는 캡처 틀 연결. 없으면 허브의 카드 문서를 쓴다. */
 	connectFrame?: ConnectFrame;
 	/** 발표 화면과 잇는다. 상태를 받을 때마다 onState 를 부른다 */
-	connect(onState: (state: LinkState) => void): LinkPort;
+	connect(onState: (state: LinkState) => void, onTrace: (data: Trace) => void): LinkPort;
+	createDrawing?: DrawingFactory | undefined;
 	/** 발표자가 정한 것을 이 브라우저에 기억한다. 없으면 기억하지 않는다 */
 	memory?: Memory;
 	/** 현재 시각. 없으면 기기의 시계다 */
@@ -102,6 +128,8 @@ export type Parts = {
 	readonly all: HTMLButtonElement;
 	readonly cover: HTMLButtonElement;
 	readonly coveredNotice: HTMLElement;
+	readonly nowHead: HTMLElement;
+	readonly zoom: ZoomView;
 	readonly reopen: HTMLButtonElement;
 	/** 전체 보기가 덮는 것. 상태 글과 복구 단추는 전체 보기로 옮긴다. */
 	readonly covered: readonly HTMLElement[];
@@ -116,7 +144,7 @@ const COVER_LABEL = { open: '화면 가리기', covered: '화면 보이기' };
 const COVERED = { black: '청중 화면을 검게 가렸습니다', white: '청중 화면을 희게 가렸습니다' };
 
 /** 화면의 뼈대를 만든다. 값은 render 가 채운다. timer 는 머리 띠의 끝에 놓을 시계 자리이고 notesBox 는 노트 칸이다 */
-function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notesBox: HTMLElement): Parts {
+function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notesBox: HTMLElement, tellZoom: Parameters<typeof createZoomView>[2]): Parts {
 	const doc = root.ownerDocument;
 	const main = element(doc, 'main', 'ph-presenter');
 	main.style.setProperty('--ph-canvas', `${deck.canvas.w} / ${deck.canvas.h}`);
@@ -154,6 +182,8 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const nowFit = element(doc, 'div', 'ph-presenter-fit');
 	const coveredNotice = element(doc, 'p', 'ph-presenter-covered');
 	coveredNotice.setAttribute('aria-live', 'polite');
+	const zoom = createZoomView(nowFrame, deck.canvas, tellZoom);
+	nowHead.append(zoom.tip, zoom.button);
 	nowFrame.append(coveredNotice);
 	const reopen = button(doc, 'ph-presenter-reopen', '발표 화면 다시 열기');
 	reopen.hidden = true;
@@ -177,11 +207,15 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	const nav = element(doc, 'nav', 'ph-presenter-nav');
 	nav.setAttribute('aria-label', '장면');
 	const steps = element(doc, 'div', 'ph-presenter-steps');
-	const prev = button(doc, 'ph-presenter-step', '이전');
-	const next = button(doc, 'ph-presenter-step', '다음');
-	const all = button(doc, 'ph-presenter-step', '전체 보기');
-	const cover = button(doc, 'ph-presenter-step ph-presenter-cover', COVER_LABEL.open);
+	const prev = button(doc, 'ph-presenter-step ph-tool-prev', '');
+	const next = button(doc, 'ph-presenter-step ph-tool-next', '');
+	const all = button(doc, 'ph-presenter-step ph-tool-all', '');
+	const cover = button(doc, 'ph-presenter-step ph-presenter-cover', '');
 	cover.setAttribute('aria-keyshortcuts', 'B');
+	setTool(prev, '이전', '←');
+	setTool(next, '다음', '→');
+	setTool(all, '전체 보기', 'O');
+	setTool(cover, COVER_LABEL.open, 'B');
 	steps.append(prev, next, all, cover);
 	const strip = element(doc, 'ol', 'ph-presenter-strip');
 	const stops: HTMLButtonElement[] = [];
@@ -212,7 +246,7 @@ function build(root: HTMLElement, deck: PresenterDeck, timer: HTMLElement, notes
 	return {
 		layout, cue, steps, timer, audience, nowLabel, nextLabel,
 		main, nav, strip, place, placeNow, placeBeat, where, nextWhere, status, prev, next, all, covered, notesBox, stops, nowFrame, nextFrame,
-		cover, coveredNotice, reopen
+		cover, coveredNotice, reopen, nowHead, zoom
 	};
 }
 
@@ -247,7 +281,18 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		deck: new URL(deck.frame.href).pathname,
 		wall: o.wall ?? (() => new Date())
 	});
-	const parts = build(root, deck, timer.element, notes.element);
+	const parts = build(root, deck, timer.element, notes.element, {
+		aim: (at) => send('aim', at),
+		send: (zoom) => {
+			if (zoom === null) send('unzoom');
+			else send('zoom', zoom.at, zoom.area);
+		}
+	});
+	const drawing = o.createDrawing?.(parts.nowFrame, {
+		canvas: () => deck.canvas,
+		select: (tool) => send(tool),
+		send: (data) => port.trace?.(data)
+	});
 	const places = placesBySegment(deck);
 	let cardExpired = false;
 	const expired = (): void => {
@@ -382,7 +427,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		else parts.main.dataset.cover = color ?? '';
 		parts.cover.setAttribute('aria-pressed', String(text !== ''));
 		if (parts.coveredNotice.textContent !== text) parts.coveredNotice.textContent = text;
-		parts.cover.textContent = text === '' ? COVER_LABEL.open : COVER_LABEL.covered;
+		setTool(parts.cover, text === '' ? COVER_LABEL.open : COVER_LABEL.covered, 'B');
 	};
 
 	/** 마지막으로 받은 상태를 그린다. 복구 단추를 거둘 때 그 단추에 있던 초점만 옮긴다. */
@@ -407,6 +452,9 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.next.disabled = !usable || state === null || (state.at >= state.total - 1 && !covered && state.unseen?.failed !== true);
 		parts.cover.disabled = !usable;
 		drawCover(usable ? state?.cover : null);
+		// 다시 이어졌을 때 가림을 먼저 되살리고 확대한 영역을 그 아래에 그린다
+		parts.zoom.draw(usable ? state : null);
+		drawing?.draw(state?.tool ?? 'off', state?.zoomTurn, !usable || !state?.tool || covered || !!state.zoom);
 		timer.reset.disabled = !usable;
 		for (const go of parts.stops) go.disabled = !usable;
 		overview.draw(state?.at ?? null, usable);
@@ -462,20 +510,22 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			&& !notes.element.matches('[data-editing], [data-composing]') && !parts.main.querySelector('dialog[open]'),
 		notice: (message) => { notice = message; drawStatus(linkOf(last)); }
 	});
-	const desktop = mountDesktop(parts, deck, memory, o.loadPicture);
+	const desktop = mountDesktop(parts, deck, memory, o.loadPicture, drawing?.buttons);
 	const unmark = book?.subscribe(desktop.marked);
 	const unwatchCommands = agent && notes.watchWrite?.(desktop.commands);
 	const port = o.connect((state) => {
+		if (!state.connected || state.run !== last?.run || state.at !== last?.at) drawing?.show({ kind: 'clear' });
 		last = state;
 		receivedAt = o.now();
 		lostAt = state.connected ? null : lostAt ?? o.now();
 		draw(true);
-	});
+	}, (data) => drawing?.show(data));
 
 	// 키도 단추와 같은 때에만 보낸다. 판이나 자리 수가 다르면 이 창의 자리 번호를 발표 화면에 쓸 수 없다.
-	const send = (action: LinkAction, at?: number): void => {
+	const send = (action: LinkAction, at?: number, zoom?: LinkState['zoom']): void => {
 		if (linkOf(last) !== 'linked') return;
-		port.send(action, at);
+		if (zoom === undefined) port.send(action, at);
+		else port.send(action, at, zoom);
 	};
 
 	/** 번호로 간다 */
@@ -514,6 +564,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		last: () => send('goto', deck.stops.length - 1),
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
+		zoom: parts.zoom, drawing,
 		notes,
 		marks,
 		number,
@@ -562,6 +613,8 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		stopLayout();
 		overview.stop();
 		port.close();
+		parts.zoom.stop();
+		drawing?.close();
 		nowFrame.close();
 		nextFrame.close();
 		parts.prev.removeEventListener('click', onPrev);

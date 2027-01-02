@@ -56,6 +56,16 @@ The stage canvas bounds every visible element, including multiple roots and SVG.
 
 The test approximates geometry. Tight line heights can flag intact glyphs and miss clipped descenders. Mixed sizes, perspective, 3D rotation, vertical text and motion paths can distort estimates. Inspect clipped cards and canvas edges on both layouts even after a pass.
 
+## Read subtitle gap warnings
+
+At arrival and every stop, `hub deck check` measures from the bottom of the subtitle to the first visible row of the figure, including labels. A gap below the theme's optional `--layout-title-clearance` (default 16 px) triggers `subtitle-gap`. The warning names the tightest stop, its gap, the minimum and how many stops fell short. Check that stop even on full-height slides and scenes marked `data-off-center`. The checker never moves a figure or blocks saving or landing. On your own scene, mark intentional overlap with `data-subtitle-overlap`. In a built-in scene such as `free-layout`, move the boxes in the editor or leave an intentional overlap as it is. A theme can disable this check with `0px`.
+
+The checker looks for a heading or large text (at least 28 px) in the top 22% of the canvas, starting in the left half. It looks for smaller text of at least 18 px below it, with a gap from −14 px to under 22 px and a difference of less than 6 px between left edges or centers. Keep a subtitle inside the title block of `centeredBody`. Mark HTML plot legends with `data-plot-text="legend"`. The checker ignores title decorations and scans the combined width of all subtitle paragraphs plus one minimum gap on each side. A figure already touching or overlapping the title block can give a gap of zero. Repeated grid lines count from the first line. The extra width catches nearby corners without including a distant column.
+
+When the title or subtitle falls outside those limits, an explicit subtitle or smaller nearby text can still be a candidate. The latter must be at least 14 px, start between −14 and 48 px below the title and align within 32 px at the left, center or right. The fallback also considers headings elsewhere and large text in the upper half.
+
+In `--json`, read `clearance` by segment and stop. A `pass` or `warning` includes `gap` and `minimum` in logical pixels. A `not-applicable` stop has reason `no-subtitle`, `intentional-overlap`, `no-figure` (nothing visible in the scanned area yet) or `disabled`. Inspect `unmeasured` stops by eye. A smaller heading such as `h2` or `h3` below the title can also be a body heading. The checker records such candidates as `uncertain-subtitle` and gives the total once at the end of the text report, without adding warnings. A failed measurement on a drawn slide gives `subtitle-gap-unmeasured`. A drawing error is reported separately.
+
 ## Read off-center warnings
 
 `hub deck check` measures the picture of each slide at its last stop, when everything has appeared. It compares the empty space above and below the figure inside the body, which runs from the title block to the source line. A difference of more than 32 px gives a warning such as `본문 위 40px, 아래 120px로 위로 40px 쏠렸습니다` (40 px above, 120 px below, 40 px too high). It never changes the exit code and never blocks a save or a landing.

@@ -37,7 +37,7 @@ export type BakeStatusJson = {
 type Interrupted = 'busy' | 'rebuild' | { childFailure: string };
 
 /** 화면에는 내부 실패 글·경로·비교 수치가 가지 않는다. 한 자리가 두 형식에서 달라도 번호는 하나다. */
-export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
+export function bakeStatus(record: BakeCompletionJson, sourceIndices?: readonly number[]): BakeStatusJson {
 	const { inputHash: input, verdict: { hasPlaceholder, comparison } } = record;
 	const different = new Set<number>();
 	const unchecked = new Set<number>();
@@ -50,7 +50,7 @@ export function bakeStatus(record: BakeCompletionJson): BakeStatusJson {
 	for (const number of different) unchecked.delete(number);
 	const sorted = (numbers: Set<number>) => [...numbers].sort((a, b) => a - b);
 	const places = (['different', 'unchecked'] as const).flatMap((reason) =>
-		stopPlaces(record.segmentIds, reason === 'different' ? different : unchecked).map((place) => ({ ...place, reason })));
+		stopPlaces(record.segmentIds, reason === 'different' ? different : unchecked, sourceIndices).map((place) => ({ ...place, reason })));
 	return {
 		...(record.htmlHash === null && { html: 'too-large' }),
 		...(places.length ? { places } : {}),
@@ -132,5 +132,5 @@ export async function publishLive(
 	}, current, unchanged);
 	if (!job.isCurrent()) return null;
 	if (interrupted) return interrupted;
-	return result && stamp && await current() ? { bake: bakeStatus(result), stamp } : 'changed';
+	return result && stamp && await current() ? { bake: bakeStatus(result, source.sourceIndices), stamp } : 'changed';
 }

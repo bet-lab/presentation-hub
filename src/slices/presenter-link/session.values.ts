@@ -167,6 +167,26 @@ export class SeenSpot {
 	}
 }
 
+/** 확대의 차례. 확대하거나 되돌리거나, 고르던 것이 무효가 될 때마다 발표 화면이 올린다. 명령이 앞 차례의 것이면 늦은 것이다 */
+export class ZoomTurn {
+	declare private readonly nominal: void;
+	private constructor(readonly value: number) {}
+
+	static parse(raw: number): ZoomTurn | InvalidNumber {
+		return wholeNumber(raw) ? new ZoomTurn(raw) : new InvalidNumber();
+	}
+}
+
+/** 확대해 보는 영역(덱 캔버스 px). 캔버스 안에 드는지는 발표 화면이 맞춘다 */
+export class ZoomArea {
+	declare private readonly nominal: void;
+	private constructor(readonly x: number, readonly y: number, readonly w: number, readonly h: number) {}
+
+	static parse({ x, y, w, h }: { x: number; y: number; w: number; h: number }): ZoomArea | InvalidNumber {
+		return [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0 ? new ZoomArea(x, y, w, h) : new InvalidNumber();
+	}
+}
+
 /** 기준 시각(초) */
 export class SceneTime {
 	declare private readonly nominal: void;
@@ -190,4 +210,32 @@ export class Elapsed {
 /** 발표 화면이 아직 시간을 재지 않는다 */
 export class ClockWaiting {
 	declare private readonly nominal: void;
+}
+
+/** 발표자가 슬라이드에서 짚은 점. 오른쪽과 아래쪽 경계는 덱 크기를 아는 발표 화면에서 확인한다. */
+export class TracePoint {
+	declare private readonly nominal: void;
+	private constructor(readonly x: number, readonly y: number) {}
+
+	static of(x: number, y: number): TracePoint {
+		return new TracePoint(x, y);
+	}
+}
+
+export class DrawingTool {
+	declare private readonly nominal: void;
+	private constructor(readonly value: 'off' | 'laser' | 'pen') {}
+
+	static of(value: DrawingTool['value']): DrawingTool {
+		return new DrawingTool(value);
+	}
+}
+
+export class TraceAction {
+	declare private readonly nominal: void;
+	private constructor(readonly value: 'laser' | 'start' | 'add' | 'end' | 'undo' | 'clear' | 'keep') {}
+
+	static of(value: TraceAction['value']): TraceAction {
+		return new TraceAction(value);
+	}
 }

@@ -100,7 +100,7 @@ describe('저장한 커밋으로 작성 명령 실행', { timeout: 120_000 }, ()
 		}
 		await putDeck(root, 'book', deckJson({
 			id: 'book', title: '제목', segments: [{
-				id: 'first', scene: 'full-image', sceneVersion: 2, seed: 1, props: { image: PROBE_IMAGE, caption: '그림', fit: 'fill' }, beats: []
+				id: 'first', scene: 'full-image', sceneVersion: 3, seed: 1, props: { image: PROBE_IMAGE, caption: '그림', fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 }, beats: []
 			}]
 		}));
 		const missing = await commit();

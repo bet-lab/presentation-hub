@@ -3,6 +3,7 @@
 // 세운다. 태그는 물체의 이름이나 종류, id 는 번호다. 이름 없는 글과 도형은 도구가 요소를 직접 고르게 둔다. 도구가 그 모양을 고쳐 보는
 // 단추를 함께 내기 때문이다. 어느 쪽이든 무엇인지는 수정 요청에 적는 것과 같은 JSON 으로 요소에 적어 둔다. 도구를 켜지 않으면 문서에
 // 아무것도 더하지 않는다.
+import { ANNOTATING } from './mount.client.ts';
 import type { Found, ObjectStage } from './object.client.ts';
 import type { ObjectPicker } from './object-picker.client.ts';
 
@@ -221,12 +222,14 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 	// 도구가 켜지면 그림을 세우고 바로 채비해 둔다. 꺼지면 바로 거둔다. 남은 요소가 장면이 받을 첫 클릭을 가로채지 않게 한다
 	const watch = new MutationObserver(() => {
 		const on = root.hasAttribute(TOOL);
+		root.toggleAttribute(ANNOTATING, on);
 		deck.freeze(on);
 		setAside(on);
 		if (on) return void prepare(deck.standing(), 'warm');
 		clear();
 		listen();
 	});
+	root.toggleAttribute(ANNOTATING, root.hasAttribute(TOOL));
 	watch.observe(root, { attributes: true, attributeFilter: [TOOL] });
 	win.addEventListener('pointermove', hide, true);
 	win.addEventListener('pointerdown', hide, true);
@@ -239,6 +242,7 @@ export function standObjects(win: Window, picker: ObjectPicker, deck: ObjectDeck
 		},
 		close: () => {
 			watch.disconnect();
+			root.removeAttribute(ANNOTATING);
 			setAside(false);
 			unlisten();
 			win.removeEventListener('pointermove', hide, true);

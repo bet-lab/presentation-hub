@@ -22,8 +22,8 @@ export type Overlays = Pick<SegmentJson, 'adjust' | 'links' | 'marks'>;
 
 /** canvas는 복사한 덱의 비율이다. 없으면 붙이는 덱과 같다고 본다 */
 export type ClipJson = { deckId: string; canvas?: DeckJson['canvas']; segments: SegmentJson[] };
-/** 목록에서 끼우거나 빼거나 옮긴 항목. count는 끼우는 개수로, 생략하면 하나다. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
-export type ItemShift = { insert: number; count?: number } | { remove: number } | { move: [number, number] };
+/** 목록에서 끼우거나 빼거나 옮긴 항목. count는 끼우는 개수로, 생략하면 하나다. 여럿을 빼면 빼기 전의 번호를 커지는 차례로 적는다. move는 [지금 번호, 뺀 뒤에 넣을 번호]다 */
+export type ItemShift = { insert: number; count?: number } | { remove: number | readonly number[] } | { move: [number, number] };
 /** 목록 하나에서 끼우거나 빼거나 옮긴 항목. at은 목록의 자리(/points)다 */
 export type ListShift = { at: string } & ItemShift;
 export type EditJson =
@@ -50,7 +50,7 @@ export type EditJson =
 	| { kind: 'spreadAdjust'; id: string; ids: string[]; items: { place: AdjustPlace; values: AdjustValues | null }[] }
 	| { kind: 'setCanvas'; canvas: DeckJson['canvas']; redraw: string[] }
 	| { kind: 'setFit'; keep: string[]; redraw: string[] }
-	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null }
+	| { kind: 'setDeck'; title?: string; theme?: string; pageFrame?: boolean | null; type?: DeckTypeJson | null; language?: DeckJson['language'] | null }
 	/** deck은 이 덱의 지난 판이다. 역연산 restore와 달리 저장하는 새 편집이다 */
 	| { kind: 'restoreDeck'; deck: DeckJson }
 	| { kind: 'restoreSegment'; deck: DeckJson; id: string }

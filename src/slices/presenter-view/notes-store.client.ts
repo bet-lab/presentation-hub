@@ -2,7 +2,16 @@ import type { PresenterDeck, StopNotes } from './boot.model.ts';
 import { NoteSource } from './boot.values.ts';
 import { readPresenterInput, type DeckInput } from './input.wire.ts';
 import { browserMemory } from './memory.client.ts';
-import { changeNotes, readNoteFile, readReason, type NoteChange, type NoteFile } from './notes.wire.ts';
+import { matchesSegment } from './mark-request.wire.ts';
+import { changeNotesAt, originalIndex, readNoteFile, readReason, type NoteChange, type NoteFile } from './notes.wire.ts';
+
+/** 편집기와 제안 검토가 같은 복사본 작성 규칙을 쓴다. */
+export function changeNotes(file: NoteFile, target: StopNotes, change: NoteChange): NoteFile | null {
+	const { anchor, segment: { value: segment }, beat: { value: beat } } = target;
+	const index = originalIndex(file, segment, anchor?.id);
+	if (anchor && !matchesSegment(file.segments[index], { segmentId: anchor.id, progress: anchor.progress, segment, beat, at: 0 })) return null;
+	return changeNotesAt(file, index, beat, change);
+}
 
 /** 표시나 요청을 반영할 때 PUT 직전에 원문을 대조한다. 거절과 확인된 저장만 따로 알린다. */
 export type NoteGuard = {

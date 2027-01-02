@@ -78,8 +78,8 @@ export type MediaCheckJson = {
 	/** 전체 내용 검사에서 나온 라이브러리와 매체 진단. 장면 전용 검사는 재생 후보만 본다. */
 	issues?: { file: string; path: string; rule: string; message: string }[];
 	items?: number;
-	missing: { deck: string; segment: string | null; sha256: string; bytes: boolean; meta: boolean }[];
-	derived: { deck: string; segment: string | null; sha256: string; role: string; derived: string; bytes: boolean; meta: boolean }[];
+	missing: { deck: string; segment: string | null; skipped?: true; sha256: string; bytes: boolean; meta: boolean }[];
+	derived: { deck: string; segment: string | null; skipped?: true; sha256: string; role: string; derived: string; bytes: boolean; meta: boolean }[];
 	unreadable: string[];
 	decks: number;
 	media: number;
@@ -95,7 +95,7 @@ export type CheckMedia = (o: { hubRoot: string; contentRoot: string }) => Promis
  * 내용에서 찾은 문제 한 줄. brief 는 실험 밖으로 전해도 되는 글이고, 없으면 line 을 그대로 전한다. deck 은 그 문제가 있는 덱이다.
  * 덱을 읽다가 걸렸는데 어느 덱인지 모르면 null 이고, 덱에 더한 버전과 무관한 문제에는 없다
  */
-export type ContentIssueJson = { line: string; brief?: string; deck?: string | null };
+export type ContentIssueJson = { line: string; brief?: string; deck?: string | null; failure?: { rule: string; slide: number | null; segment?: string } };
 
 /** 커밋에서 읽은 media/meta와 media/derived의 파일 하나 */
 export type CommittedMediaJson = { path: string; bytes: Uint8Array; mode: string };
@@ -121,10 +121,10 @@ export type ExpandThumbnail = (deck: JsonValue) => {
 	/** 덧씌운 값(type, canvas, adjust)은 적은 덱에만 있다. */
 	type?: JsonValue;
 	segments: {
-		scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number];
+		scene: string; sceneVersion: number; seed: number; props: JsonValue; range: [number, number]; continueFrom?: number | null;
 		canvas?: JsonValue; adjust?: JsonValue;
 	}[];
-	stops: { segment: number; progress: number; at: number; pageFrame: { page: number; source: string | null } | null }[];
+	stops: { segment: number; progress: number; at: number; pageFrame: { page: number | null; source: string | null } | null }[];
 } | { errors: { message: string }[] };
 /** 기본 멈춤점을 넣은 한 구간짜리 덱이다. 촬영은 도착 자리에서 한다. */
 export type PreviewDeck = (id: string, version: number, preview: JsonValue, beats?: readonly number[] | null) =>

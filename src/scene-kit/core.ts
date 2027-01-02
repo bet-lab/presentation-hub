@@ -32,6 +32,8 @@ export { THEME_CONTRACT, THEME_CONTRACT_DEFAULTS, THEME_COLOR_NAMES, THEME_FONT_
 export type { ObjectLabel } from './draw-object.ts';
 export { drawObject } from './draw-object.ts';
 export { centeredBody } from './centered-body.ts';
+export type { PictureCrop } from './crop.ts';
+export { pictureBorder, pictureFold, pictureSized, pictureView } from './crop.ts';
 export type { FieldJson, SceneMetaJson } from './meta.ts';
 export { sceneMeta } from './meta.ts';
 

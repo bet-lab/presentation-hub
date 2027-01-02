@@ -10,17 +10,21 @@ import type { Fullscreen } from './fullscreen.client.ts';
 import { hideIdleCursor } from './idle-cursor.client.ts';
 import { guardLeaving, type LeaveGuard } from './leave-guard.client.ts';
 import { PLAYER_KEYS } from './message.wire.ts';
-import type { LinkSnapshotJson, LinkSource, OpenPresenter, RememberPlace } from './ports.ts';
+import type { LinkSnapshotJson, LinkSource, OpenPresenter, RelayTrace, RememberPlace } from './ports.ts';
 import { listenPresentKeys } from './present-keys.client.ts';
 import { listenPresentTouch } from './present-touch.client.ts';
 import type { OpenDesk, RequestDesk, Room } from './request-desk.client.ts';
 import { InvalidValue, LoadSeq, Mode } from './scene-input.values.ts';
 import { createScreenControls, type ScreenControls } from './screen-controls.client.ts';
+import { createScreenDrawing } from './screen-drawing.client.ts';
 import { createScreenCover, type ScreenCover } from './screen-cover.client.ts';
+import { createScreenZoom, type ScreenZoom } from './screen-zoom.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { copySlideReference } from './slide-reference.client.ts';
 import { createTalkClock, type TalkClock } from './talk-clock.client.ts';
 import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-up.client.ts';
+import type { ZoomRegion } from './canvas.values.ts';
+import type { ViewSource } from './mount.client.ts';
 
 // 문서의 모드마다 다른 행동. 플레이어(player.client.ts)가 부트 값의 모드로 하나를 만들어 덱 길과 잇는다.
 // - embed(허브 화면의 iframe): 부모 창의 메시지로 움직인다. 시작(start)에 할 일이 없고, 해시를 읽지도 적지도 않으며 문서의 키를 듣지
@@ -36,6 +40,7 @@ import { createWarmUp, deckFileJobs, type DeckFiles, type WarmUp } from './warm-
 //   마우스가 멈춰 있으면 커서를 감춘다(idle-cursor.client.ts).
 //   숫자와 Enter 로 그 번호의 슬라이드로 간다(slide-number.client.ts).
 //   B·. 과 W 키, 발표자 보기의 명령으로 화면을 가린다(screen-cover.client.ts).
+//   Z 키, 화면의 단추, 발표자 보기의 명령으로 슬라이드의 일부를 확대한다(screen-zoom.client.ts). 덱이 움직이면 원래 크기로 돌아온다.
 //   서버가 에이전트용 주소를 실었으면 화면의 단추로 청중이 보는 슬라이드의 것을 복사한다(slide-reference.client.ts). 요청을 남기는
 //   곳을 실었으면 R 키나 화면의 단추로 그림을 가리켜 요청을 남기고, 다 고치면 U 키로 새 내용을 연다(request-desk.client.ts). H 키로
 //   단추를 숨기고 다시 보인다.
@@ -58,9 +63,11 @@ export type DeckDocumentOptions = {
 	/** 허브에 요청을 남기는 칸을 만드는 길. 없으면 요청을 남기지 못한다 */
 	openDesk: OpenDesk | undefined;
 	/** 덱 길. 이 문서가 덱을 열고 키와 명령을 넣는다 */
-	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'slide' | 'standing' | 'cover' | 'halt'>;
+	decks: Pick<DeckPlayer, 'open' | 'key' | 'next' | 'prev' | 'seek' | 'position' | 'arrival' | 'find' | 'slide' | 'standing' | 'cover' | 'halt' | 'pause' | 'canvas'>;
 	/** 요청 탭이 차지한 자리만큼 무대를 비켜 세우는 길 */
 	room(taken: Room): void;
+	/** 무대를 놓는 창과, 그 영역만 확대해 무대를 다시 놓는 길. null 이면 원래 크기다 */
+	zoom: { readonly view: ViewSource; show(region: ZoomRegion | null): void };
 	/** 덱의 파일을 받는 길. 발표 문서가 아직 보이지 않은 구간의 파일을 미리 받는다 */
 	files: DeckFiles;
 	/** 캡처 창구가 듣는 곳. 이 문서가 받은 알림을 그대로 넘긴다 */
@@ -82,7 +89,7 @@ export type DeckDocument = {
 	 * 배선이 해시의 자리(없으면 null), 해시에 자리를 적는 함수, 발표자 보기를 여는 함수, 발표 시계가 이미 흐른 시간(ms)을 넘겨
 	 * 시작한다. 한 번만 받는다. 시계를 아직 재지 않았으면 그 시간은 null 이고, 처음 넘길 때부터 잰다
 	 */
-	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number | null): void;
+	start(initialAt: number | null, remember: RememberPlace, openPresenter: OpenPresenter, elapsedMs?: number | null, relay?: RelayTrace): void;
 	close(): void;
 };
 
@@ -100,6 +107,10 @@ const CONTROLS_KEY = 'KeyH';
 const BLACK_KEYS = ['KeyB', 'Period'];
 /** 화면을 희게 가리는 물리 키(W) */
 const WHITE_KEY = 'KeyW';
+/** 슬라이드의 일부를 확대하고 원래 크기로 되돌리는 물리 키(Z) */
+const ZOOM_KEY = 'KeyZ';
+/** 확대했을 때만 원래 크기로 되돌린다. 전체화면에서는 브라우저가 먼저 받아 전체화면을 끝낸다 */
+const RESTORE_KEY = 'Escape';
 /** 처음과 끝으로 가는 키. 화면을 가렸을 때 다음·이전과 달리 걷고 그 자리로 간다 */
 const EDGE_KEYS = ['Home', 'End'];
 
@@ -138,6 +149,7 @@ function missingNotice(root: HTMLElement, slides: { number: number; scene: strin
 	const notice = doc.createElement('div');
 	notice.dataset.componentWarning = '';
 	notice.className = 'ph-missing-notice';
+	notice.lang = 'ko';
 	const text = doc.createElement('div');
 	text.setAttribute('role', 'alert');
 	const heading = doc.createElement('strong');
@@ -183,6 +195,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	}
 
 	const presenting = mode instanceof PresentMode;
+	const stops = presenting && mode.deck instanceof BootDeck ? mode.deck.references?.sourceStops : null;
 	const screen = presenting && mode.deck instanceof BootDeck ? mode.deck.screen : null;
 	let started = false;
 	let notice: HTMLElement | undefined;
@@ -194,6 +207,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		if (clock === null || position === null) return NOWHERE;
 		const elapsedMs = clock.elapsed();
 		const color = cover?.color() ?? null;
+		const region = zoom?.region() ?? null;
 		return {
 			at: position.seen,
 			...(screen && { screen: screen.text }),
@@ -207,7 +221,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			...(elapsedMs === null ? { clockWaiting: true } : {}),
 			time: position.time,
 			elapsedMs: elapsedMs ?? 0,
-			...(color === null ? {} : { cover: color })
+			...(color === null ? {} : { cover: color }),
+			...(region !== null && { zoom: region }),
+			...(zoom !== null && { zoomTurn: zoom.turn() }),
+			...(drawing && { tool: drawing.tool() })
 		};
 	};
 	/** 해시에 자리를 적는 함수. 발표 문서가 시작한 뒤에만 있다 */
@@ -236,6 +253,16 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	};
 	/** 화면 가리기. 발표 문서가 덱을 연 동안만 있다 */
 	let cover: ScreenCover | null = null;
+	/** 슬라이드의 일부를 확대하는 일. 발표 문서가 덱을 연 동안만 있다 */
+	let zoom: ScreenZoom | null = null;
+	let drawing: ReturnType<typeof createScreenDrawing> | null = null;
+	/** 도착할 때 확대를 풀어도 획을 긋는 동안에는 자동 넘김을 잇지 않는다. */
+	const pauses = new Set<'zoom' | 'pen'>();
+	const pause = (why: 'zoom' | 'pen', on: boolean): void => {
+		if (on) pauses.add(why);
+		else pauses.delete(why);
+		o.decks.pause(pauses.size > 0);
+	};
 	/** 그림을 세워 두는 까닭들. 화면을 걷어도 요청을 적는 중이면 세워 둔다 */
 	const holds = new Set<'cover' | 'request'>();
 	const hold = (why: 'cover' | 'request', on: boolean): void => {
@@ -270,7 +297,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				notice = missingNotice(o.root, slides);
 				held.push(() => notice?.remove());
 			} : undefined,
-			began: (move) => {
+			began: (move, again) => {
 				notice?.remove();
 				notice = undefined;
 				const position = o.decks.position();
@@ -279,16 +306,24 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				if (position !== null) leaving?.moved(position.at);
 				awake?.renew();
 				controls?.moved();
+				if (!again) {
+					drawing?.clear();
+					zoom?.end();
+					drawing?.interrupt();
+				}
 				desk?.moved();
-				o.capture.began(move);
+				o.capture.began(move, again);
 			},
+			fitted: () => drawing?.fit(),
 			placed: (move) => o.capture.placed(move),
 			appeared: () => {
+				zoom?.seen();
 				remember?.();
 				o.capture.appeared();
 			},
 			// 해시를 먼저 적는다. ready 를 기다리던 쪽이 깨어 주소를 읽을 때 이미 그 자리다
 			arrived: (at) => {
+				zoom?.seen();
 				remember?.();
 				warm('stand');
 				desk?.moved();
@@ -304,7 +339,10 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			forgotten: () => o.capture.forgotten()
 		},
 		linkSource: {
-			state,
+			...(stops && { sourceStops: stops.values }), state,
+			lines: () => drawing?.lines() ?? [],
+			onTrace: (win, turn, data) => drawing?.receive(win, turn, data),
+			left: (win) => drawing?.left(win),
 			onCommand: (order) => {
 				if (!presenting || !started) return;
 				awake?.renew();
@@ -313,11 +351,19 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				else if (order.action === 'resetClock') clock?.reset();
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
+				else if (order.action === 'laser' || order.action === 'pen' || order.action === 'off') {
+					if (order.turn !== undefined) drawing?.select(order.action, order.turn, order.win);
+				} else if (order.action === 'aim') {
+					if (order.at !== undefined) zoom?.aim(order.win, order.at, order.turn);
+				} else if (order.action === 'unzoom') zoom?.cancel(order.win, order.turn);
+				else if (order.action === 'zoom') {
+					if (order.at !== undefined && order.zoom !== undefined) zoom?.order(order.win, order.at, order.zoom, order.turn);
+				}
 				// 자리가 없는 「자리로」 명령은 버린다
 				else if (order.at !== undefined) jump(order.at);
 			}
 		},
-		start: (initialAt, rememberPlace, open, elapsedMs = null) => {
+		start: (initialAt, rememberPlace, open, elapsedMs = null, relay) => {
 			if (started) return;
 			started = true;
 			const deck = mode.deck;
@@ -357,6 +403,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const sheet = createScreenCover(o.root, {
 					hold: (on) => hold('cover', on),
 					changed: () => {
+						zoom?.covered();
+						drawing?.interrupt();
+						controls?.zoomed(false);
 						remember?.();
 						desk?.moved();
 					}
@@ -369,10 +418,41 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					cover = null;
 				});
 				held.push(hideIdleCursor(doc, o.effects));
+				const lens = createScreenZoom({
+					root: o.root, effects: o.effects, view: o.zoom.view, show: o.zoom.show,
+					canvas: o.decks.canvas, at: () => o.decks.position()?.seen ?? null, pause: (on) => pause('zoom', on),
+					blocked: () => sheet.color() !== null, took: () => {
+						drawing?.clear();
+						if (drawing && drawing.tool() !== 'off') {
+							drawing.reset();
+							remember?.();
+						}
+						desk?.release();
+					},
+					changed: (here) => { drawing?.reset(); controls?.zoomed(here); }, tell: () => remember?.()
+				});
+				zoom = lens;
+				const ink = createScreenDrawing(o.root, {
+					canvas: o.decks.canvas, effects: o.effects, view: o.zoom.view, zoom: lens, covered: () => sheet.color() !== null,
+					moving: () => {
+						const position = o.decks.position();
+						return !position || position.at !== position.seen;
+					},
+					took: () => desk?.release(), tell: () => remember?.(), pause: (on) => pause('pen', on),
+					relay: (turn, data) => relay?.(turn, data)
+				});
+				drawing = ink;
+				held.push(() => { ink.close(); drawing = null; });
+				ownKeys.set(ZOOM_KEY, lens.toggle);
+				held.push(() => {
+					lens.close();
+					zoom = null;
+				});
 				const { references, requests } = deck instanceof BootDeck ? deck : { references: null, requests: null };
 				if (requests !== null && o.openDesk !== undefined) {
 					const opened = o.openDesk({
-						root: o.root, effects: o.effects, requests, deck: o.decks, hold: (on) => hold('request', on), room: (taken) => { side = taken.right; o.room(taken); },
+						root: o.root, effects: o.effects, requests, onlyShown: !!stops, deck: o.decks, hold: (on) => hold('request', on), took: () => { ink.clear(); ink.reset(); lens.yield(); },
+						room: (taken) => { side = taken.right; o.room(taken); },
 						covered: () => sheet.color(), copyText: o.copyText,
 						reload: () => {
 							leaving?.close();
@@ -393,7 +473,8 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					copyReference: references === null ? null : () => copySlideReference({
 						references, position: o.decks.position, origin: doc.location.origin, copyText: o.copyText
 					}),
-					desk
+					desk, drawing: ink.buttons,
+					zoom: { toggle: lens.toggle, look: () => ({ ...lens.look(), covered: sheet.color() !== null }) }
 				});
 				controls = buttons;
 				if (buttons.toggleFullscreen !== null) ownKeys.set(FULLSCREEN_KEY, buttons.toggleFullscreen);
@@ -409,7 +490,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						enterFullscreen: () => {
 							if (o.fullscreen.supported() && !o.fullscreen.active()) o.fullscreen.enter();
 						},
-						handles: (code) => PLAYER_KEYS.includes(code) || ownKeys.has(code) || slideNumber.handles(code),
+						handles: (code) => ink.key(code) !== null || (code === RESTORE_KEY && lens.active()) || PLAYER_KEYS.includes(code) || ownKeys.has(code) || slideNumber.handles(code),
 						press: (code) => {
 							const typed = slideNumber.handles(code);
 							const slide = slideNumber.press(code);
@@ -418,6 +499,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 								if (to !== null) jump(to);
 								return;
 							}
+							const draw = ink.key(code);
+							if (draw) return draw();
+							if (code === RESTORE_KEY) return lens.restore();
 							const own = ownKeys.get(code);
 							const play = (): void => o.decks.key(new KeyPress(KeyCode.of(code)));
 							if (own !== undefined) {
@@ -431,7 +515,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 						}
 					})
 				);
-				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped, width: () => doc.documentElement.clientWidth - side }));
+				held.push(listenPresentTouch(doc, { next: () => turn(o.decks.next), prev: () => turn(o.decks.prev), middle: buttons.tapped, dragged: lens.dragged, width: () => doc.documentElement.clientWidth - side }));
 			}
 			o.decks.open(new DeckMessage(LoadSeq.boot(), deck.source, deck.scenes, deck.themes, at), 'first', place);
 			// 해시가 없던 주소에 토큰과 첫 자리를 단다. 연 덱이 없으면(펴지 못했다) 적을 자리가 없어 그대로다

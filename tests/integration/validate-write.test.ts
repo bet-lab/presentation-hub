@@ -212,7 +212,7 @@ describe('쓰기 후보의 커밋 검사', { timeout: 180_000 }, () => {
 		const bytes = await readFile(join(FIXTURE_CONTENT, object));
 		await put(deckFile, deckJson({
 			id: 'book', title: '기록',
-			segments: [{ ...segment, scene: 'full-image', sceneVersion: 2, props: { image: PROBE_IMAGE, caption: '그림', fit: 'fill' } }]
+			segments: [{ ...segment, scene: 'full-image', sceneVersion: 3, props: { image: PROBE_IMAGE, caption: '그림', fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 } }]
 		}));
 		const noMeta = await commit();
 		await put(meta, await readFile(join(FIXTURE_CONTENT, meta)));
@@ -334,4 +334,18 @@ it('UTF-8로 읽지 못하는 커밋의 파일 이름도 내용 오류로 거절
 	});
 	const next = await git('commit-tree', await git('write-tree'), '-p', 'HEAD', '-m', '이름 오류');
 	expect(await validateSave(input(next))).toBe(false);
+});
+
+it('덱 매체 형식과 메타 오류는 원래 규칙과 구간 id로 알린다', async () => {
+	const { checkCandidateContent } = await import('../../src/slices/stage-build/content-check.server.ts');
+	const rules = ['media-format', 'media-metadata-invalid'];
+	const manifest = { id: 'test', player: { html: '', js: '', css: [] }, scenes: {}, themes: {} };
+	const result = await checkCandidateContent({ hubRoot: HUB, contentRoot: FIXTURE_CONTENT }, { dir: null, manifest }, null, {
+		checkMedia: async () => ({
+			decks: 1, media: 2, unreadable: [], missing: [], derived: [],
+			issues: rules.map((rule, i) => ({ file: deckFile, path: 'part-' + i, rule, message: '검사 오류' }))
+		}),
+		listScenes: vi.fn(), checkScenes: vi.fn()
+	}, () => {});
+	expect(result?.map((issue) => issue.failure)).toEqual(rules.map((rule, i) => ({ rule, slide: null, segment: 'part-' + i })));
 });

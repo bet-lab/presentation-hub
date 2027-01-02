@@ -3,7 +3,7 @@
 	- 누르기와 키는 층을 담은 틀에서 함께 받는다. 끄는 포인터는 덮개가 붙잡으므로 손잡이가 사라져도 손을 놓치지 않는다.
 	- 손가락은 고른 상자 안에서만 끈다. 그 밖에서는 화면이 스크롤되고, 톡 누르면 고른다.
 	- 전환을 보는 동안에는 멈춤점의 자리가 화면과 어긋나므로 그리지도 고르지도 않는다. 고른 요소의 키만 그대로 받는다.
-	- 자유 배치에서는 상자 도구(FreeLayoutTools)가 누르기와 키를 받으므로 아무것도 그리지 않는다.
+	- 자유 배치에서는 서식 복사 중에만 이 층에서 글을 고른다. 그 밖에는 상자 도구(FreeLayoutTools)가 누르기와 키를 받으므로 아무것도 그리지 않는다.
 -->
 <script lang="ts">
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
@@ -13,6 +13,7 @@
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import type { BoxJson } from './element-tool.wire.ts';
 	import { sceneSpace } from './free-layout.client.ts';
+	import { frameZoom } from './preview.client.ts';
 
 	let { view, actions, frame, tool }: EditorPart & { frame: HTMLIFrameElement; tool: ElementTool } = $props();
 	type Point = { x: number; y: number };
@@ -43,8 +44,8 @@
 	const space = $derived(view.segment && sceneSpace(view.deck.canvas, view.segment));
 	const free = $derived(view.segment?.scene === 'free-layout');
 	const columns = $derived(free ? null : tool.columns);
-	const box = $derived(free ? null : tool.box);
-	const awake = $derived(!tool.paused && !free);
+	const box = $derived(free && !tool.copying ? null : tool.box);
+	const awake = $derived(!tool.paused && (!free || tool.copying));
 	const shown = $derived(awake && !tool.inTransition);
 
 	// 다시 그리는 동안에도 앞 그림의 배치로 윤곽선을 두고 누른 자리를 셈한다.
@@ -68,7 +69,7 @@
 		// 구간이나 비율이 달라졌으면 앞 그림의 배치는 맞지 않는다
 		const placed = layout ?? (known?.made === made ? known.layout : null);
 		if (!placed || !space || !bounds.width || !bounds.height) return null;
-		const zoom = bounds.width / placed.width;
+		const zoom = frameZoom(bounds.width, placed.width);
 		const size = placed.s * space.s;
 		return {
 			x: ((event.clientX - bounds.left) / zoom - placed.ox - space.ox * placed.s) / size,
@@ -100,6 +101,13 @@
 			event.preventDefault();
 			if (actions.current().chosen.length > 1) actions.choose([]);
 			const client = { x: event.clientX, y: event.clientY };
+			if (tool.copying) {
+				// 적용한 직후 손이 조금 움직여도 글이나 상자가 딸려 오지 않게 뗄 때 고른다.
+				last = null;
+				press = { id: event.pointerId, kind: 'move', at, client, tap: true, soon: false, again: false, fixed: true, moved: false, held: false };
+				cover.setPointerCapture(event.pointerId);
+				return;
+			}
 			// 그사이 다른 구간으로 갔으면 두 번 누른 것이 아니다
 			const spot = { time: event.timeStamp, ...client, segment: view.segment?.id };
 			const soon = isSoon(last, spot), again = isDouble(last, spot);
@@ -166,7 +174,17 @@
 		const options = { signal: events.signal };
 
 		root.addEventListener('keydown', (event) => {
-			if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || !(tool.holding || kindOf(event.target) === 'columns')) return;
+			if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+			if (event.target === cover && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey &&
+				(event.key === 'Enter' || (tool.copying && event.key === ' '))) {
+				event.preventDefault();
+				if (!event.repeat) {
+					if (event.key === 'Enter') tool.nextText();
+					else tool.applyFormat();
+				}
+				return;
+			}
+			if (!(tool.holding || kindOf(event.target) === 'columns')) return;
 			const arrow = ARROWS.get(event.key);
 			if (event.key === 'Escape') {
 				if (press?.moved) {
@@ -201,7 +219,7 @@
 	$effect(() => {
 		const { cover } = parts();
 		if (!cover || !shown) return;
-		cover.style.cursor = over ? 'move' : tool.hover ? 'pointer' : '';
+		cover.style.cursor = tool.copying ? 'crosshair' : over ? 'move' : tool.hover ? 'pointer' : '';
 		return () => { cover.style.cursor = ''; };
 	});
 </script>
@@ -209,14 +227,14 @@
 <div bind:this={layer} class="pointer-events-none absolute inset-0 overflow-hidden" data-element-layer data-picked={!free && tool.holding ? '' : undefined}>
 	{#if shown}
 		{#if tool.hover && !tool.dragging}<div class="hover absolute" style={css(tool.hover)}></div>{/if}
-		{#if box && tool.editable && tool.picked?.shift}<div class="body absolute" style={css(box)}></div>{/if}
-		{#if columns && tool.editable && (tool.split !== null || near || (tool.picked && !tool.dragging))}
+		{#if box && tool.editable && !tool.copying && tool.picked?.shift}<div class="body absolute" style={css(box)}></div>{/if}
+		{#if columns && !tool.copying && tool.editable && (tool.split !== null || near || (tool.picked && !tool.dragging))}
 			<button type="button" aria-label="단 경계 옮기기" title="단 경계 옮기기" class="split pointer-events-auto absolute" data-column-split
 				style={`left:${percent(tool.split ?? columns.split, 'x')};top:${percent(columns.box.y, 'y')};height:${percent(columns.box.h, 'y', true)}`}></button>
 		{/if}
 		{#if box}
 			<div class="chosen absolute" style={css(box)} data-element-box>
-				{#if tool.editable && tool.picked?.width}
+				{#if tool.editable && !tool.copying && tool.picked?.width}
 					<button type="button" aria-label="폭 조절" title="폭 조절" class="grip pointer-events-auto absolute" data-element-grip></button>
 				{/if}
 			</div>

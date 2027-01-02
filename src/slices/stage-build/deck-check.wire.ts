@@ -1,11 +1,19 @@
 // 덱 검사(hub deck check)가 내는 보고의 꼴과 글. hub check 와 hub land 가 읽지 못한 덱을 알리는 줄도 여기서 짓는다.
 
+export type ClearanceStopJson = { segment: number; stop: number } & (
+	{ status: 'pass' | 'warning'; gap: number; minimum: number }
+	| { status: 'not-applicable'; reason: 'no-subtitle' | 'intentional-overlap' | 'no-figure' | 'disabled' }
+	| { status: 'unmeasured'; reason?: 'uncertain-subtitle' }
+);
+
 /** --json 이 내는 꼴이다. stops 는 도착을 넣은 정지 자리의 수이고 drawn 은 그 가운데 그려 본 수다 */
 export type DeckCheckJson = {
 	deck: string;
 	segments: number;
+	excluded?: number;
 	stops: number;
 	drawn: number;
+	clearance: ClearanceStopJson[];
 	issues: {
 		level: 'error' | 'warning';
 		rule: string;
@@ -68,13 +76,15 @@ const byPlace = (a: DeckFindingJson, b: DeckFindingJson): number =>
 	(a.segment ?? -1) - (b.segment ?? -1) || Number(a.level === 'warning') - Number(b.level === 'warning') || stopOrder(a) - stopOrder(b);
 
 export function deckCheckJson(o: {
-	deck: string; segments: readonly SegmentNameJson[]; stops: number; drawn: number; findings: readonly DeckFindingJson[];
+	deck: string; segments: readonly SegmentNameJson[]; excluded?: number; stops: number; drawn: number; clearance: ClearanceStopJson[]; findings: readonly DeckFindingJson[];
 }): DeckCheckJson {
 	return {
 		deck: o.deck,
 		segments: o.segments.length,
+		...(o.excluded && { excluded: o.excluded }),
 		stops: o.stops,
 		drawn: o.drawn,
+		clearance: o.clearance,
 		issues: merged(o.findings.toSorted(byPlace)).map(({ level, rule, message, segment, stop, path }) => {
 			const named = segment === null ? undefined : o.segments[segment];
 			return {
@@ -99,10 +109,11 @@ function nameOf(segment: DeckCheckJson['issues'][number]['segment']): string {
 
 /** 한 줄에 문제 하나다. 내용에서 온 글의 줄바꿈과 제어 문자는 빈칸으로 바꾼다 */
 export function deckCheckText(report: DeckCheckJson): string[] {
+	const uncertain = report.clearance.filter((stop) => stop.status === 'unmeasured' && stop.reason === 'uncertain-subtitle').length;
 	const count = (level: 'error' | 'warning') => report.issues.filter((issue) => issue.level === level).length;
 	return [
 		[
-			`덱 ${report.deck}`, `구간 ${report.segments}개`, `정지 자리 ${report.stops}개`,
+			`덱 ${report.deck}`, `구간 ${report.segments}개`, ...(report.excluded ? [`제외 ${report.excluded}개`] : []), `정지 자리 ${report.stops}개`,
 			...(report.drawn < report.stops ? [`그려 본 정지 자리 ${report.drawn}개`] : [])
 		].join(' · '),
 		...report.issues.map((issue) => [
@@ -112,7 +123,8 @@ export function deckCheckText(report: DeckCheckJson): string[] {
 			...(issue.path === null ? [] : [issue.path]),
 			issue.message
 		].join(' · ')),
-		`오류 ${count('error')}개 · 경고 ${count('warning')}개`
+		`오류 ${count('error')}개 · 경고 ${count('warning')}개`,
+		...(uncertain ? [`부제인지 확실하지 않아 간격을 재지 않은 자리 ${uncertain}곳(자세한 내용은 --json)`] : [])
 	].map(clean);
 }
 
@@ -127,3 +139,18 @@ export function deckIssueLines(id: string, errors: readonly IssueJson[]): string
 	if (errors.length > LINES_PER_DECK) lines.push(`덱 ${id} · 외 ${errors.length - LINES_PER_DECK}건은 hub deck check ${id}로 보세요.`);
 	return lines.map(clean);
 }
+
+/** 그림 위와 아래의 빈자리가 이만큼(px)까지 달라도 알리지 않는다. 눈으로 보고 정한 값이다 */
+const UNEVEN = 32;
+
+/** 가운데에서 벗어난 그림의 글. 틀을 벗어난 장이 좋을 때도 있어, 고치라고 하지 않고 그대로 둘 길을 함께 적는다 */
+export function offCenter({ above, below }: { above: number; below: number }): string | null {
+	if (Math.abs(above - below) <= UNEVEN) return null;
+	const by = Math.round(Math.abs(above - below) / 2);
+	return `본문 위 ${Math.round(above)}px, 아래 ${Math.round(below)}px로 ${above < below ? '위' : '아래'}로 ${by}px 쏠렸습니다. `
+		+ '의도한 배치면 그대로 두세요. 장면의 요소에 data-off-center를 달면 다시 알리지 않습니다.';
+}
+
+/** 부제와 그림 사이가 테마의 최솟값보다 좁을 때의 글 */
+export const tooClose = ({ gap, minimum }: { gap: number; minimum: number }): string | null =>
+	gap < minimum ? `부제와 그림 사이가 ${gap}px로 최소 간격 ${minimum}px보다 좁습니다.` : null;

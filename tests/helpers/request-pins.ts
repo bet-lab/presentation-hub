@@ -63,7 +63,7 @@ export const test = base.extend<{ pins: PinSite; own: { fill(root: string): Prom
 			await putDeck(root, 'tall', deckJson({
 				id: 'tall', title: '무늬의 경계', canvas: { w: 1280, h: 800 },
 				segments: [{
-					id: 'shape', scene: 'free-layout', sceneVersion: 1, seed: 1, beats: [],
+					id: 'shape', scene: 'free-layout', sceneVersion: 2, seed: 1, beats: [],
 					props: { boxes: [{
 						kind: 'shape', shape: 'rect', x: 80, y: 80, width: 240, height: 200, rotation: 0,
 						appear: 0, fill: '--color-accent', stroke: '--color-accent'

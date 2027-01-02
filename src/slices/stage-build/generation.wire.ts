@@ -821,7 +821,7 @@ export type DeckIssueJson = { rule: string; path: string; message: string };
  * 이 슬라이스가 뜯어보지 않고 플레이어에 그대로 넘긴다
  */
 export type OpenedDeckJson =
-	| { ok: true; deck: { title: string; theme: string; [key: string]: unknown }; warnings: DeckIssueJson[] }
+	| { ok: true; deck: { title: string; theme: string; [key: string]: unknown }; warnings: DeckIssueJson[]; sourceIndices?: number[]; sourceStops?: number[] }
 	| { ok: false; errors: DeckIssueJson[] };
 
 /**
@@ -918,7 +918,7 @@ export type PlayerBootJson =
  * 에이전트에게 구간을 가리키는 글의 조각. deck-editing 의 DeckReferencesJson 과 같은 꼴이다. deck 은 덱을 적은 첫 줄이고, slides 는 구간마다
  * 그 구간을 적은 줄(line)과 편집 화면의 주소(edit, 같은 출처의 경로)다
  */
-export type DeckReferencesJson = { deck: string; slides: { line: string; edit: string }[] };
+export type DeckReferencesJson = { deck: string; sourceStops?: number[]; slides: { line: string; edit: string }[] };
 
 /**
  * 발표 화면이 요청을 보낼 주소와 바뀐 것을 듣는 주소(같은 출처의 경로), 요청에 적을 덱 id, 에이전트의 대화에 사람이 붙여 넣을 말.
@@ -966,6 +966,7 @@ const OpenedDeckShape = v.variant('ok', [
 	v.object({
 		ok: v.literal(true),
 		deck: v.looseObject({ title: v.string(), theme: v.string() }),
+		sourceStops: v.exactOptional(v.array(v.pipe(v.number(), v.safeInteger(), v.minValue(0)))),
 		warnings: v.array(IssueShape)
 	}),
 	v.object({ ok: v.literal(false), errors: v.array(IssueShape) })
@@ -1072,13 +1073,18 @@ const scriptJson = (value: unknown): string =>
 // 플레이어 문서의 head 여는 태그와 닫는 태그
 const HEAD_OPEN = /<head(?:\s[^>]*)?>/i;
 const HEAD_CLOSE = /<\/head\s*>/i;
+const HTML_LANG = /(<html\s[^>]*\blang=")[^"]*(")/i;
+
+/** 문서의 html 에 적는 언어. 언어를 정하지 않았거나 두 언어를 섞어 쓰는 덱은 ko 다 */
+export const documentLanguage = (deck: Readonly<Record<string, unknown>>): 'ko' | 'en' => deck.language === 'en' ? 'en' : 'ko';
 
 /**
  * 세대의 player.html 에 <base href="/g/<세대 id>/"> 와 부트 값(<script type="application/json" id="ph-boot">)을 넣는다.
  * <base> 는 head 의 맨 앞에 둔다. 문서가 쓰는 첫 상대 주소보다 앞에 있어야 세대 폴더 기준의 자산 주소가 풀린다.
  * 부트 값은 head 의 맨 끝에 둔다. 수 KB 인 부트 값이 앞에 오면 글자 집합 선언(<meta charset>)이 문서의 첫 1024바이트
  * 밖으로 밀려, HTTP 머리 없이 연 문서(파일로 적어 연 캡처 문서)의 글이 다른 글자 집합으로 풀릴 수 있다.
- * 플레이어 문서에 부트 값을 넣는 곳은 여기 하나다. head 가 없거나 세대 id 꼴이 아니면 세대를 만든 코드의 결함이라 던진다
+ * 플레이어 문서에 부트 값을 넣는 곳은 여기 하나다. head 가 없거나 세대 id 꼴이 아니면 세대를 만든 코드의 결함이라 던진다.
+ * 영어 덱을 실은 문서는 html 의 lang 을 en 으로 바꾼다
  */
 export function withBoot(playerHtml: string, generationId: string, boot: PlayerBootJson): string {
 	if (GenerationId.parse(generationId) instanceof InvalidGenerationId) {
@@ -1090,8 +1096,9 @@ export function withBoot(playerHtml: string, generationId: string, boot: PlayerB
 	const close = HEAD_CLOSE.exec(playerHtml.slice(start));
 	if (close === null) throw new Error('세대의 플레이어 문서의 head 가 닫히지 않았다');
 	const end = start + close.index;
+	const before = playerHtml.slice(0, start);
 	return (
-		playerHtml.slice(0, start) +
+		('deck' in boot && documentLanguage(boot.deck) === 'en' ? before.replace(HTML_LANG, '$1en$2') : before) +
 		`\n\t\t<base href="${GENERATION_ROUTE}/${generationId}/">` +
 		playerHtml.slice(start, end) +
 		`\t<script type="application/json" id="ph-boot">${scriptJson(boot)}</script>\n\t` +

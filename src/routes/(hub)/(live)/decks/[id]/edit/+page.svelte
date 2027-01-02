@@ -4,9 +4,10 @@
 	import { forgetCreation, KeepFinal } from '../../../../../../slices/deck-catalog/index.ts';
 	import { PinComposer } from '../../../../../../slices/requests/index.ts';
 	import { keepDrafts, openEvents } from '../../../../../../slices/references/index.ts';
-	import { Editor, provideEditorFinals, provideEditorMedia, provideEditorPins } from '../../../../../../slices/deck-editing/index.ts';
+	import { Editor, provideEditorFinals, provideEditorMedia, provideEditorPins, provideThemeLanguages } from '../../../../../../slices/deck-editing/index.ts';
 	import { acceptedTypes, mediaTypeOf } from '../../../../../../slices/media/index.ts';
 	import { EditorEntry, createViewState } from '../../../../../../slices/hub-shell/index.ts';
+	import { themeLanguages } from '../../../../../../slices/themes/index.ts';
 	import type { PageProps } from './$types';
 
 	let { data, params }: PageProps = $props();
@@ -16,6 +17,7 @@
 	provideEditorFinals(KeepFinal);
 	provideEditorMedia({ types: acceptedTypes, typeOf: mediaTypeOf });
 	provideEditorPins({ Composer: PinComposer, address, keepDrafts, openEvents });
+	provideThemeLanguages(themeLanguages);
 </script>
 
 <svelte:head>

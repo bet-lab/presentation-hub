@@ -1,3 +1,4 @@
+import { inHubScenes } from './pinned-scenes.server.ts';
 import { comparisonInput } from './comparison-input.server.ts';
 import {
 	deckIsMissing, isJsonValue, missingDeckText, noGenerationText, readOpenedDeck,
@@ -7,6 +8,8 @@ import type { ExpandThumbnail } from './ports.ts';
 import { deckCaptureDocument, plainText, withCaptureTheme } from './serve.server.ts';
 
 export type ComparisonPorts = {
+	hubRoot?: string;
+	inspection?(id: string): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson }>;
 	open(id: string): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson }>;
 	/** 이력에 든 그 덱의 판을 연다. dropped는 지금의 장면으로 읽을 수 없어 뺀 구간의 id다. */
 	openVersion?(id: string, commit: string): Promise<{ opened: OpenedDeckJson; derived: DerivedMediaJson; dropped: string[] }>;
@@ -88,7 +91,13 @@ function slideStopsOf(stops: readonly { segment: number }[]): number[] {
 export async function comparisonResponse(
 	generations: GenerationsJson, id: string | null, query: URLSearchParams, view: 'capture' | 'stops', ports: ComparisonPorts
 ): Promise<Response> {
-	const found = await openComparison(id, query, ports);
+	const scope = query.get('inspect');
+	if (scope !== null && (id === null || query.has('at') || !ports.inspection ||
+		query.getAll('inspect').length !== 1 || (scope !== 'show' && scope !== 'all'))) {
+		return failure(invalid(400, '검사 범위를 확인해 주세요.'));
+	}
+	// 발표 대상은 제외를 반영한 실제 발표 순서로 잰다. 제외한 장에만 전체 사본을 쓴다.
+	const found = await openComparison(id, query, scope === 'all' && ports.inspection ? { ...ports, open: ports.inspection } : ports);
 	if ('status' in found) return failure(found);
 	const { input, ...source } = found;
 	if (!generations.generation) return failure(invalid(503, noGenerationText(generations.lastBuild)));
@@ -96,7 +105,13 @@ export async function comparisonResponse(
 	const issue = generationIssue(query, generation);
 	if (issue) return failure(issue);
 	const themes = query.getAll('theme');
-	if (view === 'capture') return deckCaptureDocument({ generations, ...source }, themes);
+	if (view === 'capture') {
+		const applied = query.getAll('applied');
+		if (applied.length > 1 || (applied.length && (applied[0] !== '1' || id === null))) {
+			return failure(invalid(400, '덱에 적용한 결과(applied)는 내용 덱에 1로 한 번만 지정합니다.'));
+		}
+		return deckCaptureDocument({ generations, ...source }, themes, applied.length === 1);
+	}
 	const { opened, dropped } = source;
 	if (themes.length) {
 		const selected = withCaptureTheme(generations.generation, opened, themes);
@@ -106,11 +121,24 @@ export async function comparisonResponse(
 	if (!isJsonValue(opened.deck)) throw new Error('덱이 JSON 값이 아니다');
 	const timeline = ports.expand(opened.deck);
 	if ('errors' in timeline) return failure(invalid(422, timeline.errors.map((e) => e.message).join('\n')));
+	const balance: number[] = [];
+	if (scope && ports.hubRoot) {
+		const inHub = inHubScenes(ports.hubRoot);
+		const own = new Set<string>();
+		for (const scene of new Set(timeline.segments.map((row) => row.scene))) {
+			if (!(await inHub(scene))) own.add(scene);
+		}
+		const continued = new Set(timeline.segments.map((row) => row.continueFrom));
+		for (const [index, row] of timeline.segments.entries()) {
+			if (own.has(row.scene) && !continued.has(index)) balance.push(index);
+		}
+	}
 	return Response.json({
+		...(scope && { balance }),
 		title: opened.deck.title, canvas: timeline.canvas, stops: timeline.stops.length,
 		slideStops: slideStopsOf(timeline.stops),
 		generation, input,
-		dropped,
+		dropped, ...(opened.sourceStops && { sourceStops: opened.sourceStops }),
 		...(timeline.type !== undefined && { withoutType: true })
 	}, { headers: { 'cache-control': 'no-store' } });
 }

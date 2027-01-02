@@ -154,13 +154,21 @@ export function pasteBoxes({ view, actions }: EditorPart, clip: BoxClip, id: str
 	return made.indexes;
 }
 
-/** 상자 하나를 지운다. 하지 못했으면 까닭을 준다 */
-export function removeBox({ view, actions }: EditorPart, index: number) {
-	const boxes = boxesOf(view.segment);
-	if (!view.segment || !boxes?.[index]) return '삭제할 상자를 다시 고르세요.';
-	return submit({ view, actions }, {
-		kind: 'setProps', id: view.segment.id, props: { ...view.segment.props, boxes: boxes.toSpliced(index, 1) }, list: { at: LIST, remove: index }
-	});
+/** 상자들을 목록에서 한 번에 빼는 연산. 그 번호에 상자가 없으면 null이다 */
+export function boxRemoval(segment: SegmentJson | null, indexes: readonly number[]): SetProps | null {
+	const boxes = boxesOf(segment);
+	const gone = [...new Set(indexes)].sort((a, b) => a - b);
+	if (!segment || !boxes || !gone.length || gone.some((index) => !boxes[index])) return null;
+	return {
+		kind: 'setProps', id: segment.id, props: { ...segment.props, boxes: boxes.filter((_, index) => !gone.includes(index)) },
+		list: { at: LIST, remove: gone.length > 1 ? gone : gone[0] }
+	};
+}
+
+/** 상자들을 지운다. 하지 못했으면 까닭을 준다 */
+export function removeBoxes({ view, actions }: EditorPart, indexes: readonly number[]) {
+	const op = boxRemoval(view.segment, indexes);
+	return op ? submit({ view, actions }, op) : '삭제할 상자를 다시 고르세요.';
 }
 
 /** 고른 상자를 담은 글과 알림. 담기에 너무 크면 그 까닭을, 담을 것이 없으면 null을 준다 */

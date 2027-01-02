@@ -273,3 +273,10 @@ it('버전을 바꾼 쪽에 구역은 구간별로, 링크와 표시는 원래 �
 	expect(strays(both, switched, changed, { ...switched, section: 'first', ...change })).toBe(true);
 	expect(strays(both, switched, changed, { ...right, section: undefined })).toBe(true);
 });
+
+it('한쪽의 발표 제외와 다른 쪽의 내용 수정이 모두 남아야 한다', () => {
+	const skip = alone({ ...A, skip: true });
+	expect(strays(alone(A), skip, alone(edited), alone({ ...edited, skip: true }))).toBe(false);
+	expect(strays(alone(A), skip, alone(edited), alone(edited))).toBe(true);
+	expect(strays(alone(A), skip, alone(edited), skip)).toBe(true);
+});

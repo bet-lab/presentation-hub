@@ -41,7 +41,7 @@ const scenes = [
 ];
 
 test.use({ viewport: { width: 1440, height: 900 }, own: { fill: (root: string) => putDeck(root, ID, deckJson({
-	id: ID, title: '같은 값의 물체', segments: scenes.map(({ scene, props, beats = [] }) => ({ id: scene, scene, sceneVersion: 1, seed: 1, props, beats }))
+	id: ID, title: '같은 값의 물체', segments: scenes.map(({ scene, props, beats = [] }) => ({ id: scene, scene, sceneVersion: scene === 'free-layout' ? 2 : 1, seed: 1, props, beats }))
 })) } });
 test.describe.configure({ timeout: 180_000 });
 

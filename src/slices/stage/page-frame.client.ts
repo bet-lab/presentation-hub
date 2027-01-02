@@ -75,6 +75,7 @@ const draw = (doc: Document, frame: PageFrame): HTMLElement => {
 		source.append(text);
 		layer.append(source);
 	}
+	if (!frame.page) return layer;
 	const number = row(doc, 'ph-page-number', {
 		bottom: 'var(--layout-page-number-bottom, 24px)',
 		align: 'var(--layout-page-number-align, end)',
@@ -91,7 +92,7 @@ const draw = (doc: Document, frame: PageFrame): HTMLElement => {
 
 /** 두 쪽 틀의 쪽 번호와 출처 줄이 모두 같은지. 같으면 그려 둔 층을 다시 그리지 않는다 */
 const same = (a: PageFrame, b: PageFrame): boolean => {
-	if (!a.page.is(b.page)) return false;
+	if (a.page?.value !== b.page?.value) return false;
 	if (a.source instanceof NoSourceLine) return b.source instanceof NoSourceLine;
 	return !(b.source instanceof NoSourceLine) && a.source.is(b.source);
 };

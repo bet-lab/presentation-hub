@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isJsonValue, readSceneMetaJson, type DerivedMediaJson, type FieldJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
+import { documentLanguage, isJsonValue, readSceneMetaJson, type DerivedMediaJson, type FieldJson, type GenerationsJson, type OpenedDeckJson } from './generation.wire.ts';
 import { generationIssue, openComparison, type ComparisonPorts } from './comparison.server.ts';
 import type { ExpandThumbnail, PreviewDeck } from './ports.ts';
 import type { JsonValue, ManifestJson } from './generation.values.ts';
@@ -141,6 +141,8 @@ export async function thumbnailSource(
 	}
 	const signature = createHash('sha256').update(JSON.stringify({
 		player: code.player, segments, frames, media, theme, canvas: timeline.canvas, offset: index - first, type: timeline.type,
+		// 같은 글도 문서의 언어에 따라 글꼴과 줄바꿈이 다를 수 있다. ko는 적지 않아 전에 찍은 그림을 그대로 쓴다.
+		lang: documentLanguage(opened.deck) === 'en' ? 'en' : undefined,
 		// 판을 옮기며 더한 매체가 촬영 범위 밖 구간에서 고른 파생본을 쓸 수 있다.
 		derived: cacheable ? undefined : derived
 	})).digest('hex');

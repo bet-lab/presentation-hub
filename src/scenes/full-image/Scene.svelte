@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { mediaReady, mediaUrl, useHold, type SceneInput } from '@presentation-hub/scene-kit';
+	import { mediaReady, mediaUrl, pictureBorder, pictureFold, pictureSized, pictureView, useHold, type SceneInput } from '@presentation-hub/scene-kit';
 
 	let { props, mode, canvas }: SceneInput = $props();
 	const hold = useHold();
@@ -17,6 +17,13 @@
 	// 그림의 가로세로 비. 그림이 풀리기 전에는 자리 표시의 비다
 	let ratio = $state(16 / 9);
 
+	// 자른 그림에서 보일 부분. 자르지 않았으면 없다
+	const crop = $derived({ zoom: Number(props.zoom), centerX: Number(props.centerX), centerY: Number(props.centerY) });
+	const view = $derived(whole ? undefined : pictureView(crop, ratio));
+	const cropped = $derived(view !== undefined);
+	// 폭이나 높이를 적지 않은 SVG 는 거짓이다
+	let sized = $state(true);
+
 	// 방식이나 주소가 바뀌면 앞의 실패를 잊고 새로 읽는다
 	$effect(() => {
 		if (unread !== '' && unread !== key) unread = '';
@@ -29,6 +36,7 @@
 		if (picture === null || image === '') return;
 		const from = key;
 		const shown = picture;
+		const cut = cropped;
 		let live = true;
 		const decoding = shown.decode().then(
 			() => undefined,
@@ -38,7 +46,9 @@
 		);
 		hold(
 			mediaReady(decoding, mode).then(async (read) => {
+				const known = !read || !cut || (await pictureSized(shown));
 				if (!live) return;
+				sized = known;
 				if (!read) unread = from;
 				else if (shown.naturalHeight > 0) ratio = shown.naturalWidth / shown.naturalHeight;
 				await tick();
@@ -51,18 +61,27 @@
 </script>
 
 <!--
-	논리 캔버스 px 로 그린다. 그림은 캔버스의 위와 양옆 끝까지 채우고(비율이 다르면 가운데를 남기고 잘라 낸다), 설명 한 줄은 그 아래
+	논리 캔버스 px 로 그린다. 그림은 캔버스의 위와 양옆 끝까지 채우고(비율이 다르면 정한 중심을 남기고 잘라 낸다), 설명 한 줄은 그 아래
 	바깥 여백 안에 둔다. 전체 보이기에서는 그림과 설명을 한 묶음으로 바깥 여백 안의 가운데에 놓고, 그림이 비율을 지키며 여백에 들
 	만큼만 커진다. 설명의 가로 정렬은 둘 다 제목 자리의 값을 따른다. 진행도와 무관한 낱장이라 data-progress-part 를 달지 않는다.
 	그림의 설명은 figcaption 이 읽는다. 같은 글을 대체 글로 또 두면 두 번 읽히므로 alt 는 비운다
 -->
 <figure class="full-image" class:whole class:plain={caption === ''} style:--scene-ratio={whole ? ratio : undefined} style:width="{canvas.width}px" style:height="{canvas.height}px">
-	<div class="frame">
+	<div class="frame" class:cropped>
 		{#if image !== ''}
 			{#if unread === key}
 				<div class="unread" data-media-unread data-object-from="/image"></div>
 			{:else}
-				<img bind:this={picture} src={image} alt="" data-object-from="/image" />
+				<img
+					bind:this={picture}
+					src={image}
+					alt=""
+					class:redrawn={cropped && !sized}
+					style:object-view-box={sized ? view : undefined}
+					style:padding-left={cropped && !sized ? pictureFold : undefined}
+					style:border-image={view && !sized ? pictureBorder(view, image) : undefined}
+					data-object-from="/image"
+				/>
 			{/if}
 		{/if}
 	</div>
@@ -87,11 +106,21 @@
 		background: var(--color-surface);
 	}
 
+	/* 보일 부분을 틀의 비율로 셈한다 */
+	.cropped {
+		container-type: size;
+	}
+
 	img {
 		display: block;
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
+	}
+
+	/* 보일 부분을 테두리 그림이 그리므로 그림 요소의 내용은 접는다 */
+	.redrawn {
+		box-sizing: border-box;
 	}
 
 	/* 읽지 못한 그림의 자리. 그림이 채울 자리를 면 색 그대로 비워 둔다 */

@@ -21,8 +21,8 @@ import { openMediaShelf } from './serve.server.ts';
  * unreadable 은 덱 파일을 읽지 못해 보지 못한 덱이다. decks 와 media 는 본 덱의 수와 가리킨 매체의 수(겹친 것은 한 번)다
  */
 export type MediaCheckJson = {
-	missing: { deck: string; segment: string | null; sha256: string; bytes: boolean; meta: boolean }[];
-	derived: { deck: string; segment: string | null; sha256: string; role: string; derived: string; bytes: boolean; meta: boolean }[];
+	missing: { deck: string; segment: string | null; skipped?: true; sha256: string; bytes: boolean; meta: boolean }[];
+	derived: { deck: string; segment: string | null; skipped?: true; sha256: string; role: string; derived: string; bytes: boolean; meta: boolean }[];
 	unreadable: string[];
 	decks: number;
 	media: number;
@@ -95,7 +95,7 @@ export async function checkDeckMedia(
 	for (const deck of o.decks.decks) {
 		for (const media of deck.media) {
 			const found = await look(media.sha256);
-			const at = { deck: deck.id, segment: media.segment, sha256: media.sha256 };
+			const at = { deck: deck.id, ...media };
 			if (!found.bytes || !found.meta) missing.push({ ...at, bytes: found.bytes, meta: found.meta });
 			for (const broken of found.derived) derived.push({ ...at, ...broken });
 		}

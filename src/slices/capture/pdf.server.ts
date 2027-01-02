@@ -1,14 +1,14 @@
 import type { Page } from 'playwright';
 import { startCaptureServer } from '../../platform/capture-server.server.ts';
 import { imagePages, joinPages, pageCount } from './assemble.server.ts';
-import { redrawOnNetworkChange, takeStops } from './stops.server.ts';
+import { redrawOnNetworkChange, takeStops, unmigratedInPage } from './stops.server.ts';
 import { withCaptureBrowser } from '../../platform/capture-browser.server.ts';
 import type { ServeMedia } from './ports.ts';
 
 // 덱의 정지 자리마다 한 쪽인 PDF 를 찍는다. 찍을 자리(path)를 받으면 그 자리만 찍는다. 허브 서버 없이 돈다: 이 기기의 빈 포트에 캡처 서버를 띄워 캡처 문서와 그 세대의
 // 파일, 매체를 내주고, 브라우저로 그 문서를 연다. 정지 자리마다 캡처 창구(window.__deck)로 그 자리에 가서(seek) 준비되기를
 // 기다린다(ready: 장면의 준비 약속, 문서의 글꼴, 프레임 둘). 그 자리에서 받지 못한 파일, 받았지만 그리지 못하는 그림, 읽지 못한
-// 영상, 페이지 오류가 있으면 그 정지 자리 번호와 함께 실패한다.
+// 영상, 페이지 오류, 장면 대신 놓인 안내 상자(지금 허브의 판으로 옮기지 못한 구간)가 있으면 그 정지 자리 번호와 함께 실패한다.
 // - chromium: Chrome 의 page.pdf 로 한 쪽을 찍는다. 쪽 크기는 논리 캔버스, 여백 0, 배율 1, 배경 인쇄, 화면 매체다. 글은 글로 남는다.
 //   찍은 것이 한 쪽인지 본 뒤 차례로 잇는다.
 // - webkit: WebKit 이 찍은 화면을 한 쪽에 하나씩 깐 그림 PDF 다. 두 엔진의 결과를 견주는 데만 쓴다.
@@ -36,6 +36,9 @@ export type CapturePdfJson = { ok: true; pdf: Uint8Array; pages: number } | { ok
 
 /** 지금 화면을 한 쪽으로 찍는다. 한 쪽짜리 PDF(chromium)나 PNG(webkit), 한 쪽이 아니면 실패한다 */
 async function shoot(page: Page, o: CapturePdfInputJson): Promise<Uint8Array> {
+	// 무대는 옮기지 못한 구간을 실패로 치지 않는다. 그대로 찍으면 오류 안내가 든 PDF 를 다 만든 것으로 알린다
+	const unmigrated = await page.evaluate(unmigratedInPage);
+	if (unmigrated !== null) throw new Error(unmigrated);
 	if (o.engine === 'webkit') return page.screenshot();
 	const pdf = await page.pdf({
 		width: `${o.canvas.w}px`,
@@ -60,13 +63,17 @@ export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: Se
 	const server = await startCaptureServer({ generationDir: o.generationDir, generationId: o.generationId, serveMedia: ports.serveMedia });
 	try {
 		const url = server.add(o.document);
+		let lang = '';
 		const result = await withCaptureBrowser(o.engine, (withPage) =>
 			redrawOnNetworkChange(url, o.canvas, withPage, async (page) => {
 				const stop = (): void => { void page.close().catch(() => {}); };
 				signal?.addEventListener('abort', stop, { once: true });
 				try {
 					signal?.throwIfAborted();
-					return await takeStops(page, url, o.path, () => shoot(page, o));
+					const taken = await takeStops(page, url, o.path, () => shoot(page, o));
+					// 언어는 찍은 문서가 실제로 쓴 값을 따른다. HTML 과 PDF 가 달라지지 않는다.
+					if (taken.ok) lang = await page.evaluate(() => document.documentElement.lang);
+					return taken;
 				} finally {
 					signal?.removeEventListener('abort', stop);
 				}
@@ -75,7 +82,8 @@ export async function capturePdf(o: CapturePdfInputJson, ports: { serveMedia: Se
 		signal?.throwIfAborted();
 		if (!result.ok) return result;
 		const { shots } = result;
-		const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, o.title) : await joinPages(shots, o.title);
+		const about = { title: o.title, lang };
+		const pdf = o.engine === 'webkit' ? await imagePages(shots, o.canvas, about) : await joinPages(shots, about);
 		return { ok: true, pdf, pages: shots.length };
 	} finally {
 		await server.close();

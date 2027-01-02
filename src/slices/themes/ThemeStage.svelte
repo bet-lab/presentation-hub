@@ -2,14 +2,20 @@
 	import { onMount, type Snippet } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 
-	let { src, stop, ratio, name, check, overlay, onshow }: {
+	let { src, stop, ratio, name, check, overlay, onshow, keep = false, fixed }: {
+		/** 전체 비교는 창 너비에 반응하는 테마도 측정할 때의 비율과 폭으로 다시 연다. */
+		fixed?: { w: number; h: number };
+		/** 화면 밖으로 밀려나도 그림을 떼지 않는다. 옆의 표가 이 그림에 값을 묻는 동안 쓴다 */
+		keep?: boolean;
 		overlay?: Snippet<[HTMLIFrameElement]>; onshow?: (show: boolean) => void;
 		check: () => void; src: string; stop: number; ratio: string; name: string } = $props();
 	type Deck = { ready(): Promise<void>; seek(at: number): Promise<void> };
 	let frame = $state<HTMLIFrameElement>();
 	let container: HTMLDivElement;
+	let width = $state(0);
 	let visible = $state(false);
 	let hidden = $state(false);
+	const live = $derived((visible || keep) && !hidden);
 	let player = $state.raw<Deck>();
 	let drawn = $state<number>();
 	let failed = $state(false);
@@ -30,7 +36,7 @@
 	});
 
 	$effect(() => {
-		if (!visible || hidden || failed) {
+		if (!live || failed) {
 			player = undefined;
 			drawn = undefined;
 			queued = Promise.resolve();
@@ -69,17 +75,19 @@
 	});
 </script>
 
-<div bind:this={container} class="relative w-full overflow-hidden bg-canvas ring-1 ring-stage-line" style:aspect-ratio={ratio}
+<div bind:this={container} bind:clientWidth={width} class="relative w-full overflow-hidden bg-canvas ring-1 ring-stage-line" style:aspect-ratio={ratio}
 	data-stage={failed ? 'error' : drawn === stop ? 'ready' : 'pending'} aria-busy={drawn !== stop && !failed}>
-	{#if visible && !hidden && !failed}
+	{#if live && !failed}
 		<iframe inert bind:this={frame} title={name + ' 크게 보기'} {src} onload={loaded} tabindex="-1"
-		class="pointer-events-none absolute inset-0 size-full" class:invisible={drawn !== stop}></iframe>
+			class={['pointer-events-none absolute inset-0 size-full origin-top-left', drawn !== stop && 'invisible']}
+			style:width={fixed && fixed.w + 'px'} style:height={fixed && fixed.h + 'px'}
+			style:transform={fixed && 'scale(' + width / fixed.w + ')'}></iframe>
 	{/if}
 	<div class="absolute inset-0 grid place-items-center">
 		{#if failed}<p role="alert">슬라이드를 표시하지 못했습니다. <Button variant="outline" onclick={() => failed = false}>다시 시도</Button></p>
 		{:else if drawn !== stop}<p role="status">슬라이드를 준비하고 있습니다.</p>{/if}
 	</div>
-	{#if overlay && frame && drawn === stop && !failed && visible && !hidden}
+	{#if overlay && frame && drawn === stop && !failed && live}
 		{@render overlay(frame)}
 	{/if}
 </div>

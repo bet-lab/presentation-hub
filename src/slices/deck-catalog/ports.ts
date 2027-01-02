@@ -2,7 +2,7 @@
 import type { DeckIssueJson, JsonObject, JsonValue } from './deck.values.ts';
 
 export type CheckDeckId = (id: string) => DeckIssueJson | null;
-export type OpenDeckJson = { ok: true; deck: DeckJson; warnings: DeckIssueJson[] } | { ok: false; errors: DeckIssueJson[] };
+export type OpenDeckJson = { ok: true; deck: DeckJson; warnings: DeckIssueJson[]; sourceIndices?: number[]; sourceStops?: number[] } | { ok: false; errors: DeckIssueJson[] };
 export type DeckReader = {
 	deckIdIssue: CheckDeckId;
 	openDeckText: (source: { id: string; text: string }) => OpenDeckJson;
@@ -83,7 +83,7 @@ export type AdjustJson = {
 	swap?: true;
 };
 
-/** 구간의 모습. 버전마다 다른 것이고, 구간의 id·part·section은 버전이 함께 쓴다 */
+/** 구간의 모습. 버전마다 다른 것이고, 구간의 id·part·section·skip은 버전이 함께 쓴다 */
 export type LookJson = {
 	/** 장면 id. `<장면>@<커밋>` 은 그 커밋의 장면 코드로 그린다는 뜻이다 */
 	scene: string;
@@ -117,7 +117,7 @@ export type TakeJson = UsedTakeJson | KeptTakeJson;
  * takes 는 둘 이상이고 그 가운데 하나만 쓴다. part 가 있는 구간에는 두지 않는다.
  * take 는 takes 가 없는 구간이 쓰는 버전의 id 다. 적지 않으면 구간의 id 가 곧 그 id 다
  */
-export type SegmentJson = LookJson & { id: string; part?: string; section?: string; take?: string; takes?: TakeJson[] };
+export type SegmentJson = LookJson & { id: string; part?: string; section?: string; skip?: true; take?: string; takes?: TakeJson[] };
 
 /** 덱 파일 하나(decks/<id>/deck.json). 지금 판이다 */
 export type DeckJson = {
@@ -138,9 +138,26 @@ export type DeckJson = {
 	segments: SegmentJson[];
 };
 
+export type DeckLanguage = 'ko' | 'en' | 'mixed';
+type LanguageTheme = { id: string; name: string; status?: string; languages?: ('ko' | 'en')[] | undefined };
+
+/** 덱의 언어와 테마의 지원 언어를 견주는 규칙. 테마 쪽의 것을 배선이 넣는다. 덱이나 테마의 언어를 모르면 막지도 알리지도 않는다 */
+export type ThemeLanguages = {
+	choices: readonly { readonly id: DeckLanguage; readonly name: string }[];
+	/** 테마를 고르는 줄에서 이름 뒤에 적을 말 */
+	note(deck: DeckLanguage | undefined, languages: LanguageTheme['languages']): string;
+	/** 테마를 늘어놓을 차례. 작을수록 덱의 언어에 맞고, 덱의 언어를 모르면 모두 같다 */
+	rank(deck: DeckLanguage | undefined, languages: LanguageTheme['languages']): number;
+	/** 새로 적용할 수 없는 까닭과 쓸 수 있는 테마. 적용할 수 있으면 빈 글이다 */
+	refusal(deck: DeckLanguage | undefined, theme: LanguageTheme, themes: readonly LanguageTheme[]): string;
+	/** 막지 않고 알리기만 하는 글. 맞거나 어느 한쪽의 언어를 모르면 빈 글이다 */
+	warning(deck: DeckLanguage | undefined, theme: LanguageTheme): string;
+};
+
 /** 편집기의 id 검사와 조건부 생성을 목록에서 사용한다. */
 export type DeckCreation = {
 	workspace?: string;
+	languages: ThemeLanguages;
 	deckIdIssue: CheckDeckId;
 	createDeckFile(input: {
 		id: string;

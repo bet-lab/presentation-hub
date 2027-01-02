@@ -2,7 +2,7 @@
 // 라이브는 내용 뿌리 하나를 감시 빌드한다. 작업 공간(/w/<이름>/)은 문(workspaces 의 WorkspaceGate)이 이름을 워크트리 경로로 풀어
 // 열고, 세대 풀(stage-build 의 GenerationPool)이 작업 공간마다 감시 빌드를 돌린다. 문이 돌려준 이름과 경로로 풀의 세대를 잇는다.
 // 목록이 자동으로 청한 그림은 기존 감시만 쓴다. 감시가 멈췄으면 문이나 풀의 current 가 503 을 던진다.
-import { openBakeDeck, openDeckWithMedia, openPdfDeck } from '../open-deck.server.ts';
+import { openInspectionWithMedia, openBakeDeck, openDeckWithMedia, openPdfDeck } from '../open-deck.server.ts';
 import { openVersionWithMedia } from '../deck-version.server.ts';
 import { openLookWithMedia } from '../look-picture.server.ts';
 import { requestApi } from '../requests.server.ts';
@@ -24,7 +24,7 @@ import { capturePdf, createBakeVerifier, createPicturesAhead, createThumbnails, 
 import { hubUpdate } from '../../slices/hub-shell/index.server.ts';
 import { sceneSources } from '../../slices/references/index.server.ts';
 import { contentScenes, previewDeck, readUnusedScenes } from '../../slices/scene-catalog/index.server.ts';
-import { specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
+import { deckThemeRefusal, specimenDeck, specimenPictures } from '../../slices/themes/index.server.ts';
 import { expandDeck } from '../../slices/timeline/index.ts';
 import {
 	deckIdIssue, blockedDeck, checkPreview, createPresentCopies, deckReferences, deckReviewApi, deckSaveApi, keepFormerLooks, keptDeck, openDeckText, reopenedDeck,
@@ -357,7 +357,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			{ hubRoot, contentRoot }, committedDeckHashes(decks), readLibrary(library), { readCheckout, committed: media }, signal
 		),
 		validate: (commit, referenceBase, sceneFailures) => validateSave(candidate(commit), referenceBase, sceneFailures),
-		sync: syncPorts(env, { contentRoot, hubRoot }),
+		sync: { ...syncPorts(env, { contentRoot, hubRoot }), notify: () => notifier.publish({ event: 'sync', data: {} }) },
 		verifyReferenceMedia: (root, plan) => verifyReferenceMedia(root, plan, readCheckout),
 		decks: {
 			media: {
@@ -373,6 +373,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 			},
 			...deckSaveApi(saving.scenes, deckScenes.workspace),
 			noteScenes: deckScenes,
+			themeRefusal: deckThemeRefusal,
 			presents,
 			bornIn,
 			workspaceChanged: (name) => pool.publish(name, { event: 'decks', data: { revision: randomUUID() } }),
@@ -409,7 +410,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		requests: {
 			...requestApi(hubRoot, async () => sceneMetasOf(await live.read((active) => active.generations.current()))),
 			picture: savedPicture({
-				deck: review.deck,
+				deck: review.presentation,
 				live: async (source) => settledDrawingNames(await liveBuild(source)),
 				workspace: async (name, source) => settledDrawingNames(await pool.settled(await requireWorkspace(gate, name), source))
 			}),
@@ -446,7 +447,7 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		},
 		landing: {
 			withCandidate: (commit, use, reportLibrary, report, remote, interrupted, base) => withValidatedWriteCandidate({
-				...candidate(commit), remote, reportLibrary, interrupted, report: (_, brief, deck) => report?.(brief, deck)
+				...candidate(commit), remote, reportLibrary, interrupted, report: (_, brief, deck, failure) => report?.(brief, deck, failure)
 			}, use, undefined, base),
 			publish: (checked, apply): Promise<boolean | 'external'> => live.read((active) => active.publishValidated(checked.generation, apply)),
 			keepLooks: (landed) => keepFormerLooks(landed, lookCodes)
@@ -505,6 +506,8 @@ export function compose(env: NodeJS.ProcessEnv, building = false): HubApp {
 		contentRoot: string, scenes: ReturnType<typeof sceneMetasOf>, checkout = contentRoot, find = saved
 	): ComparisonPorts => ({
 		open: async (id) => openDeckWithMedia({ ...await find(id), contentRoot, id, scenes }, shelf),
+		hubRoot,
+		inspection: (id) => openInspectionWithMedia({ contentRoot, id, scenes }, shelf),
 		openVersion: (id, commit) => openVersionWithMedia({ checkout, contentRoot, id, commit, scenes }, shelf),
 		specimen: (height, language) => openDeckText(specimenDeck(height, media.refs, language), scenes),
 		expand: (deck) => expandDeck(deck, scenes)

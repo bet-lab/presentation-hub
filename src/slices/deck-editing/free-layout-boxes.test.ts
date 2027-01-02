@@ -1,13 +1,14 @@
 /** 자유 배치의 상자를 복제하고, 단축키로 담아 다른 구간과 다른 탭에 붙인다. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { heldBoxes } from './box-choice.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type JsonObject, type SegmentJson } from './format.wire.ts';
-import { duplicateBoxes, pasteBoxes, readBoxes, removeBox } from './free-layout-boxes.client.ts';
+import { duplicateBoxes, pasteBoxes, readBoxes, removeBoxes } from './free-layout-boxes.client.ts';
 import { corners, isBox } from './free-layout.client.ts';
 import { changeProp } from './inspector.client.ts';
 import type { FieldJson } from './ports.ts';
-import { switchTake } from './take-view.client.ts';
+import { lookOwner, switchTake } from './take-view.client.ts';
 
 const words = (label: string) => ({ kind: 'text' as const, label, description: null });
 const amount = (label: string) => ({ kind: 'number' as const, label, description: null, unit: null, min: null, max: null, step: null });
@@ -56,9 +57,9 @@ async function open(deck: DeckJson, missing: string[] = []) {
 	const root = document.body.appendChild(document.createElement('div'));
 	const cover = root.appendChild(document.createElement('button'));
 	cover.dataset.slot = 'covered-frame-cover';
-	const state: { picked: number[]; busy: string } = { picked: [], busy: '' };
+	const state: { picked: number[]; busy: string; parked: boolean } = { picked: [], busy: '', parked: false };
 	stops.push(session.dispose, bindEditorKeys(root, session, vi.fn(), undefined, undefined, clipped, undefined, undefined, undefined, {
-		boxes: () => state.picked, busy: () => state.busy, chooseBoxes: (indexes) => { state.picked = indexes; }
+		boxes: () => state.picked, busy: () => state.busy, parked: () => state.parked, chooseBoxes: (indexes) => { state.picked = indexes; }
 	}));
 	const segment = (id: string) => {
 		const row = session.now().segments.find((row) => row.id === id);
@@ -83,6 +84,43 @@ async function open(deck: DeckJson, missing: string[] = []) {
 		press: () => cover.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyD', key: 'ㅇ', metaKey: true, bubbles: true, cancelable: true }))
 	};
 }
+
+describe('상자 도구가 내려가 있는 동안의 키', () => {
+	it.each([[[0], '고른 상자가 있을 때'], [[], '고른 상자를 놓았을 때']])('자르기, 복제, 지우기는 상자도 구간도 고치지 않고 까닭을 알린다 %j %s', async (picked) => {
+		const deck = deckOf([free('a', [text(), text({ y: 500 })]), free('b', [text()])]);
+		const h = await open(deck);
+		h.go('a', ...picked);
+		Object.assign(h.state, { busy: '서식 복사를 끝낸 뒤', parked: true });
+		for (const [act, words] of [[() => h.fire('cut'), '잘라내세요'], [h.press, '복제하세요'], [h.erase, '삭제하세요']] as const) {
+			h.notify.mockClear();
+			act();
+			expect(h.notify).toHaveBeenCalledExactlyOnceWith(`서식 복사를 끝낸 뒤 상자를 ${words}.`);
+		}
+		expect(h.session.now()).toEqual(JSON.parse(formatDeck(deck)));
+	});
+});
+
+describe('고른 상자와 지금 목록', () => {
+	const [a, b, c] = [text({ text: 'A' }), text({ x: 300, text: 'B' }), text({ x: 600, text: 'C' })];
+	const slide = free('a', [a, b, c]);
+	const held = { segment: 'a', owner: lookOwner(slide), indexes: [1, 0], items: [a, b, c], outside: 0 };
+	it.each<[string, JsonObject[], number, number[]]>([
+		['그대로', [a, b, c], 0, [1, 0]],
+		['이 탭에서 고침', [{ ...a, x: 1 }, b, c], 0, [1, 0]],
+		['이 탭에서 하나를 지움', [a, c], 0, [0]],
+		['바깥에서 차례를 바꿈', [c, b, a], 1, [1]],
+		['바깥에서 차례를 바꾸고 고침', [c, { ...b, y: 1 }, a], 1, []],
+		['바깥에서 다른 상자만 고침', [a, b, { ...c, y: 1 }], 1, [1, 0]],
+		['바깥에서 모두 지움', [], 1, []]
+	])('%s', (_, list, outside, left) => {
+		expect(heldBoxes(held, free('a', list), outside)).toEqual(left);
+	});
+	it('다른 구간이나 다른 버전의 것이면 하나도 남기지 않는다', () => {
+		expect(heldBoxes(held, free('b', [a, b, c]), 0)).toEqual([]);
+		expect(heldBoxes({ ...held, owner: 'other' }, slide, 0)).toEqual([]);
+		expect(heldBoxes(null, slide, 0)).toEqual([]);
+	});
+});
 
 describe('상자 복제', () => {
 	it('바로 위 차례에 비켜 놓고, 회전과 등장, 덧씌운 값을 함께 옮긴다. 되돌리기 한 번으로 돌아온다', async () => {
@@ -160,6 +198,31 @@ describe('상자 복제', () => {
 });
 
 describe('상자 담기와 붙이기', () => {
+	it('여럿을 고르면 ⌘D, ⌘C, ⌘X가 고른 것 모두에 걸리고, 남은 상자의 덧씌운 값은 제 상자를 따라간다', async () => {
+		const row = [text({ text: '하나' }), text({ x: 300, text: '둘' }), text({ x: 500, text: '셋' }), text({ x: 700, text: '넷' })];
+		const deck = deckOf([free('a', row, { adjust: [{ at: '/boxes/0/text', size: 40 }, { at: '/boxes/1/text', size: 20 }, { at: '/boxes/3/text', size: 30 }] }), free('b', [])]);
+		const { list, segment, press, fire, go, state, session } = await open(deck);
+		// 나중에 고른 것이 앞에 있어도 무대에서 앞뒤로 놓인 차례를 지킨다
+		go('a', 2, 0);
+		press();
+		expect(list('a').map(({ text }) => text)).toEqual(['하나', '둘', '셋', '하나', '셋', '넷']);
+		expect(state.picked).toEqual([3, 4]);
+		expect(session.step('undo')).toBe(true);
+		go('a', 2, 0);
+		const held = fire('copy');
+		expect(list('a')).toHaveLength(4);
+		fire('cut');
+		expect(list('a')).toEqual([row[1], row[3]]);
+		expect(segment('a').adjust).toEqual([{ at: '/boxes/0/text', size: 20 }, { at: '/boxes/1/text', size: 30 }]);
+		expect(state.picked).toEqual([]);
+		go('b');
+		fire('paste', held);
+		await vi.waitFor(() => expect(list('b')).toEqual([row[0], row[2]]));
+		expect(state.picked).toEqual([0, 1]);
+		expect(session.step('undo')).toBe(true);
+		expect(session.step('undo')).toBe(true);
+		expect(session.now()).toEqual(JSON.parse(formatDeck(deck)));
+	});
 	it('다른 자유 배치 구간의 같은 자리에 맨 위로 붙이고, 같은 구간이면 비켜 놓는다', async () => {
 		const { fire, go, list, segment, state, session, clipped } = await open(deckOf([
 			free('a', [text({ appear: 2 }), image], { beats: [{ at: 0.5 }, { at: 1 }], adjust: [{ at: '/boxes/0/text', size: 40 }] }), free('b', [text({ text: '밑' })])
@@ -311,7 +374,7 @@ describe('버전이 여럿인 구간의 상자', () => {
 		['붙여넣기', (h) => { h.go('a', 0); const clip = readBoxes(h.fire('copy'), h.actions.current()); if (clip && typeof clip !== 'string') pasteBoxes(h.part(), clip, 'a'); }],
 		['잘라내기', (h) => { h.go('a', 0); h.fire('cut'); }],
 		['맨 앞에 추가', (h) => { h.go('a'); changeProp(h.part(), ['boxes'], [text({ text: '새 글' }), ...two], false, { insert: 0 }); }],
-		['삭제', (h) => { h.go('a'); removeBox(h.part(), 0); }],
+		['삭제', (h) => { h.go('a'); removeBoxes(h.part(), [0]); }],
 		['순서 변경', (h) => { h.go('a'); changeProp(h.part(), ['boxes'], two.toReversed(), false, { move: [0, 1] }); }]
 	])('%s: 목록이 함께 바뀐 버전에는 덧씌운 값과 강조, 링크도 똑같이 적고, 목록이 다른 버전은 그대로 둔다', async (_, change) => {
 		const h = await open(many());

@@ -16,6 +16,6 @@ export type ReadCheckout = (folder: string) => Promise<CheckoutJson | null>;
  * 읽지 못한 덱의 id 다. 배선이 deck-catalog 의 listDeckMedia 가 낸 값을 넘긴다
  */
 export type DeckMediaJson = {
-	decks: { id: string; media: { segment: string | null; sha256: string }[] }[];
+	decks: { id: string; media: { segment: string | null; skipped?: true; sha256: string }[] }[];
 	unreadable: string[];
 };

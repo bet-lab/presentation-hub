@@ -17,6 +17,7 @@ import {
 	OtherEnter,
 	PartSegment,
 	SegmentBody,
+	SourceOnly,
 	StandaloneSegment,
 	Unset,
 	WrittenMove,
@@ -419,7 +420,7 @@ const UsedTakeShape = v.strictObject(
 const KeptTakeShape = v.pipe(
 	v.strictObject(
 		{ ...TakeEntries, ...LookEntries, at: v.optional(v.pipe(v.string(TAKE_AT), v.regex(/^[0-9a-f]{40}$/, TAKE_AT))) },
-		'버전은 객체다. 쓰는 버전은 id·name·made·why·pair 와 "use": true 를, 쓰지 않는 버전은 use 대신 at 과 모습(구간의 열쇠에서 id·part·section·take·takes 를 뺀 것)을 적는다'
+		'버전은 객체다. 쓰는 버전은 id·name·made·why·pair 와 "use": true 를, 쓰지 않는 버전은 use 대신 at 과 모습(구간의 열쇠에서 id·part·section·skip·take·takes 를 뺀 것)을 적는다'
 	),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;
@@ -469,11 +470,12 @@ const SegmentShape = v.pipe(
 			id: Named(SegmentId.parse, '구간 id 는 비지 않은 글이다'),
 			...LookEntries,
 			section: v.optional(Names.id),
+			skip: v.optional(v.literal(true, '구간의 skip 에는 true 만 적는다. 발표에 포함하려면 열쇠를 뺀다')),
 			part: v.optional(Named(PartName.parse, 'part 는 비지 않은 글이다')),
 			take: v.optional(v.pipe(v.string(TAKE_ID), v.minLength(1, TAKE_ID))),
 			takes: v.optional(TakesShape)
 		},
-		'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·section·notes·source·pageFrame·canvas·adjust·links·marks·take·takes 다'
+		'구간은 객체다. 열쇠는 id·scene·sceneVersion·seed·props·range·beats·enter·part·section·skip·notes·source·pageFrame·canvas·adjust·links·marks·take·takes 다'
 	),
 	v.rawCheck(({ dataset, addIssue }) => {
 		if (!dataset.typed) return;
@@ -581,6 +583,13 @@ const beatOf = (raw: ReadSegmentJson['beats'][number]): Beat => {
 	return raw.auto === undefined ? new ManualBeat(at, move) : new AutoBeat(at, move, must(Millis.parse(raw.auto)));
 };
 
+const frameOf = (raw: ReadSegmentJson) => {
+	if (raw.pageFrame === false) return new HidesFrame();
+	const source = optional(raw.source, SourceLine.parse);
+	if (!raw.skip) return new FollowsDeckFrame(source);
+	return source instanceof Unset ? new HidesFrame() : new SourceOnly(source);
+};
+
 const segmentOf = (raw: ReadSegmentJson): Segment => {
 	const range = raw.range === undefined ? ProgressRange.full() : must(ProgressRange.parse(raw.range[0], raw.range[1]));
 	const body = new SegmentBody(
@@ -592,8 +601,7 @@ const segmentOf = (raw: ReadSegmentJson): Segment => {
 		range,
 		raw.beats.map(beatOf),
 		enterOf(raw.enter),
-		// 꼴이 false 만 받으므로 pageFrame 을 적은 구간은 쪽 틀을 끈 구간이다
-		raw.pageFrame === undefined ? new FollowsDeckFrame(optional(raw.source, SourceLine.parse)) : new HidesFrame(),
+		frameOf(raw),
 		optional(raw.canvas, Overlaid.parse),
 		(raw.adjust ?? []).map((item) => must(Overlaid.parse(item)))
 	);

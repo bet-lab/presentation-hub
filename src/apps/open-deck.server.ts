@@ -1,5 +1,5 @@
 // 허브의 발표·카드·캡처와 PDF가 같은 세대의 장면 칸을 보고 같은 파생본을 고른다.
-import { openDeck, openDeckSource } from './decks.server.ts';
+import { openDeck, openDeckSource, openInspectionDeck } from './decks.server.ts';
 import { missingSlides, openedDeckMediaUses, presenterDeck } from '../slices/deck-catalog/index.server.ts';
 import type { MediaShelf } from '../slices/media/index.server.ts';
 import type { SceneMetaListJson } from '../slices/stage-build/index.server.ts';
@@ -10,12 +10,14 @@ type MediaUses = ReturnType<typeof openedDeckMediaUses>;
 const derivable = (uses: MediaUses, originals: readonly string[] = []) =>
 	uses.filter(({ ref }) => !originals.includes(ref.slice('media:'.length)));
 
-export async function openDeckWithMedia(o: OpenInput, shelf: MediaShelf) {
-	const opened = await openDeck(o);
+export async function openDeckWithMedia(o: OpenInput, shelf: MediaShelf, open = openDeck) {
+	const opened = await open(o);
 	const uses = openedDeckMediaUses(opened, o.scenes);
 	const derived = await shelf.derived({ contentRoot: o.contentRoot, uses: derivable(uses, o.originals) });
 	return { opened, uses, derived };
 }
+
+export const openInspectionWithMedia = (o: OpenInput, shelf: MediaShelf) => openDeckWithMedia(o, shelf, openInspectionDeck);
 
 /** PDF를 찍는 바로 그 덱에서 창에 알릴 누락을 찾는다. */
 export async function openPdfDeck(input: OpenInput, shelf: MediaShelf) {

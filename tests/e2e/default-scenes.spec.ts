@@ -124,12 +124,12 @@ async function writeColumnDecks(root: string): Promise<void> {
 	const sets = PICTURE_SETS.map((ids) => ({ title: '그림의 비율', pictures: ids.map((id) => ({ kind: 'image', src: refs.get(id), caption })) }));
 	await writePropsDecks(root, 'pictures', 'image-grid', sets);
 	const whole = [
-		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 2, props: { image: refs.get(id), caption, fit: 'whole' } })),
+		...COLUMN_PICTURES.map(({ id }) => ({ id, sceneVersion: 3, props: { image: refs.get(id), caption, fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } })),
 		// 그림 맞춤이 없던 때 만든 구간
 		{ id: 'first-version', sceneVersion: 1, props: { image: refs.get('square'), caption } },
-		{ id: 'no-caption', sceneVersion: 2, props: { image: refs.get('tall'), caption: '', fit: 'whole' } },
+		{ id: 'no-caption', sceneVersion: 3, props: { image: refs.get('tall'), caption: '', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } },
 		// 편집기에서 그림의 폭을 바꾼 구간
-		...[caption, ''].map((words, i) => ({ id: `resized-${i}`, sceneVersion: 2, props: { image: refs.get('square'), caption: words, fit: 'whole' }, adjust: [{ at: '/image', width: 200 }] }))
+		...[caption, ''].map((words, i) => ({ id: `resized-${i}`, sceneVersion: 3, props: { image: refs.get('square'), caption: words, fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 }, adjust: [{ at: '/image', width: 200 }] }))
 	].map((segment) => ({ ...segment, scene: 'full-image', seed: 1, beats: [] }));
 	for (const height of CANVASES) {
 		const id = `whole-${height}`;

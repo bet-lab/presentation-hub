@@ -227,8 +227,8 @@ describe('공개 예제의 매체', { timeout: 120_000 }, () => {
 		const current = await fetch(url + deck);
 		const original = await current.json();
 		const segment = {
-			id: 'photo-reused', scene: 'full-image', sceneVersion: 2, seed: 1,
-			props: { image: 'media:' + hash, caption: '그림', fit: 'fill' }, beats: []
+			id: 'photo-reused', scene: 'full-image', sceneVersion: 3, seed: 1,
+			props: { image: 'media:' + hash, caption: '그림', fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 }, beats: []
 		};
 		/** 각 요청에서 조각을 먼저 보내고 서버가 발급한 키로만 저장한다. */
 		async function save(endpoint: string, condition: Record<string, string>, value: object) {

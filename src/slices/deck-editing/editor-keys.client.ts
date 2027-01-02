@@ -1,10 +1,11 @@
 // 대화창, 글 입력, 사이드바와 키보드 끌기가 먼저 소비한 키는 편집기로 되돌리지 않는다.
-import { clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type Clipped } from './editor-clipboard.client.ts';
+import { broughtLanguage, clipChosen, otherRatio, pastedEdit, unknownMedia, type AskedMedia, type Clipped } from './editor-clipboard.client.ts';
 import type { EditorCommand, EditorView } from './editor.client.ts';
 import type { EditorSession } from './editor-session.client.ts';
 import type { DeckJson } from './format.wire.ts';
-import { asSegments, clipBoxes, duplicateBoxes, pasteBoxes, readBoxes, removeBox, type BoxClip } from './free-layout-boxes.client.ts';
+import { asSegments, clipBoxes, duplicateBoxes, pasteBoxes, readBoxes, removeBoxes, type BoxClip } from './free-layout-boxes.client.ts';
 import { pastedFiles } from './picture-insert.client.ts';
+import type { DeckLanguage } from './ports.ts';
 import { removeSlides } from './removal.svelte.ts';
 import { cutTooEarly, duplicateSelection, layered, lifted, placeSegments, removeSelection, untouched, writing } from './segment-list.client.ts';
 import { mergeSelection } from './segment-merge.svelte.ts';
@@ -52,6 +53,8 @@ export type StageKeys = {
 	boxes?(): number[];
 	/** 지금 상자를 고칠 수 없으면 무엇을 한 뒤에 할 수 있는지(`버전 미리보기를 끝낸 뒤`) */
 	busy?(): string;
+	/** 상자 도구가 내려가 있는 자유 배치인지. 이때 무대에서 누른 키는 고른 상자가 없어도 구간의 것이 아니다 */
+	parked?(): boolean;
 	/** 새로 놓은 상자를 고른다. 빈 목록이면 고른 것을 푼다 */
 	chooseBoxes?(indexes: number[]): void;
 };
@@ -63,7 +66,7 @@ export type StageKeys = {
 export type Overview = { clears(view: EditorView, left: string): boolean };
 
 /** checking은 매체를 확인하는 동안을 알리고, 돌려준 함수가 그 끝을 알린다. clipped는 클립보드에 담은 것을 알린다.
- * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
+ * reshaped는 비율이 다른 덱에서 와 모양 그대로 놓은 구간과 그 비율을, brought는 붙인 구간이 있던 다른 덱의 언어를 알린다. leave는 보던 지난 판에서 지금 판으로 돌아간다. */
 export function bindEditorKeys(
 	root: HTMLElement, session: EditorSession, run: (name: EditorCommand) => void, locked = () => false,
 	checking: () => () => void = () => () => undefined, clipped: (result: Clipped) => void = () => undefined,
@@ -71,7 +74,8 @@ export function bindEditorKeys(
 	leave: () => void = () => { session.peek(null); },
 	browse?: (step: -1 | 0 | 1) => void,
 	stage: StageKeys = {},
-	overview: () => Overview | null = () => null
+	overview: () => Overview | null = () => null,
+	brought: (language: DeckLanguage) => void = () => undefined
 ) {
 	const { actions } = session;
 	const events = new AbortController();
@@ -79,9 +83,11 @@ export function bindEditorKeys(
 	let composing = false;
 	keepFocus(root, signal);
 
-	function pasted(deck: DeckJson, op: Exclude<ReturnType<typeof pastedEdit>, string | null>) {
+	function pasted(deck: DeckJson, op: Exclude<ReturnType<typeof pastedEdit>, string | null>, text: string) {
 		const ids = otherRatio(deck, op);
 		if (op.clip.canvas && ids.length) reshaped(ids, op.clip.canvas);
+		const language = broughtLanguage(text, { deck, workspace: actions.current().workspace });
+		if (language) brought(language);
 	}
 
 	/** 글을 조합하는 중이거나 편집이 잠긴 때다. */
@@ -109,7 +115,7 @@ export function bindEditorKeys(
 	 */
 	function elsewhere() {
 		const at = document.activeElement;
-		return !rowAt(at) && (session.running() || boxes().length > 0 || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || listed(at) || !!root.querySelector('[data-picked]'));
+		return !rowAt(at) && (session.running() || boxes().length > 0 || !!stage.parked?.() || !!at?.closest('[data-scrub],[data-slot="free-layout-tools"]') || listed(at) || !!root.querySelector('[data-picked]'));
 	}
 
 	/** 속성에서 항목이 여럿인 필드의 조작부 */
@@ -120,6 +126,14 @@ export function bindEditorKeys(
 
 	/** 재생하거나 버전을 미리 보는 동안에는 고른 상자를 고치지 않는다. 그 키를 구간의 것으로 읽지도 않는다. */
 	const busy = () => session.running() ? '재생을 멈춘 뒤' : stage.busy?.() ?? '';
+
+	/** 지금 상자를 고칠 수 없으면 까닭을 알리고 참을 준다. 보이지 않는 선택을 고치지 않는다 */
+	function refuses(ask: string) {
+		const why = busy();
+		if (!why || rowAt(document.activeElement) || !(boxes().length || stage.parked?.())) return false;
+		actions.notify(`${why} 상자를 ${ask}.`);
+		return true;
+	}
 
 	/** 놓은 상자를 고르거나 하지 못한 까닭을 알린다. */
 	function settle(done: number[] | string) {
@@ -159,10 +173,10 @@ export function bindEditorKeys(
 				run(event.shiftKey ? 'redo' : 'undo');
 			} else if (event.code === 'KeyD' && !event.shiftKey && (boxes().length || !window.getSelection()?.toString())) {
 				event.preventDefault();
-				if (event.repeat || !actions.current().writable || lifted()) return;
+				if (event.repeat || !actions.current().writable || lifted() || refuses('복제하세요')) return;
 				const picked = boxes();
 				if (picked.length) {
-					if (!busy()) settle(duplicateBoxes({ view: actions.current(), actions }, picked));
+					settle(duplicateBoxes({ view: actions.current(), actions }, picked));
 				} else if (!elsewhere()) {
 					const view = focused();
 					if (clears(view, '복제하지')) duplicateSelection({ view, actions });
@@ -203,7 +217,7 @@ export function bindEditorKeys(
 		} else if (!event.shiftKey && !event.repeat && (event.key === 'Delete' || event.key === 'Backspace') &&
 			at instanceof Element && at.closest('[data-segment-id],[data-slot="covered-frame-cover"]')) {
 			event.preventDefault();
-			if (!actions.current().writable || lifted() || elsewhere()) return;
+			if (!actions.current().writable || lifted() || refuses('삭제하세요') || elsewhere()) return;
 			const view = focused();
 			if (clears(view, '삭제하지')) removeSlides({ view, actions });
 		}
@@ -214,7 +228,7 @@ export function bindEditorKeys(
 		const cut = event.type === 'cut';
 		if (!accepts(event) || !event.clipboardData || window.getSelection()?.toString() || (cut && !actions.current().writable)) return;
 		const picked = boxes();
-		if (lifted() || (cut && (picked.length ? !!busy() : elsewhere()))) {
+		if (lifted() || (cut && (refuses('잘라내세요') || (!picked.length && elsewhere())))) {
 			event.preventDefault();
 			return;
 		}
@@ -239,7 +253,7 @@ export function bindEditorKeys(
 			return;
 		}
 		if (picked.length) {
-			const issue = cut ? removeBox({ view, actions }, picked[0]) : '';
+			const issue = cut ? removeBoxes({ view, actions }, picked) : '';
 			if (cut) settle(issue || []);
 			if (!issue) clipped(taken);
 			return;
@@ -281,7 +295,7 @@ export function bindEditorKeys(
 			if (!placeSegments(actions, op)) return;
 			arrived = actions.current();
 		}
-		pasted(view.deck, op);
+		pasted(view.deck, op, text);
 		const last = op.ids.at(-1) ?? '';
 		placed.set(after, last).set(end, last);
 	}
@@ -361,7 +375,7 @@ export function bindEditorKeys(
 		if (!clears(view, '붙여넣지')) return;
 		const asked = unknownMedia(text, op.clip.segments, view, unstored);
 		if (asked.hashes.length || waiting) later(asked, () => insert(text, view));
-		else if (placeSegments(actions, op)) pasted(view.deck, op);
+		else if (placeSegments(actions, op)) pasted(view.deck, op, text);
 	}, { signal });
 	return () => events.abort();
 }

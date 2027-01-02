@@ -56,12 +56,12 @@ it('첫 대기와 목표 대기에서 실제 그리는 앞뒤 자리의 시각�
 	const scenes = sceneMetasOf(current);
 	const original = '1'.repeat(64);
 	const base = { scene: 'title', sceneVersion: 1, seed: 1, props: { title: '첫 장' }, beats: [] };
-	const signature = async (last: number, next: number, play: string, poster: string) => {
+	const signature = async (last: number, next: number, play: string, poster: string, language?: 'ko' | 'en' | 'mixed') => {
 		const deck = {
-			v: 1, id: 'jump', title: '제목', theme: 'default', canvas: { w: 1280, h: 720 },
+			v: 1, id: 'jump', title: '제목', theme: 'default', canvas: { w: 1280, h: 720 }, ...(language && { language }),
 			segments: [
 				{ ...base, id: 'start' },
-				{ ...base, id: 'image', scene: 'full-image', sceneVersion: 2, props: { image: 'media:' + original, caption: '', fit: 'fill' } },
+				{ ...base, id: 'image', scene: 'full-image', sceneVersion: 3, props: { image: 'media:' + original, caption: '', fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 } },
 				{ ...base, id: 'prev', beats: [{ at: 1, dur: last }] },
 				{ ...base, id: 'target' },
 				{ ...base, id: 'next', beats: [{ at: 1, dur: next }] }
@@ -86,6 +86,10 @@ it('첫 대기와 목표 대기에서 실제 그리는 앞뒤 자리의 시각�
 	expect.soft(await signature(400, 800, play, poster)).toBe(initial);
 	expect.soft(await signature(400, 400, '4'.repeat(64), poster)).not.toBe(initial);
 	expect.soft(await signature(400, 400, play, '5'.repeat(64))).not.toBe(initial);
+	// 문서의 lang이 같으면 전에 찍은 그림을 그대로 쓴다
+	expect.soft(await signature(400, 400, play, poster, 'ko')).toBe(initial);
+	expect.soft(await signature(400, 400, play, poster, 'mixed')).toBe(initial);
+	expect.soft(await signature(400, 400, play, poster, 'en')).not.toBe(initial);
 });
 
 it('옮기기 전 매체의 파생본 변경도 감지하되 같은 판의 구간이 함께 쓸 때만 파일을 요구한다', async ({ onTestFinished }) => {

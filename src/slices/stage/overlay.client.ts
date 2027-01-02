@@ -51,6 +51,8 @@ export type OverlayOptions = {
 const MARK = 'data-ph-value';
 /** 폭을 준 요소에 함께 다는 표시. 그림의 크기를 틀이 미리 셈하는 장면이 이 표시를 보고 틀을 그림에 맞춘다 */
 const WIDTH = 'data-ph-width';
+/** 준 폭 자체. 자른 그림이 이 폭으로 보일 부분을 셈한다 */
+const WIDTH_VALUE = '--ph-width';
 const SIZE_STEPS = THEME_CONTRACT.filter((name) => name.startsWith('--font-size-'));
 /** 글 안에 있어도 제 크기의 상자를 갖는 요소 */
 const REPLACED = 'img,video,canvas,iframe,object,embed';
@@ -141,6 +143,13 @@ function textsOf(seen: Seen, { place }: Adjustment): readonly Seen[] {
 	if (place instanceof FieldPlace ? !seen.declares : place.text !== null) return [seen, ...inside.filter(hasText)];
 	const texts = inside.filter(hasOwnText);
 	return texts.length > 0 ? texts : [seen];
+}
+
+// 편집기에도 실제로 그 글에 걸린 항목만, 스타일시트가 덮은 차례로 건넨다.
+export function letterItems(worn: readonly Worn[], text: Element): number[] {
+	return worn.filter(({ seen, item }) => seen.some((outer) =>
+		outer.element.contains(text) && textsOf(outer, item).some(({ element }) => element === text)
+	)).map(({ index }) => index);
 }
 
 /** 덮는 차례: 칸 전체, 목록의 항목, 자식 차례. 같으면 파일에 적은 차례다 */
@@ -289,6 +298,8 @@ export function createOverlayLayer(o: OverlayOptions): OverlayLayer {
 			const kind = kinds.get(element);
 			const values = [...look];
 			if (kind?.inline && (look.has('width') || look.has('translate'))) values.push(['display', 'inline-block']);
+			const width = look.get('width');
+			if (width !== undefined) values.push([WIDTH_VALUE, width]);
 			if (kind?.inRow && look.has('width')) values.push(['flex', 'none']);
 			return `[${MARK}="${nameOf(element)}"] { ${values.map(([name, value]) => `${name}: ${value} !important`).join('; ')} }`;
 		}).join('\n');

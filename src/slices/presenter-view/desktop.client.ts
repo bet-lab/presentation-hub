@@ -18,8 +18,8 @@ function audience(link: Link, state: LinkState | null): [string, string] {
 }
 
 /** 폭이 달라져도 미리보기 문서, 편집 중인 노트, 요청 패널은 옮기지 않는다. */
-export function mountDesktop(parts: Parts, deck: PresenterDeck, memory: Memory, load: LoadPicture | undefined) {
-	const { main, layout, steps, prev, next, place, notesBox, nowLabel, nextLabel, timer } = parts;
+export function mountDesktop(parts: Parts, deck: PresenterDeck, memory: Memory, load: LoadPicture | undefined, drawing?: HTMLElement) {
+	const { main, layout, steps, prev, next, place, notesBox, nowLabel, nextLabel, timer, nowHead, zoom } = parts;
 	const doc = main.ownerDocument;
 	// 크기와 노출 영역을 관찰할 수 없으면 항상 원래 자리 띠를 쓴다.
 	const win = doc.defaultView;
@@ -34,14 +34,13 @@ export function mountDesktop(parts: Parts, deck: PresenterDeck, memory: Memory, 
 	const label = notesBox.querySelector('#ph-presenter-notes-label');
 	const body = notesBox.querySelector<HTMLElement>('.ph-presenter-notes-body');
 	const prompt = element(doc, 'div', 'desk-agent');
-	prev.title = '이전 장면';
-	next.title = '다음 장면';
 	const focus = button(doc, 'desk-focus', '');
 	const script = (on: boolean) => {
 		main.toggleAttribute('data-script', on);
 		focus.setAttribute('aria-pressed', String(on));
-		focus.title = on ? '슬라이드 목록과 다음 대사 보기' : '대본 넓히기';
-		focus.setAttribute('aria-label', focus.title);
+		const name = on ? '슬라이드 목록과 다음 대사 보기' : '대본 넓히기';
+		focus.dataset.tip = name;
+		focus.setAttribute('aria-label', name);
 	};
 	const sync = () => {
 		const cue = size?.matches && layout.select.value === 'cue' && layout.work.dataset.split === 'vertical';
@@ -98,6 +97,9 @@ export function mountDesktop(parts: Parts, deck: PresenterDeck, memory: Memory, 
 			timer.after(rig);
 			controls.append(prev, place, reel.beats, next);
 			steps.after(controls);
+			// 넓은 창의 현재 화면에는 머리줄이 없다. 청중 화면을 다루는 단추끼리 둔다
+			steps.append(zoom.button);
+			if (drawing) steps.append(drawing);
 		} else {
 			if (rig.parentElement) {
 				timer.before(layout.label, place);
@@ -106,6 +108,8 @@ export function mountDesktop(parts: Parts, deck: PresenterDeck, memory: Memory, 
 				rig.remove();
 				controls.remove();
 			}
+			nowHead.append(zoom.button);
+			if (drawing) nowHead.append(drawing);
 			timer.after(appearance.label);
 		}
 		commands();

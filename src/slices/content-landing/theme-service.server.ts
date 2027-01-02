@@ -86,9 +86,9 @@ export async function deckFiles(root: string, strict = false) {
 	return files;
 }
 
-/** 고정한 덱에서 id, 제목과 테마만 뽑는다. 발표자 노트 등은 목록으로 넘기지 않는다. */
+/** 고정한 덱에서 id, 제목, 언어와 테마만 뽑는다. 발표자 노트 등은 목록으로 넘기지 않는다. */
 export function deckThemes(files: readonly LibraryFile[], ports: ThemePorts) {
-	const decks: { id: string; theme: string; title: string }[] = [];
+	const decks: { id: string; theme: string; title: string; language?: 'ko' | 'en' | 'mixed' }[] = [];
 	for (const { path, bytes } of files) {
 		const id = /^decks\/([a-z0-9]+(?:-[a-z0-9]+)*)\/deck\.json$/.exec(path)?.[1];
 		const text = decode(bytes);
@@ -96,7 +96,11 @@ export function deckThemes(files: readonly LibraryFile[], ports: ThemePorts) {
 		const raw: unknown = JSON.parse(text);
 		if (raw && typeof raw === 'object' && 'v' in raw && raw.v === 1 && 'id' in raw && raw.id === id &&
 			'theme' in raw && typeof raw.theme === 'string' && ports.path(raw.theme)) {
-			decks.push({ id, theme: raw.theme, title: 'title' in raw && typeof raw.title === 'string' ? raw.title : '' });
+			const language = 'language' in raw ? raw.language : undefined;
+			decks.push({
+				id, theme: raw.theme, title: 'title' in raw && typeof raw.title === 'string' ? raw.title : '',
+				...((language === 'ko' || language === 'en' || language === 'mixed') && { language })
+			});
 		}
 	}
 	return decks.sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);

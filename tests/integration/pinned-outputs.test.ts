@@ -61,7 +61,8 @@ const check = (id: string, over: Partial<DeckCheckPorts> = {}) => printed(() =>
 	deckCheckMain([id, '--json', '--content', repo.root], {}, HUB, MODULE, {
 		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openPrintDeck, checkMedia, expandDeck, segmentTitle,
 		drawStops: async ({ documents }) =>
-			documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, findings: [], missing: [] }))),
+			documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] }))),
+		themeWarning: () => '',
 		...over
 	}));
 
@@ -103,7 +104,7 @@ describe('묶은 장면을 쓰는 덱', { timeout: 120_000 }, () => {
 		const ran = await check('talk', {
 			drawStops: async ({ documents }) => documents.flatMap(({ document, indices }) => {
 				scenes.push(Object.keys(boot(document).scenes));
-				return indices.map((at) => ({ at, ok: true, findings: [], missing: [] }));
+				return indices.map((at) => ({ at, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] }));
 			})
 		});
 		expect(ran.code, ran.out + ran.err).toBe(0);
@@ -169,4 +170,21 @@ describe('묶은 장면을 쓰는 덱', { timeout: 120_000 }, () => {
 		if (listed.state !== 'scenes') throw new Error(JSON.stringify(listed));
 		expect(listed.scenes.map(({ id }) => id)).toEqual(expect.arrayContaining(['edited', `edited@${first}`, `other@${first}`]));
 	});
+});
+
+it.each([0, 2])('짓지 못한 묶은 장면은 파일의 segments[%i]에 한 번만 알린다', { timeout: 120_000 }, async (index) => {
+	const segments = ['hidden', 'middle', 'last'].map((id, i) => segment(id, {
+		scene: i === index ? 'edited@' + 'a'.repeat(40) : 'edited', ...(i === 0 && { skip: true })
+	}));
+	await repo.put({ 'decks/skipped/deck.json': deckJson({ id: 'skipped', title: '제외', segments }) });
+	try {
+		const ran = await check('skipped');
+		expect(ran.code, ran.out + ran.err).toBe(index === 0 ? 0 : 1);
+		expect(JSON.parse(ran.out).issues).toMatchObject([{
+			level: index === 0 ? 'warning' : 'error', rule: 'pinned-scene',
+			segment: { number: index + 1, id: segments[index].id }
+		}]);
+	} finally {
+		await repo.put({ 'decks/skipped': null });
+	}
 });

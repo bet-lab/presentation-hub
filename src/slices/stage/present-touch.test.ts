@@ -39,7 +39,7 @@ describe('손가락으로 누르기', () => {
 	it('가운데는 단추만 보이고 넘기지 않는다. 한 번 더 누르면 단추를 숨긴다', async () => {
 		const h = await present();
 		await tap(300);
-		expect(shown(h)).toBe(2);
+		expect(shown(h)).toBe(5);
 		await tap(210);
 		expect(shown(h)).toBe(0);
 		expect(turns(h)).toEqual([]);
@@ -91,5 +91,32 @@ describe('손가락으로 누르기', () => {
 		await tap(300, 200);
 		expect(turns(h)).toEqual(['next']);
 		expect(shown(h)).toBe(0);
+	});
+});
+
+describe('손가락으로 확대한 그림을 옮기기', () => {
+	it('확대한 동안의 쓸기는 넘기지 않고 자리만 옮긴다. 누름은 확대하지 않았을 때와 같다', async () => {
+		const h = await present();
+		h.linkSource.onCommand({ action: 'zoom', at: 0, zoom: { x: 320, y: 200, w: 640, h: 400 } });
+		const at = (type: string, x: number): boolean => document.body.dispatchEvent(new PointerEvent(type, {
+			bubbles: true, cancelable: true, pointerId: 7, isPrimary: true, button: 0, pointerType: 'touch', clientX: x, clientY: 300
+		}));
+		const touch = (type: string, x: number): void => {
+			const point = { identifier: 1, clientX: x, clientY: 300 };
+			document.body.dispatchEvent(Object.assign(new Event(type, { bubbles: true, cancelable: true }), {
+				touches: type === 'touchend' ? [] : [point], changedTouches: [point]
+			}));
+		};
+		at('pointerdown', 400);
+		touch('touchstart', 400);
+		at('pointermove', 300);
+		at('pointerup', 300);
+		touch('touchend', 300);
+		expect(turns(h)).toEqual([]);
+		expect(h.linkSource.state().zoom).toEqual({ x: 370, y: 200, w: 640, h: 400 });
+		at('pointerdown', 500);
+		await tap(500);
+		expect(turns(h)).toEqual(['next']);
+		expect(h.linkSource.state().zoom).toBeUndefined();
 	});
 });

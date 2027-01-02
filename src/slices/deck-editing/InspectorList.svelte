@@ -43,6 +43,7 @@
 	const boxes = $derived(view.segment?.scene === 'free-layout' && name === 'boxes');
 	const shared = $derived(boxes && context.picked?.segment === view.segment?.id ? context.picked?.index : undefined);
 	const index = $derived(Math.min(shared ?? selected, items.length - 1));
+	const together = $derived(shared === undefined ? 0 : (context.picked?.others?.length ?? 0) + 1);
 	// 고른 상자가 되돌리기로 없어져 무대도 놓았으면 그 번호의 다른 상자를 열어 두지 않고 바로 아래 상자로 돌아간다.
 	let opened = untrack(() => shared);
 	$effect.pre(() => {
@@ -63,6 +64,7 @@
 	let drag = $state<{ to: number; revision: number } | null>(null);
 	/** 새 항목에 넣을 매체를 고르는 중이다. 고르기 전에는 덱에 아무것도 더하지 않는다. */
 	let adding = $state<MediaKind | null>(null);
+	let adder = $state<ReturnType<typeof InspectorMedia>>();
 	let root = $state<HTMLElement>();
 	/** 메뉴에서 고른 상자의 종류. 고르지 않고 닫았으면 null이다. */
 	let landing: NewBox['kind'] | null = null;
@@ -162,6 +164,7 @@
 	}
 	function add() {
 		if (adding) {
+			adder?.cancel();
 			adding = null;
 			void tick().then(() => focus('[data-add-item]'));
 		} else if (field.kind === 'media') adding = mediaKind(label, name);
@@ -301,6 +304,7 @@
 			<p class="font-medium">{label} 목록이 비어 있습니다.</p>
 			{#if description}<Field.Description {id}>{description}</Field.Description>{/if}
 		{/if}
+		{#if together > 1}<p class="text-2xs text-muted-foreground">무대에서 {together}개를 골랐습니다. 아래 단추와 칸은 위에 적힌 상자 하나만 고칩니다.</p>{/if}
 		<!-- 좁아서 한 줄에 못 들면 차례를 바꾸는 단추와 상자를 다루는 단추로 나뉜다 -->
 		<div class="flex flex-wrap gap-1">
 			<div class="flex gap-1">
@@ -338,7 +342,7 @@
 			</div>
 		</div>
 		{#if adding}
-			<InspectorMedia {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />
+			<InspectorMedia bind:this={adder} {context} label={(boxes ? optionName(adding) : label) + ' 추가'} description={field.description} kind={adding} value="" change={received} />
 		{/if}
 		{#if index >= 0}
 			{#key slot}

@@ -683,6 +683,8 @@ test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자
 	const spot = await at(canvas, 5 / 8, 0.8);
 	const size = () => page.evaluate(() => document.querySelectorAll('*').length);
 
+	// 확대와 필기는 허브가 옮겨 적은 이름만 보고 손을 뗀다
+	const annotating = () => page.evaluate(() => document.documentElement.hasAttribute('data-ph-annotating'));
 	const before = await size();
 	await page.mouse.move(...spot);
 	expect((await under(page, spot)).tag).toBe('canvas');
@@ -690,6 +692,7 @@ test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자
 	await canvas.evaluate((element: HTMLCanvasElement) => { Object.assign(element.style, { position: 'relative', zIndex: '9' }); });
 	await tool(page, 'select');
 	await stands(page, spot, 'bar', '3');
+	expect(await annotating()).toBe(true);
 	expect(JSON.parse((await under(page, spot)).note ?? '')).toMatchObject({
 		name: 'bar', id: '3', data: { label: '오후', value: '8' }, from: '/values/2', segment: 'bars', scene: 'named-bars',
 		code: { file: 'scenes/named-bars/Scene.svelte' }
@@ -697,6 +700,7 @@ test('발표 화면은 주석 도구가 켜져 있는 동안에만 물체의 자
 	await tool(page, null);
 	await expect.poll(async () => (await under(page, spot)).tag).toBe('canvas');
 	await expect.poll(size).toBe(before);
+	expect(await annotating()).toBe(false);
 
 	// 앞으로 가서 닿은 그림은 도구를 켜 둔 동안 CSS 움직임까지 멈춘다
 	const flowing = () => page.locator('.ph-stage:not([inert]) circle').evaluateAll((circles) =>

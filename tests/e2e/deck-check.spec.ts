@@ -77,7 +77,7 @@ const PLACED = {
 	id: 'placed', version: 1, name: '네모 하나', kind: 'slide', continuable: true,
 	props: {
 		title: text({ label: '제목' }), subtitle: text({ label: '부제' }), heading: boolean({ label: '제목 요소' }), ruled: boolean({ label: '머리말과 밑줄' }),
-		framed: boolean({ label: '공용 틀' }), free: boolean({ label: '일부러 치우치게 둠' }),
+		framed: boolean({ label: '공용 틀' }), free: boolean({ label: '일부러 치우치게 둠' }), overlap: boolean({ label: '일부러 겹침' }),
 		top: number({ label: '위' }), height: number({ label: '높이' }), shift: number({ label: '옮긴 거리' }), late: number({ label: '끝에서 늘어나는 높이' })
 	}
 });\n`,
@@ -87,11 +87,12 @@ const PLACED = {
 
 	let { canvas, props, progress }: SceneInput = $props();
 	const height = $derived(Number(props.height) + (progress === 1 ? Number(props.late) : 0));
+	const top = $derived(props.framed ? props.shift : Number(props.top) + (progress === 0.5 ? Number(props.shift) : 0));
 </script>
 
 <section
 	style={props.framed ? centeredBody(canvas) : undefined} style:position="relative"
-	style:width="{canvas.width}px" style:height="{canvas.height}px" data-off-center={props.free}
+	style:width="{canvas.width}px" style:height="{canvas.height}px" data-off-center={props.free} data-subtitle-overlap={props.overlap}
 >
 	<header class:loose={!props.framed}>
 		{#if props.ruled}<h2>머리말</h2>{/if}
@@ -99,18 +100,19 @@ const PLACED = {
 		{#if props.subtitle}<p>{props.subtitle}</p>{/if}
 		{#if props.ruled}<div class="rule"></div>{/if}
 	</header>
-	<div class="box" class:loose={!props.framed} style:top="{props.framed ? props.shift : props.top}px" style:height="{height}px"></div>
+	<div class="box" class:loose={!props.framed} style:top="{top}px" style:height="{height}px"></div>
 </section>
 
 <style>
 	section { background: var(--color-slide-bg); }
 	.loose { position: absolute; left: 80px; top: 56px; }
-	.title { margin: 0; font-size: 40px; line-height: 1.2; }
+	.title { margin: 0; white-space: pre-line; font-size: 40px; line-height: 1.2; }
 	h2 { margin: 0 0 12px; font-size: 20px; line-height: 1.2; }
 	p { margin: 8px 0 0; font-size: 24px; line-height: 1.4; }
 	.rule { margin-top: 12px; width: 600px; height: 2px; background: var(--color-accent); }
 	.box { position: relative; width: 600px; background: var(--color-accent); }
 	.box.loose { position: absolute; }
+	section[data-off-center="true"] .box { transform: perspective(900px) rotateY(12deg); transform-origin: top left; }
 </style>
 `
 };
@@ -208,9 +210,119 @@ const LETTERS = {
 `
 };
 
+/** 제목과 부제의 정렬, 소수점 좌표, 옆 단과 제목 장식을 함께 검사한다. */
+const SPACING = {
+	...LETTERS,
+	'scene.ts': LETTERS['scene.ts'].replace("id: 'letters'", "id: 'spacing-case'").replace('글자 크기', '부제 간격'),
+	'Scene.svelte': `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+	let { props, progress }: SceneInput = $props();
+	const show = $derived(String(props.show));
+</script>
+
+<section class={show} data-off-center={show !== 'band'}>
+	<div class="heading">
+		<h1>제목</h1>
+		{#if show === 'legend'}
+			<h2>범례</h2>
+		{:else if show === 'axis'}
+			<p class="unit">단위</p><span class="tick">10</span>
+		{:else if show === 'diagonal'}
+			<div class="corner"><p>부제 한 줄</p></div>
+		{:else}
+			<p>부제 한 줄</p>
+		{/if}
+		{#if show !== 'appear' || progress > 0}
+			<div class="figure" style:margin-top={(Number(show) || 80) + 'px'}></div>
+		{/if}
+	</div>
+	{#if show === 'side'}<aside>옆 단의 글</aside>{/if}
+	{#if show === 'stripe' || show === 'band' || show === 'rule'}<div class="decoration"></div>{/if}
+</section>
+
+<style>
+	section { position: relative; width: 100%; height: 100%; }
+	.heading { position: absolute; top: 56px; left: 80px; width: 900px; z-index: 1; }
+	h1 { margin: 0; font-size: 40px; line-height: 1.2; }
+	p, h2 { margin: 8.3px 0 0; font-size: 24px; line-height: normal; }
+	.figure { height: 240px; background: #c44; }
+	aside { position: absolute; right: 0; top: 0; width: 260px; height: 450px; background: #444; }
+	.decoration { position: absolute; top: 0; left: 0; background: #aac; }
+	.stripe .decoration { width: 8px; height: 100%; }
+	.band .decoration { width: 100%; height: 152px; }
+	.rule .decoration { top: 152px; width: 100%; height: 2px; }
+	.gradient { background: linear-gradient(90deg, white, #ccd); }
+	.corner { position: relative; width: max-content; }
+	.corner::after { content: ''; position: absolute; left: calc(100% + 12px); top: calc(100% + 9px); width: 40px; height: 60px; background: #444; }
+	.small p { font-size: 16px; }
+	.offset p { margin-left: 8px; }
+	.distant p { margin-top: 24px; }
+	.right .heading { left: auto; right: 80px; text-align: right; }
+	.low .heading { top: 170px; }
+	.center .heading { left: 190px; top: 290px; text-align: center; }
+</style>
+`
+};
+
+/** 부제에 닿은 그림과, 그림을 가리도록 부제를 나중에 그린 경우. */
+const TOUCHING = {
+	...SPACING,
+	'scene.ts': SPACING['scene.ts'].replace("id: 'spacing-case'", "id: 'touching'"),
+	'Scene.svelte': `<script lang="ts">
+	import type { SceneInput } from '@presentation-hub/scene-kit';
+	let { props }: SceneInput = $props();
+	const show = $derived(String(props.show));
+</script>
+
+<section data-off-center>
+	{#if show.startsWith('frame')}
+		<div style="--centered-body: 1; position: absolute; inset: 56px 80px 60px">
+			<header>
+				<h1>제목</h1><p style:margin-top="8px">부제 한 줄</p>
+				{#if show === 'frame-rule'}<div class="rule"></div>{/if}
+			</header>
+			<div class="box" style:margin-top={show === 'frame-negative' ? '-6px' : '0px'}></div>
+		</div>
+	{:else}
+		<h1 class="placed">제목</h1>
+		{#if show === 'bars'}
+			<svg width="600" height="300" style="position:absolute; left:90px; top:138px">
+				{#each [0, 50, 100] as x (x)}<rect {x} width="30" height="300" fill="#c44" />{/each}
+			</svg>
+		{:else if show === 'grid'}
+			{#each [149, 229, 309, 389] as y (y)}<div class="placed rule" style:top={y+'px'}></div>{/each}
+		{:else if show === 'wide'}
+			<div class="placed box" style="left:0; top:135px; width:100%"></div>
+		{:else if show === 'paragraphs'}
+			<div class="placed box" style="left:300px; top:146px"></div>
+		{:else}
+			<div class="placed box" style:top={(Number(show) || 147)+'px'}></div>
+		{/if}
+		{#if show === 'paragraphs'}
+			<p class="placed">그림의 왼쪽 끝보다 길게 이어지는 부제의 첫 문단</p>
+			<p class="placed" style:top="146px">둘째</p>
+		{:else}
+			<svelte:element this={show === 'h2' || show === 'h3' ? show : 'p'} class="placed sub">부제 한 줄</svelte:element>
+		{/if}
+	{/if}
+</section>
+
+<style>
+	section { position: relative; width: 1280px; height: 720px; }
+	.placed { position: absolute; left: 80px; top: 112px; }
+	h1 { margin: 0; font-size: 40px; line-height: 1.2; }
+	h1.placed { top: 56px; }
+	p, .sub { margin: 0; font-size: 24px; line-height: 1.4; }
+	.box { width: 800px; height: 300px; background: #c44; }
+	.rule { width: 1000px; height: 2px; background: #888; }
+	header .rule { margin-top: 8px; }
+</style>
+`
+};
+
 const text = (value: string, over: object = {}) =>
 	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
-const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: 1, seed: 1, props, beats: [], ...over });
+const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: scene === 'free-layout' ? 2 : 1, seed: 1, props, beats: [], ...over });
 const title = (id: string, over: object = {}) => segment(id, 'title', { title: id }, over);
 const put = (root: string, id: string, segments: unknown[]) =>
 	putDeck(root, id, JSON.stringify({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments }));
@@ -224,7 +336,7 @@ const places = (report: DeckCheckJson) => report.issues.map(({ level, rule, segm
 test.beforeAll(async ({ browserName }, info) => {
 	test.skip(info.project.name !== 'chrome', `덱 검사는 Chrome으로 그린다(${browserName} 프로젝트에서는 돌리지 않는다)`);
 	content = await copyExampleContent();
-	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE], ['placed', PLACED], ['labelled', LABELLED], ['letters', LETTERS]] as const) {
+	for (const [id, files] of [['stuck-half', STUCK], ['stuck-start', STUCK_START], ['waits-outside', WAITS], ['bad-migrate', BAD_MIGRATE], ['placed', PLACED], ['spacing-case', SPACING], ['touching', TOUCHING], ['labelled', LABELLED], ['letters', LETTERS]] as const) {
 		const scene = join(content.root, 'scenes', id);
 		await mkdir(scene, { recursive: true });
 		for (const [name, source] of Object.entries(files)) await writeFile(join(scene, name), source);
@@ -263,14 +375,14 @@ test('넘친 글과 걸지 못한 값을 맞는 구간, 멈춤점과 칸에 적�
 
 /** 제목 아래의 네모. 기본값은 위로 크게 쏠린 자리다 */
 const placed = (id: string, props: object = {}, over: object = {}) => segment(id, 'placed', {
-	title: `제목 ${id}`, subtitle: '', heading: true, ruled: false, framed: false, free: false, top: 150, height: 200, shift: 0, late: 0, ...props
+	title: `제목 ${id}`, subtitle: '', heading: true, ruled: false, framed: false, free: false, overlap: false, top: 150, height: 200, shift: 0, late: 0, ...props
 }, over);
 /** 부제 바로 아래에서 시작하는 이름표. 부제로 읽으면 본문 자리가 줄어 쏠림을 놓친다 */
 const LABELLED = {
 	...PLACED,
 	'scene.ts': PLACED['scene.ts'].replace("id: 'placed'", "id: 'labelled'").replace('네모 하나', '이름표가 붙은 네모'),
 	'Scene.svelte': PLACED['Scene.svelte'].replace('<div class="box"', '<span class="loose label">왼쪽을 맞춘 이름표</span>\n\t<div class="box"')
-		.replace('.box {', '.label { top: 162px; font-size: 20px; line-height: 1.2; }\n\t.box {')
+		.replace('.box {', '.label { top: 151px; font-size: 20px; line-height: 1.2; }\n\t.box {')
 };
 const balance = (report: DeckCheckJson) => report.issues.filter(({ rule }) => rule === 'body-off-center');
 
@@ -299,6 +411,7 @@ test('다 든 화면에서 그림이 쏠린 장은 경고하고 종료 코드는
 		['warning', 'body-off-center', 3, 0, null],
 		['warning', 'body-off-center', 5, 2, null],
 		['warning', 'body-off-center', 6, 0, null],
+		['warning', 'subtitle-gap', 7, 0, null],
 		['warning', 'body-off-center', 7, 0, null]
 	]);
 	expect(report.issues[0]?.message).toMatch(/위로 \d+px 쏠렸습니다\. 의도한 배치면 그대로 두세요\./);
@@ -306,6 +419,113 @@ test('다 든 화면에서 그림이 쏠린 장은 경고하고 종료 코드는
 	expect(report.issues[2]?.message).toBe(report.issues[0]?.message);
 	expect(report.issues[4]?.message).toBe(report.issues[0]?.message);
 	expect(code).toBe(0);
+});
+
+test('부제와 그림 사이가 좁은 중간 멈춤도 재고 일부러 겹친 장과 그림 없는 장을 가른다', async () => {
+	const props = { free: true, subtitle: '부제', top: 200 };
+	const steps = { beats: [{ at: 0.5 }, { at: 1 }] };
+	await put(content!.root, 'gaps', [
+		placed('middle', { ...props, shift: -55 }, steps),
+		placed('overlap', { ...props, top: 145, overlap: true }),
+		placed('missing', { ...props, height: 0 }),
+		placed('plain', { ...props, subtitle: '' }),
+		placed('filled', { ...props, top: 145, height: 550, free: false }),
+		placed('twice', { ...props, top: 154, shift: -7 }, steps),
+		placed('two-lines', { ...props, title: '첫 줄\n둘째 줄', top: 193 })
+	]);
+	const { code, report } = await check('gaps');
+	expect(code).toBe(0);
+	expect(report.clearance).toHaveLength(report.stops);
+	expect(report.clearance.slice(0, 7)).toMatchObject([
+		{ status: 'pass' }, { status: 'warning', minimum: 16 }, { status: 'pass' },
+		{ status: 'not-applicable', reason: 'intentional-overlap' }, { status: 'not-applicable', reason: 'no-figure' },
+		{ status: 'not-applicable', reason: 'no-subtitle' }, { status: 'warning' }
+	]);
+	expect(places(report).filter(([, rule]) => String(rule).startsWith('subtitle-gap'))).toEqual([
+		['warning', 'subtitle-gap', 1, 1, null],
+		['warning', 'subtitle-gap', 5, 0, null],
+		['warning', 'subtitle-gap', 6, 1, null],
+		['warning', 'subtitle-gap', 7, 0, null]
+	]);
+	expect(report.issues.find(({ segment: at }) => at?.number === 6)?.message).toContain('3곳');
+});
+
+test('부제 아래만 재고 제목 장식과 범례를 구별하며 부제 후보를 구별한다', async () => {
+	const cases = ['side', 'stripe', 'gradient', 'band', 'rule', '15', '16', '17', 'legend', 'small', 'offset', 'distant', 'right', 'low', 'center'];
+	await put(content!.root, 'clearance', [
+		...cases.map((show) => segment('case-' + show, 'spacing-case', { show })),
+		segment('appear', 'spacing-case', { show: 'appear' }, { beats: [{ at: 1 }] }),
+		placed('framed-rule', { framed: true, ruled: true, subtitle: '부제' }),
+		segment('free', 'free-layout', { boxes: [
+			text('제목', { y: 56, height: 56 }), text('부제 한 줄', { y: 116, height: 36 }),
+			text('이름표', { y: 150, height: 30 })
+		] }, { adjust: [40, 24, 18].map((size, i) => ({ at: '/boxes/' + i, size })) }),
+		segment('diagonal', 'spacing-case', { show: 'diagonal' }),
+		segment('section', 'section', { index: '1', title: '제목', subtitle: '부제' }),
+		segment('axis', 'spacing-case', { show: 'axis' })
+	]);
+	const { code, report } = await check('clearance');
+	expect(code, JSON.stringify(report.issues)).toBe(0);
+	expect(report.clearance).toMatchObject([
+		...Array(5).fill({ status: 'pass', gap: 80 }),
+		{ status: 'warning', gap: 15 }, { status: 'pass', gap: 16 }, { status: 'pass', gap: 17 },
+		{ status: 'not-applicable', reason: 'no-subtitle' },
+		...Array(6).fill({ status: 'unmeasured', reason: 'uncertain-subtitle' }),
+		{ status: 'not-applicable', reason: 'no-figure' }, { status: 'pass', gap: 80 },
+		{ status: 'pass' }, { status: 'warning' }, { status: 'warning', gap: 9 },
+		{ status: 'unmeasured', reason: 'uncertain-subtitle' }, { status: 'not-applicable', reason: 'no-subtitle' }
+	]);
+	const warnings = report.issues.filter(({ rule }) => rule.startsWith('subtitle-gap'));
+	expect(warnings.map(({ segment: at }) => at?.number)).toEqual([6, 18, 19]);
+	expect(warnings[0]?.message).toContain('data-subtitle-overlap');
+	expect(warnings[1]?.message).not.toContain('data-subtitle-overlap');
+	expect(warnings[1]?.message).toContain('편집기');
+});
+
+test('부제에 겹친 단색 그림, 공용 틀에 붙은 그림과 반복되는 첫 격자선을 놓치지 않는다', async () => {
+	const cases = ['142', '130', 'bars', 'wide', 'frame', 'frame-negative', 'frame-rule', 'paragraphs', 'grid', 'h2', 'h3'];
+	await put(content!.root, 'touching', cases.map((show) => segment('case-' + show, 'touching', { show })));
+	const { code, report } = await check('touching');
+	expect(code, JSON.stringify(report.issues)).toBe(0);
+	expect(report.clearance).toMatchObject([
+		...Array(8).fill({ status: 'warning', gap: 0 }),
+		{ status: 'warning', gap: 6 },
+		...Array(2).fill({ status: 'unmeasured', reason: 'uncertain-subtitle' })
+	]);
+	expect(report.issues.filter(({ rule }) => rule.startsWith('subtitle-gap'))).toHaveLength(9);
+});
+
+test('테마가 최솟값을 0으로 두면 간격 검사를 끈다', async () => {
+	const dir = join(content!.root, 'themes', 'disabled');
+	await mkdir(dir, { recursive: true });
+	await writeFile(join(dir, 'theme.css'), themeCss('disabled', `${themeRoot('disabled')} { --layout-title-clearance: 0px; }`));
+	await putDeck(content!.root, 'disabled', JSON.stringify({
+		v: 1, id: 'disabled', title: '간격', canvas: { w: 1280, h: 720 }, theme: 'disabled',
+		segments: [placed('close', { subtitle: '부제', top: 145 }), segment('low', 'spacing-case', { show: 'low' })]
+	}));
+	const { report } = await check('disabled');
+	expect(report.clearance).toMatchObject(Array(2).fill({ status: 'not-applicable', reason: 'disabled' }));
+	expect(report.issues.some(({ rule }) => rule.startsWith('subtitle-gap'))).toBe(false);
+});
+
+test('두 캔버스에서 배치 간격과 별개인 테마 최솟값을 적용한다', async () => {
+	const theme = join(content!.root, 'themes', 'spacing');
+	await mkdir(theme, { recursive: true });
+	await writeFile(join(theme, 'theme.css'), themeCss('spacing', `${themeRoot('spacing')} {
+		--layout-title-clearance: calc(20px + 4px);
+		--color-accent: #cc4444;
+	}`));
+	for (const h of [720, 800]) {
+		const id = `spacing-${h}`;
+		await putDeck(content!.root, id, JSON.stringify({
+			v: 1, id, title: id, canvas: { w: 1280, h }, theme: 'spacing',
+			segments: [placed('first', { subtitle: '부제', top: 163, free: true })]
+		}));
+		const { code, report } = await check(id);
+		expect(code).toBe(0);
+		expect(report.clearance).toMatchObject([{ status: 'warning', minimum: 24 }]);
+		expect(report.issues.find(({ rule }) => rule === 'subtitle-gap')?.message).toContain('24px');
+	}
 });
 
 test('틀을 벗어난 장은 경고하지 않는다', async () => {
@@ -417,6 +637,9 @@ test('장면이 그래프 글자라고 밝힌 글만 강약을 보고, 도식의
 		letters('plot-loud', { beats: [{ at: 1 }] }), letters('plot-quiet'), letters('picture')
 	]);
 	const { code, report } = await check('plots');
+	expect(report.clearance.slice(0, 2)).toMatchObject([
+		{ status: 'not-applicable', reason: 'no-subtitle' }, { status: 'not-applicable', reason: 'no-subtitle' }
+	]);
 	expect(places(report), JSON.stringify(report.issues)).toEqual([
 		['warning', 'plot-text-bold', 1, 0, null],
 		['warning', 'plot-legend-over-axis', 1, 0, null],
@@ -457,6 +680,7 @@ test('준비하지 못한 멈춤점만 오류로 적고 그 뒤와 이웃 구간
 		['warning', 'overflow', 3, 0, '/props/boxes/0/text']
 	]);
 	expect(report).toMatchObject({ stops: 5, drawn: 4 });
+	expect(report.clearance[2]).toEqual({ segment: 2, stop: 1, status: 'unmeasured' });
 	expect(code).toBe(1);
 });
 

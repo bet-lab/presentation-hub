@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { checkMedia } from '../../src/apps/cli/check-media.ts';
-import { openCheckedDeck } from '../../src/apps/cli/print-deck.ts';
+import { checkedThemeWarning, openCheckedDeck } from '../../src/apps/cli/print-deck.ts';
 import { segmentTitle } from '../../src/slices/deck-editing/index.server.ts';
 import { scanScenes } from '../../src/slices/scene-catalog/index.server.ts';
 import { deckCheckMain, type DrawDeckStops } from '../../src/slices/stage-build/index.server.ts';
@@ -21,7 +21,7 @@ const MISSING = `media:${'0'.repeat(64)}`;
 type Request = Parameters<DrawDeckStops>[0];
 const noDraw: DrawDeckStops = async () => { throw new Error('그리지 않는다'); };
 const clean: DrawDeckStops = async ({ documents }) =>
-	documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, findings: [], missing: [] })));
+	documents.flatMap(({ indices }) => indices.map((at) => ({ at, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] })));
 
 let root = '';
 let cleanup = async (): Promise<void> => {};
@@ -38,7 +38,8 @@ async function run(args: string[], draw: DrawDeckStops = noDraw): Promise<{ code
 	vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => { seen.out += String(chunk); return true; });
 	vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => { seen.err += String(chunk); return true; });
 	const code = await deckCheckMain([...args, '--content', root], {}, HUB, MODULE, {
-		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openCheckedDeck, checkMedia, expandDeck, segmentTitle, drawStops: draw
+		listScenes: scanScenes, themeContract: HUB_THEME_CONTRACT, openDeck: openCheckedDeck, checkMedia, expandDeck, segmentTitle, drawStops: draw,
+		themeWarning: checkedThemeWarning
 	});
 	return { code, ...seen };
 }
@@ -85,12 +86,28 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		const scene = await run(['scene', '--no-draw', '--json']);
 		expect(scene.code).toBe(1);
 		expect(JSON.parse(scene.out)).toMatchObject({
-			deck: 'scene', segments: 2, stops: 2, drawn: 0,
+			deck: 'scene', segments: 2, stops: 2, drawn: 0, clearance: [],
 			issues: [{
 				level: 'error', rule: 'unknown-scene', path: '/scene', stop: null,
 				segment: { number: 2, id: 'two', title: '제목 two', scene: 'absent' }
 			}]
 		});
+	});
+
+	it('덱의 언어를 테마가 다 지원하지 않으면 경고만 적고 0으로 끝난다', async () => {
+		const file = join(root, 'themes/night-field/theme.json');
+		const text = await readFile(file, 'utf8');
+		await writeFile(file, JSON.stringify({ ...JSON.parse(text), languages: ['ko'] }));
+		try {
+			await put('english', [title('one')], { theme: 'night-field', language: 'en' });
+			const ran = await run(['english', '--no-draw', '--json']);
+			expect(ran.code).toBe(0);
+			expect(JSON.parse(ran.out).issues).toMatchObject([{ level: 'warning', rule: 'theme-language', path: '/theme', segment: null }]);
+			await put('unset', [title('one')], { theme: 'night-field' });
+			expect(JSON.parse((await run(['unset', '--no-draw', '--json'])).out).issues).toEqual([]);
+		} finally {
+			await writeFile(file, text);
+		}
 	});
 
 	it('구간이 없는 덱은 발표할 수 없으니 오류로 적고 1로 끝난다', async () => {
@@ -188,7 +205,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 	it('준비하지 못한 멈춤점과 그 때문에 그리지 못한 멈춤점을 저마다 오류로 적는다', async () => {
 		await put('stuck', [title('one'), title('two', { beats: [{ at: 0.5 }, { at: 1 }] }), title('three'), title('four')]);
 		const ran = await run(['stuck'], async () => [
-			{ at: 0, ok: true, findings: [], missing: [] },
+			{ at: 0, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [] },
 			{ at: 1, ok: false, message: 'ready-timeout 1' }
 		]);
 		expect(ran.code).toBe(1);
@@ -202,7 +219,7 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 	});
 
 	it('이 기기에 없는 매체와 없는 테마는 칸과 함께 오류로 적고, 그릴 수 없는 구간을 그리지 않는다', async () => {
-		await put('media', [title('one'), { ...title('two'), scene: 'full-image', sceneVersion: 2, props: { image: MISSING, caption: '그림', fit: 'fill' } }]);
+		await put('media', [title('one'), { ...title('two'), scene: 'full-image', sceneVersion: 3, props: { image: MISSING, caption: '그림', fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 } }]);
 		const asked: Request[] = [];
 		const media = await run(['media'], async (o) => { asked.push(o); return clean(o); });
 		expect(media.code).toBe(1);
@@ -247,9 +264,9 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 		const deckFont = { segment: null, item: null, font: 'gothic' };
 		const lost = (item: number) => ({ segment: 1, item, font: null });
 		const ran = await run(['warned'], async () => [
-			{ at: 0, ok: true, findings: [], missing: [deckFont] },
-			{ at: 1, ok: true, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1)'], missing: [deckFont, lost(0), lost(1)] },
-			{ at: 2, ok: true, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 2)'], missing: [deckFont, lost(1)] }
+			{ at: 0, ok: true, clearance: { reason: 'no-subtitle' }, findings: [], missing: [deckFont] },
+			{ at: 1, ok: true, clearance: { reason: 'no-subtitle' }, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 1)'], missing: [deckFont, lost(0), lost(1)] },
+			{ at: 2, ok: true, clearance: { reason: 'no-subtitle' }, findings: ['h1 「제목 two」 가 캔버스(1280×720) 밖으로 나간다(왼쪽 2)'], missing: [deckFont, lost(1)] }
 		]);
 		expect(ran.code, ran.out + ran.err).toBe(0);
 		expect(ran.out.split('\n')).toEqual([
@@ -261,4 +278,14 @@ describe('덱 검사 명령의 본체', { timeout: 120_000 }, () => {
 			'오류 0개 · 경고 4개', ''
 		]);
 	});
+});
+
+it('제외 뒤의 진단은 파일 번호를 쓰고 제외한 장수를 적는다', { timeout: 120_000 }, async () => {
+	await put('numbered', [title('first', { skip: true }), title('middle'), title('last', { scene: 'missing' })]);
+	const ran = await run(['numbered', '--no-draw']);
+	expect(ran.out).toMatch(/구간 3개 · 제외 1개 · 정지 자리 2개.*\n오류 · 3번 「제목 last」/);
+	await put('none', [title('first', { skip: true })]);
+	const none = await run(['none', '--no-draw']);
+	expect(none.code).toBe(1);
+	expect(none.out).toContain('모든 슬라이드가 제외');
 });

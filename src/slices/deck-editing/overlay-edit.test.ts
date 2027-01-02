@@ -141,6 +141,8 @@ describe('목록의 항목을 따라가기', () => {
 		['뒤에 끼우면 그대로', ['A', 'B', 'X', 'C'], { at: points, insert: 2 }, '/points/1'],
 		['앞을 지우면 앞으로', ['B', 'C'], { at: points, remove: 0 }, '/points/0'],
 		['그 항목을 지우면 없어짐', ['A', 'C'], { at: points, remove: 1 }, null],
+		['앞뒤를 함께 지우면 앞으로', ['B'], { at: points, remove: [0, 2] }, '/points/0'],
+		['그 항목까지 여럿을 지우면 없어짐', ['C'], { at: points, remove: [0, 1] }, null],
 		['앞으로 옮기면 앞으로', ['B', 'A', 'C'], { at: points, move: [1, 0] }, '/points/0'],
 		['앞의 것을 맨 뒤로 옮기면 앞으로', ['B', 'C', 'A'], { at: points, move: [0, 2] }, '/points/0'],
 		['뒤의 것을 맨 앞으로 옮기면 뒤로', ['C', 'A', 'B'], { at: points, move: [2, 0] }, '/points/2']
@@ -172,6 +174,13 @@ describe('목록의 항목을 따라가기', () => {
 		expect(follow([onB('/points/1')], { points: ['A', ' ', 'C'] })).toEqual([{ at: '/points/1', size: 40 }]);
 		const long = '긴'.repeat(90);
 		expect(follow([onB('/points/1')], { points: ['A', long, 'C'] })).toEqual([{ at: '/points/1', text: '긴'.repeat(80), size: 40 }]);
+	});
+
+	it('여럿을 뺀 번호가 차례에 맞지 않거나 줄어든 수와 다르면 받지 않는다', () => {
+		const row = lined('a', { adjust: [onB('/points/1')] });
+		for (const [remove, rule] of [[[1, 0], 'edit-shape'], [[0, 0], 'edit-shape'], [[], 'edit-shape'], [[0], 'list-mismatch'], [[0, 9], 'list-mismatch']] as const) {
+			expect(refuse(deckOf([row]), { kind: 'setProps', id: 'a', props: content({ points: ['C'] }), list: { at: points, remove } }), String(remove)).toEqual([rule]);
+		}
 	});
 
 	it('번호가 낡았어도 글이 있는 항목을 따라간다', () => {
