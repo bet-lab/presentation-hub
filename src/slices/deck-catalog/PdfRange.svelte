@@ -5,8 +5,8 @@
 	import { Input } from '$hub-ui/ui/input/index.ts';
 	import { pageExample, parsePages, readOutline, readOutlineProblem, type PdfOutline } from './pdf-range.client.ts';
 
-	let { url, chosen, clear, run = $bindable(), pdf, limited = $bindable() }: {
-		url: string; chosen?: readonly string[]; clear(): void; run: string; pdf: boolean; limited: boolean
+	let { url, chosen, remembered, clear, run = $bindable(), pdf, limited = $bindable() }: {
+		url: string; chosen?: readonly string[]; remembered: boolean; clear(): void; run: string; pdf: boolean; limited: boolean
 	} = $props();
 	let outline = $state.raw<PdfOutline>();
 	let runs = $state.raw<PdfOutline['runs']>([]);
@@ -42,7 +42,7 @@
 		void load(ids, '덱이나 발표 구성이 바뀌었습니다. 목록과 쪽수를 다시 확인해 주세요.');
 	}
 
-	async function load(ids?: readonly string[], message = '') {
+	async function load(ids?: readonly string[], message = '', fromMemory = false): Promise<void> {
 		reading?.abort();
 		const mine = reading = new AbortController();
 		clear();
@@ -60,6 +60,11 @@
 			if (response.status === 409) {
 				const why = readOutlineProblem(data);
 				runs = why.runs;
+				// 처음 여는 순간에만 사라진 기록을 무시한다. 창에서 확인한 선택은 전체로 바꾸지 않는다.
+				if (fromMemory && !runs.some(item => item.id === run)) {
+					run = '';
+					return load();
+				}
 				noRuns = !!run && !runs.length;
 				problem = noRuns ? '선택한 발표 구성을 찾을 수 없습니다. 전체 슬라이드를 확인하거나 창을 닫으세요.' : why.message;
 				return;
@@ -83,7 +88,7 @@
 		}
 	}
 	onMount(() => {
-		void load(run ? undefined : chosen);
+		void load(run ? undefined : chosen, '', remembered);
 		return () => reading?.abort();
 	});
 </script>

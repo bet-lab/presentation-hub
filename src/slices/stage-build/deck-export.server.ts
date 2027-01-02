@@ -128,13 +128,17 @@ export function createDeckExport(o: DeckExportPorts) {
 		}));
 		try {
 			if (wanted.format === 'pdf' || wanted.format === 'png') return await o.print(id, wanted, signal, read, workspace);
-			// 실험을 닫아도 파일을 모두 읽을 때까지 고정 사본이 남아야 한다
-			return await read(async ({ generation }, root) => {
-				if (wanted.selection && wanted.selection.generation !== generation?.manifest.id) {
+			const bake = async (root: string, generation?: { id: string; pins?: readonly string[] }) => {
+				signal.throwIfAborted();
+				if (wanted.selection && wanted.selection.generation !== generation?.id) {
 					return Response.json({ changed: true }, { status: 409 });
 				}
-				return bakeFile(o.hubRoot, root, id, wanted, signal, generation?.manifest.pins ?? []);
-			});
+				return bakeFile(o.hubRoot, root, id, wanted, signal, generation?.pins ?? []);
+			};
+			// 실험은 파일을 읽을 때까지 사본을 붙든다. 라이브는 자식이 실제 원문과 세대를 대조하므로 반영을 막지 않는다.
+			if (workspace !== undefined) return await read(({ generation }, root) => bake(root, generation?.manifest));
+			const source = await read(async ({ generation }, root) => ({ root, manifest: generation?.manifest }));
+			return await bake(source.root, source.manifest);
 		} catch (error) {
 			// 받는 쪽이 창을 닫았으면 알릴 곳이 없다
 			if (!signal.aborted) console.error(`${workspace ?? '라이브'}의 ${id} 덱을 굽지 못했다`, error);

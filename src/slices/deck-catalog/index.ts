@@ -12,3 +12,4 @@ export { default as KeepFinal } from './KeepFinal.svelte';
 export { default as LiveDeckList } from './LiveDeckList.svelte';
 export { default as SourcedDeckList } from './SourcedDeckList.svelte';
 export { default as EditorExport } from './EditorExport.svelte';
+export { provideRecentRun } from './recent-run.svelte.ts';

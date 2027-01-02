@@ -9,6 +9,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
 	import PdfRange from './PdfRange.svelte';
+	import { getRecentRun } from './recent-run.svelte.ts';
 	import { deckName, readPdfMissing, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
 
 	let { decks, generation, urls, rename, workspace, onClose }: {
@@ -27,6 +28,7 @@
 	} = $props();
 
 	const DEFAULT_NOTES = false;
+	const recentRun = getRecentRun();
 	const formats = ['html', 'pdf', 'zip'] as const;
 	type Format = typeof formats[number];
 	const modes = [
@@ -39,6 +41,7 @@
 	let format = $state<Format>('html');
 	let notes = $state<boolean>(DEFAULT_NOTES);
 	let run = $state('');
+	let remembered = $state(false);
 	let pages = $state<typeof modes[number]['value']>('slide');
 	let opener: HTMLElement | undefined;
 	let restore: (() => void) | undefined;
@@ -58,11 +61,9 @@
 
 	// 전체 덱은 굽기 알림을 따라간다. 직접 고른 구성과 범위는 409에서 원래 선택을 대조한다.
 	$effect(() => {
-		if (!open || previous === version) return;
+		if (!open || ranging || run || previous === version) return;
 		previous = version;
-		untrack(() => {
-			if (!run && !ranging) panel?.refresh();
-		});
+		untrack(() => panel?.refresh());
 	});
 	/** 창은 모든 덱이 함께 쓴다. 같은 목록의 덱마다 이전 쪽수를 숨기고, 새 목록의 객체에는 이어 가지 않는다. */
 	const outdated = new WeakSet<DeckListJson['decks'][number]>();
@@ -70,8 +71,8 @@
 	let reported = $state.raw<ReturnType<typeof readPdfMissing>>();
 	const totals = $derived(!run && !ranging && stale ? undefined : selection?.totals);
 	const summary = $derived(selection && [
-		selection.name, selection.totals.slide + '장', selection.excluded ? selection.excluded + '장 제외' : '',
-		format === 'pdf' && totals ? totals[pages] + '쪽' : '', format !== 'pdf' && notes ? '노트 포함' : '노트 제외'
+		selection.name, '슬라이드 ' + selection.totals.slide + '장',
+		format === 'pdf' && totals ? 'PDF ' + totals[pages] + '쪽' : '', format !== 'pdf' && notes ? '노트 포함' : '노트 없음'
 	].filter(Boolean).join(' · '));
 	const missing = $derived(run || ranging ? selection?.missing ?? [] : (stale ? reported : null) ?? deck?.missing ?? []);
 
@@ -99,7 +100,7 @@
 	const status = $derived(wait ?? (!kept ? '' : bake === 'placeholder' ? '비워 둔 칸이 있는 슬라이드도 그대로 들어 있습니다.' : waited ? '파일이 준비됐습니다.' : ''));
 	/** 형식마다 있는 선택의 설명. 만드는 동안에는 같은 줄에서 바뀌어 단추가 옮겨 가지 않는다 */
 	const about = $derived.by(() => {
-		if (making) return '파일을 만드는 중입니다. 창을 닫으면 그만둡니다.';
+		if (making) return kept ? '받을 파일을 확인하고 있습니다.' : '파일을 만드는 중입니다. 창을 닫으면 그만둡니다.';
 		if (format !== 'pdf') return notes ? '파일을 받은 사람이 노트를 읽을 수 있습니다.' : '노트를 뺀 파일을 받습니다. 원본에는 노트가 남습니다.';
 		return '파일 생성에 1분쯤 걸립니다. PDF에서는 링크를 눌러 이동할 수 없습니다.';
 	});
@@ -107,6 +108,15 @@
 		...(format === 'zip' && { format: 'zip' }), ...(!notes && { notes: 'off' }),
 		...(selection && { tag: selection.choice.tag, generation: selection.choice.generation })
 	}).toString());
+
+	function changeFormat(next: Format) {
+		problem = '';
+		// 저장한 구성은 알림만으로 바꾸지 않는다. 형식을 바꿔 범위를 벗어나면 새 판을 보여 준다.
+		if (run && next !== 'pdf' && previous !== version) {
+			previous = version;
+			panel?.refresh();
+		}
+	}
 
 	export function show(target: string, trigger: HTMLElement | (() => void), ids?: readonly string[]) {
 		id = target;
@@ -117,7 +127,9 @@
 		limited = !!ids;
 		format = 'html';
 		notes = DEFAULT_NOTES;
-		run = new URLSearchParams(location.search).get('run') ?? '';
+		const address = new URLSearchParams(location.search).get('run');
+		run = ids ? '' : address ?? recentRun(target, workspace);
+		remembered = !!run && address === null;
 		pages = 'slide';
 		previous = version;
 		waited = wait !== null;
@@ -129,6 +141,7 @@
 	function toggle(next: boolean) {
 		if (!next) {
 			making?.abort();
+			making = undefined;
 			onClose?.();
 		}
 		open = next;
@@ -142,6 +155,34 @@
 		opener = undefined;
 		toggle(false);
 		rename(deck.id, deckName(deck), deck.tag, trigger);
+	}
+
+	/** 구운 파일은 판만 확인하고 큰 파일의 전송은 브라우저에 맡긴다. */
+	async function checkFile(event: MouseEvent) {
+		event.preventDefault();
+		if (making || !kept || !selection || !(event.currentTarget instanceof HTMLAnchorElement)) return;
+		const { href, download } = event.currentTarget;
+		const checked = selection;
+		const mine = making = new AbortController();
+		problem = '';
+		try {
+			const response = await fetch(href, { method: 'HEAD', cache: 'no-store', signal: mine.signal });
+			if (mine.signal.aborted || selection !== checked) return;
+			if (response.status === 409) {
+				panel?.refresh();
+				return;
+			}
+			if (!response.ok || wait) {
+				problem = '파일을 받을 수 없습니다. 덱 목록에서 상태를 확인해 주세요.';
+				return;
+			}
+			Object.assign(document.createElement('a'), { href, download }).click();
+			toggle(false);
+		} catch {
+			if (!mine.signal.aborted) problem = '허브와 연결이 끊겨 파일을 받지 못했습니다. 다시 받아 주세요.';
+		} finally {
+			if (making === mine) making = undefined;
+		}
 	}
 
 	/** 파일을 만들어 받는다. 만드는 동안 창을 열어 두고, 다 받으면 닫는다 */
@@ -190,7 +231,7 @@
 		} catch {
 			if (!mine.signal.aborted) problem = '허브와 연결이 끊겨 파일을 받지 못했습니다. 다시 받아 주세요.';
 		} finally {
-			making = undefined;
+			if (making === mine) making = undefined;
 		}
 	}
 </script>
@@ -221,13 +262,13 @@
 			<div role="radiogroup" aria-label="파일 형식" class="grid grid-cols-3 gap-2">
 				{#each formats as option (option)}
 					<label class="flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-md border font-medium hover:bg-muted has-checked:border-selected has-checked:bg-selected/10 has-focus-visible:ring-2 has-focus-visible:ring-ring [@media(hover:none)]:min-h-11">
-						<input type="radio" name="export-format" class="accent-selected" bind:group={format} value={option} onchange={() => { problem = ''; }} />
+						<input type="radio" name="export-format" class="accent-selected" bind:group={format} value={option} onchange={() => changeFormat(option)} />
 						{option.toUpperCase()}
 					</label>
 				{/each}
 			</div>
 			{#if id && open && deck?.segmentCount}
-				<PdfRange bind:this={panel} url={urls.made(id)} bind:run bind:limited pdf={format === 'pdf'} {chosen} clear={() => { problem = ''; }} />
+				<PdfRange bind:this={panel} url={urls.made(id)} bind:run bind:limited pdf={format === 'pdf'} {chosen} {remembered} clear={() => { problem = ''; }} />
 			{/if}
 			{#if format === 'pdf'}
 				<div class="grid gap-2">
@@ -269,6 +310,9 @@
 						{#each selection.rows as row (row.id)}
 							<p class="flex gap-2"><span class="min-w-6 shrink-0 text-right font-medium tabular-nums">{row.number}</span><span class="wrap-anywhere">{row.title}</span></p>
 						{/each}
+						{#if selection.excluded}
+							<span class="text-muted-foreground">제외한 슬라이드 {selection.excluded}장은 넣지 않습니다.</span>
+						{/if}
 					</div>
 				</details>
 			{/if}
@@ -289,7 +333,7 @@
 			{#if id === null || wait !== null || !selection}
 				<Button disabled>받기</Button>
 			{:else if kept && urls.baked}
-				<Button href={urls.baked(id) + (query && `?${query}`)} download="{id}.{format}" onclick={() => toggle(false)}>받기</Button>
+				<Button href={urls.baked(id) + (query && `?${query}`)} download="{id}.{format}" disabled={making !== undefined} onclick={checkFile}>받기</Button>
 			{:else}
 				<Button disabled={making !== undefined} onclick={make}>받기</Button>
 			{/if}

@@ -61,14 +61,25 @@ test('미리 구운 덱과 구분해 선택한 발표 순서만 HTML·ZIP·PDF�
 		};
 		await show();
 		await expect(notes).not.toBeChecked();
+		await expect(run).toHaveValue('short');
+		await run.selectOption('');
+		const offline: string[] = [];
+		page.on('request', request => {
+			if (request.method() === 'HEAD' && new URL(request.url()).pathname.endsWith('/offline')) offline.push('HEAD');
+		});
+		page.on('download', file => {
+			if (new URL(file.url()).pathname.endsWith('/offline')) offline.push('download');
+		});
 		const all = (await receive()).toString();
+		expect(offline).toEqual(['HEAD', 'download']);
 		expect([all.includes('PRIVATE-A'), all.includes('Chapter B'), all.includes('NOTE-c')]).toEqual([true, false, false]);
 		for (const format of ['HTML', 'ZIP', 'PDF']) {
 			await show();
 			await run.selectOption('short');
-			await expect(dialog.locator('summary')).toContainText('요약 순서 · 2장 · 1장 제외 · 노트 제외');
+			await expect(dialog.locator('summary')).toContainText('요약 순서 · 슬라이드 2장 · 노트 없음');
 			await expect(dialog.locator('#pdf-list')).toBeHidden();
 			await dialog.locator('summary').click();
+			await expect(dialog.locator('#pdf-list')).toContainText('제외한 슬라이드 1장은 넣지 않습니다.');
 			await expect(dialog.locator('#pdf-list p')).toHaveText(['11Chapter D', '12Chapter C']);
 			await dialog.getByRole('radio', { name: format, exact: true }).check();
 			await expect(run).toHaveValue('short');
@@ -77,7 +88,7 @@ test('미리 구운 덱과 구분해 선택한 발표 순서만 HTML·ZIP·PDF�
 				await notes.check();
 				await expect(dialog.locator('summary')).toContainText('노트 포함');
 			}
-			if (format === 'PDF') await expect(dialog.locator('summary')).toContainText('2쪽 · 노트 제외');
+			if (format === 'PDF') await expect(dialog.locator('summary')).toContainText('PDF 2쪽 · 노트 없음');
 			const bytes = await receive();
 			if (format === 'PDF') {
 				const { pages } = await readPdf(new Uint8Array(bytes));
@@ -98,6 +109,7 @@ test('미리 구운 덱과 구분해 선택한 발표 순서만 HTML·ZIP·PDF�
 			expect(data.deck.segments.map((row: { id: string }) => row.id)).toEqual(['d', 'c']);
 			expect(data.deck).not.toHaveProperty('runs');
 		}
+		expect(offline).toEqual(['HEAD', 'download']);
 		expect(await readFile(join(root, 'deck.json'), 'utf8')).toBe(JSON.stringify(deck));
 		await page.goto(hub.url + '/decks?run=short');
 		await show();
@@ -114,7 +126,7 @@ test('미리 구운 덱과 구분해 선택한 발표 순서만 HTML·ZIP·PDF�
 		await expect(dialog.getByRole('link', { name: '받기' })).toHaveCount(0);
 		await expect(run).toHaveCount(0);
 		await dialog.getByRole('button', { name: '전체 슬라이드 확인' }).click();
-		await expect(dialog.locator('summary')).toContainText('3장 · 1장 제외 · 노트 제외');
+		await expect(dialog.locator('summary')).toContainText('슬라이드 3장 · 노트 없음');
 	} finally {
 		await hub?.close();
 		await content.cleanup();

@@ -82,6 +82,7 @@ test('편집기에서 고른 장을 넣고 요약의 두 번째 장을 12번으�
 	await expect(input(page)).toHaveValue('11-12');
 	await input(page).fill('12');
 	await expect(dialog(page).locator('#pdf-list p')).toHaveText(['12Chapter C']);
+	await expect(dialog(page).locator('summary')).toHaveText('요약 · 슬라이드 1장 · PDF 1쪽 · 노트 없음');
 	await expect(dialog(page).locator('#pdf-slide-total')).toHaveText('1쪽');
 	await expect(dialog(page).locator('#pdf-stop-total')).toHaveText('3쪽');
 	expect(await download(page, '12')).toEqual(['C']);
@@ -229,4 +230,124 @@ test('첫 번호와 가능한 범위를 입력칸 밑에 알리고 긴 목록은
 	await input(page).fill('1');
 	await expect(hint).toContainText('11번부터 34번까지');
 	await expect(get(page)).toBeDisabled();
+});
+
+test('발표 탭에서 고른 구성을 기억하고 편집기에서 지정한 슬라이드는 전체 순서로 연다', async ({ page }) => {
+	await page.goto(hub.url + '/decks');
+	const run = dialog(page).getByRole('combobox', { name: '발표 구성' });
+	const show = async () => (await deckMenuItem(page, '요약 발표', '내보내기…')).click();
+	const present = async (name: string, title: string) => {
+		const [stage] = await Promise.all([page.context().waitForEvent('page'),
+			page.getByRole('link', { name: '요약 발표 발표 (새 탭)' }).click()]);
+		await stage.getByRole('button', { name }).click();
+		await expect(stage.locator('.ph-stage:not([inert]) h1')).toHaveText(title);
+		await stage.close();
+	};
+	await present('요약', 'Chapter D');
+	await show();
+	await expect(run).toHaveValue('short');
+	await page.keyboard.press('Escape');
+	await page.getByRole('link', { name: '요약 발표 편집', exact: true }).click();
+	const row = page.locator('[data-group="a"]');
+	await row.hover();
+	await row.getByTitle('슬라이드 메뉴').click();
+	await page.getByRole('menuitem', { name: '내보내기…' }).click();
+	await pdf(page);
+	await expect(run).toHaveValue('');
+	await expect(input(page)).toHaveValue('11');
+	await expect(dialog(page).locator('#pdf-list p')).toHaveText(['11Chapter A']);
+	await page.keyboard.press('Escape');
+	await page.goBack();
+	await present('전체 슬라이드', 'Chapter A');
+	await show();
+	await expect(run).toHaveValue('');
+});
+
+test('오래됐거나 사라진 발표 구성은 전체로 열고 만료한 기록을 지운다', async ({ page }) => {
+	await page.goto(hub.url + '/decks');
+	const key = 'ph-last-run:' + JSON.stringify([null, 'brief']);
+	for (const [run, age] of [['short', 12 * 3600_000], ['gone', 0], ['short', 0]] as const) {
+		await page.evaluate(({ key, run, age }) => localStorage.setItem(key, JSON.stringify({ run, at: Date.now() - age })), { key, run, age });
+		await (await deckMenuItem(page, '요약 발표', '내보내기…')).click();
+		await expect(dialog(page).getByRole('combobox')).toHaveValue(age || run === 'gone' ? '' : 'short');
+		await expect(dialog(page).locator('summary')).toBeVisible();
+		if (age) expect(await page.evaluate(key => localStorage.getItem(key), key)).toBeNull();
+		await page.keyboard.press('Escape');
+	}
+});
+
+test('PDF 범위를 고른 뒤 덱이 바뀌면 HTML과 ZIP의 요약과 파일 주소를 다시 읽는다', async ({ page }) => {
+	let current = false;
+	const tag = '"' + '1'.repeat(64) + '"';
+	await page.addInitScript(() => {
+		window.EventSource = class extends EventSource {
+			constructor(url: string | URL, init?: EventSourceInit) {
+				super(url, init);
+				window.addEventListener('updated', () => this.dispatchEvent(new MessageEvent('decks', { data: '{"revision":"updated"}' })));
+			}
+		};
+	});
+	await page.route('**/decks.json', async route => {
+		const response = await route.fetch();
+		const data = await response.json();
+		for (const deck of data.decks) {
+			deck.bake = { state: 'ready', input: 'a', different: [] };
+			if (current && deck.id === 'five') Object.assign(deck, { tag, segmentCount: 2, title: '바뀐 덱' });
+		}
+		await route.fulfill({ response, json: data });
+	});
+	await page.route('**/five/export?run=', async route => {
+		const response = await route.fetch();
+		const data = await response.json();
+		if (current) Object.assign(data, { tag, slides: data.slides.slice(0, 2) });
+		await route.fulfill({ response, json: data });
+	});
+	await list(page, '다섯 장');
+	await input(page).fill('1,3');
+	current = true;
+	await page.evaluate(() => window.dispatchEvent(new Event('updated')));
+	await expect(dialog(page)).toContainText('바뀐 덱');
+	await expect(input(page)).toHaveValue('1,3');
+	for (const name of ['HTML', 'ZIP']) {
+		await dialog(page).getByRole('radio', { name, exact: true }).check();
+		await expect(dialog(page).locator('summary')).toContainText('2장');
+		const href = await dialog(page).getByRole('link', { name: '받기' }).getAttribute('href');
+		expect(new URL(href!, page.url()).searchParams.get('tag')).toBe(tag);
+	}
+	await dialog(page).getByRole('radio', { name: 'PDF', exact: true }).check();
+	await expect(get(page)).toBeDisabled();
+	await expect(dialog(page)).toContainText('삭제되었거나 발표에서 제외');
+});
+
+test('전체 파일을 받기 직전에 변경과 연결을 확인하고 중복 클릭과 창 닫기를 처리한다', async ({ page }) => {
+	await page.route('**/decks.json', async route => {
+		const response = await route.fetch();
+		const data = await response.json();
+		for (const deck of data.decks) deck.bake = { state: 'ready', input: 'a', different: [] };
+		await route.fulfill({ response, json: data });
+	});
+	const requests: string[] = [];
+	const release = Promise.withResolvers<void>();
+	await page.route('**/five/offline?*', async route => {
+		requests.push(route.request().method());
+		if (requests.length === 1) return route.fulfill({ status: 409 });
+		if (requests.length === 2) return route.abort();
+		if (requests.length === 3) await release.promise;
+		await route.fulfill({ status: 200, body: '' }).catch(() => {});
+	});
+	await page.goto(hub.url + '/decks');
+	await (await deckMenuItem(page, '다섯 장', '내보내기…')).click();
+	const link = dialog(page).getByRole('link', { name: '받기' });
+	await link.click();
+	await expect(dialog(page)).toContainText('덱이나 발표 구성이 바뀌었습니다');
+	await link.click();
+	await expect(dialog(page)).toContainText('연결');
+	await link.evaluate(el => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
+	await expect.poll(() => requests.length).toBe(3);
+	await dialog(page).getByRole('button', { name: '취소' }).click();
+	release.resolve();
+	await expect(dialog(page)).toBeHidden();
+	await (await deckMenuItem(page, '다섯 장', '내보내기…')).click();
+	await expect(link).toBeVisible();
+	expect(requests).toEqual(['HEAD', 'HEAD', 'HEAD']);
 });
