@@ -48,8 +48,8 @@
 	const all = $derived(width === 0 || width >= 960);
 	const some = $derived(width === 0 || width >= 672);
 
-	// 표의 머리는 작은 라벨이다: 11px, 굵게, 자간을 조금 벌리고 보조 글의 색으로
-	const HEAD = 'h-(--spacing-row) [@media(hover:none)]:h-12 border-r px-3 text-3xs font-semibold tracking-wide text-muted-foreground last:border-r-0';
+	const quick = $derived(width >= 1100 || (!all && width >= 736));
+	const HEAD = 'h-(--spacing-row) [@media(hover:none)]:h-12 border-r px-3 text-xs font-semibold text-muted-foreground last:border-r-0';
 	const CELL = 'border-r px-3 py-0 last:border-r-0';
 	const FIRST = 'pl-(--spacing-page)';
 	const LAST = 'pr-(--spacing-page)';
@@ -69,11 +69,11 @@
 					<SortHead class="{HEAD} w-40" column="theme" label="테마" {sort} {onsort} />
 				{/if}
 				{#if some}
-					<SortHead class="{HEAD} w-16" column="segments" label="슬라이드" end {sort} {onsort} />
+					<SortHead class="{HEAD} w-21" column="segments" label="슬라이드" end {sort} {onsort} />
 					{#if live}<Table.Head class="{HEAD} w-16 text-right">최종본</Table.Head>{/if}
 					<SortHead class="{HEAD} w-16" column="warnings" label="경고" end {sort} {onsort} />
 				{/if}
-				<Table.Head class="{HEAD} {LAST} w-40 [@media(hover:none)]:w-48">동작</Table.Head>
+				<Table.Head class="{HEAD} {LAST} {quick ? 'w-52 [@media(hover:none)]:w-68' : 'w-40 [@media(hover:none)]:w-48'}">동작</Table.Head>
 			</Table.Row>
 		</Table.Header>
 		<Table.Body>

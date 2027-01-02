@@ -1,6 +1,8 @@
-<!-- 카드와 표의 줄이 함께 쓰는 동작이다. 편집과 발표는 단추로 두고, 덱을 늘리거나 지우는 일은 메뉴에 둔다. -->
+<!-- 카드와 표의 줄이 함께 쓰는 동작이다. 복제와 내보내기는 자리가 모자라도 메뉴에 남는다. -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import CopyIcon from '@lucide/svelte/icons/copy';
+	import DownloadIcon from '@lucide/svelte/icons/download';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
@@ -37,10 +39,23 @@
 		run(menu);
 	}
 
+	const copy = (opener: HTMLElement) => duplicate?.(id, name, opener);
+	const download = (opener: HTMLElement) => requestExport(id, opener);
+	const reasonId = $props.id();
+	const reason = $derived(duplicate ? undefined : '현재 이 목록에서 덱을 만들 수 없습니다.');
 	const TOUCH = '[@media(hover:none)]:h-11 [@media(hover:none)]:min-w-11';
 </script>
 
-<div class="flex shrink-0 items-center gap-1">
+{#if reason}<span hidden id={reasonId}>{reason}</span>{/if}
+<div class="actions flex min-w-29 flex-1 items-center justify-end gap-1 [@media(hover:none)]:min-w-35">
+	<Button variant="ghost" size="icon-sm" class="quick text-muted-foreground disabled:pointer-events-auto {TOUCH}" disabled={!!reason}
+		aria-label={name + ' 복제'} aria-describedby={reason ? reasonId : undefined} title={reason ? '복제 · ' + reason : '복제'} onclick={(event) => copy(event.currentTarget)}>
+		<CopyIcon aria-hidden="true" />
+	</Button>
+	<Button variant="ghost" size="icon-sm" class="quick text-muted-foreground {TOUCH}" aria-label={name + ' 내보내기'}
+		title="내보내기" onclick={(event) => download(event.currentTarget)}>
+		<DownloadIcon aria-hidden="true" />
+	</Button>
 	<DropdownMenu.Root onOpenChange={(open) => { if (open) picked = false; }}>
 		<DropdownMenu.Trigger>
 			{#snippet child({ props })}
@@ -51,7 +66,7 @@
 			{/snippet}
 		</DropdownMenu.Trigger>
 		<DropdownMenu.Content align="end" class="w-44 outline-none" onCloseAutoFocus={(event) => { if (picked) event.preventDefault(); }}>
-			<DropdownMenu.Item class={TOUCH} disabled={!duplicate} onSelect={() => pick((opener) => duplicate?.(id, name, opener))}>복제</DropdownMenu.Item>
+			<DropdownMenu.Item class="data-disabled:pointer-events-auto {TOUCH}" disabled={!!reason} aria-describedby={reason ? reasonId : undefined} title={reason} onSelect={() => pick(copy)}>복제</DropdownMenu.Item>
 			{#if duplicate}
 				<DropdownMenu.Item class={TOUCH}>
 					{#snippet child({ props })}
@@ -63,7 +78,7 @@
 			{#if tag && keep}
 				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => keep(id, name, opener))}>최종본으로 보관…</DropdownMenu.Item>
 			{/if}
-			<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => requestExport(id, opener))}>내보내기…</DropdownMenu.Item>
+			<DropdownMenu.Item class={TOUCH} onSelect={() => pick(download)}>내보내기…</DropdownMenu.Item>
 			{#if tag && rename}
 				<DropdownMenu.Item class={TOUCH} onSelect={() => pick((opener) => rename(id, name, tag, opener))}>파일 이름 바꾸기…</DropdownMenu.Item>
 			{/if}
@@ -80,3 +95,22 @@
 		{...(empty ? { disabled: true, 'aria-label': name + ' 발표' }
 			: { href: presentUrl(id), target: '_blank', rel: 'external noopener', 'aria-label': name + ' 발표 (새 탭)' })}>발표</Button>
 </div>
+
+<style>
+	/* 슬라이드 수와 비율, 최종본을 놓고 남은 실제 폭을 쓴다. */
+	.actions {
+		container: actions / inline-size;
+	}
+	@container actions (width < 11rem) {
+		.actions :global(.quick) {
+			display: none;
+		}
+	}
+	@media (hover: none) {
+		@container actions (width < 15rem) {
+			.actions :global(.quick) {
+				display: none;
+			}
+		}
+	}
+</style>
