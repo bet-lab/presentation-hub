@@ -1,9 +1,10 @@
 // 발표 화면과 발표자 보기를 잇는 입구. 셸은 원시값과 JSON 꼴로만 이 파일과 말한다.
 // 창 열기, 주소 해시 쓰기, 키 판정이 여기 있고, 도메인 클래스는 이 파일 안에서만 만들고 푼다.
+import { directScreen, listenFullscreen } from './fullscreen.client.ts';
 import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
-import { Command, CoverBlack, CoverWhite, GoTo, PauseLoop, ResumeLoop, EndLoop, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
-import { coverJson, loopJson, readLoop, parseHash, presenterHash, readCover, readTurn, readUnseen, spotJson, stageHash, traceJson, traceMessage, type Trace, turnJson, unseenJson, zoomJson } from './link.wire.ts';
+import { Command, CoverBlack, CoverWhite, EnterFullscreen, ExitFullscreen, GoTo, PauseLoop, ResumeLoop, EndLoop, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
+import { coverJson, fullscreenJson, loopJson, readLoop, parseHash, presenterHash, readCover, readFullscreen, readTurn, readUnseen, spotJson, stageHash, traceJson, traceMessage, type Trace, turnJson, unseenJson, zoomJson } from './link.wire.ts';
 import { CommandMessage, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage, type TraceMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
 import { claimToken } from './claim.client.ts';
@@ -47,7 +48,7 @@ export type LinkWindow = TransportWindow & PopupOpener & {
 
 /** 확대해 보는 영역. 덱 캔버스의 좌표(px)다 */
 export type Zoom = { x: number; y: number; w: number; h: number };
-export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'pauseLoop' | 'resumeLoop' | 'endLoop' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool['value'];
+export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'pauseLoop' | 'resumeLoop' | 'endLoop' | 'coverBlack' | 'coverWhite' | 'enterFullscreen' | 'exitFullscreen' | 'aim' | 'zoom' | 'unzoom' | DrawingTool['value'];
 /** win 은 확대에 딸린 명령(aim, zoom, unzoom)을 보낸 발표자 보기이고, turn 은 그 창이 보고 있던 확대의 차례다 */
 export type StageOrder = { action: Action; at?: number; zoom?: Zoom; win?: string; turn?: number };
 export type StageSnapshot = {
@@ -74,6 +75,7 @@ export type StageSnapshot = {
 	zoom?: Zoom;
 	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
 	zoomTurn?: number;
+	fullscreen?: 'on' | 'off';
 	tool?: DrawingTool['value'];
 };
 export type PresenterSnapshot = StageSnapshot & { connected: boolean; input?: string; run?: string };
@@ -121,6 +123,8 @@ export function readRole(hash: string): 'stage' | 'presenter' {
 }
 
 const orderOf = ({ action, win: { value: win } }: Command): StageOrder => {
+	if (action instanceof EnterFullscreen) return { action: 'enterFullscreen' };
+	if (action instanceof ExitFullscreen) return { action: 'exitFullscreen' };
 	if (action instanceof SelectTool) return { action: action.tool.value, win, turn: action.turn.value };
 	if (action instanceof Next) return { action: 'next' };
 	if (action instanceof Prev) return { action: 'prev' };
@@ -233,7 +237,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber || sourceAt instanceof InvalidNumber) return null;
 		return new StateMessage(new PresenterState(
 			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, s.tool ? DrawingTool.of(s.tool) : null,
-			loop
+			loop, readFullscreen(s.fullscreen)
 		));
 	};
 
@@ -281,6 +285,13 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		const message = traceMessage(null, restart, turn, data);
 		for (const end of ends) end.send(message);
 	};
+	const receive = (cm: CommandMessage) => {
+		const decision = decide(gate, cm.command, restart);
+		if (!(decision instanceof Accepted)) return;
+		gate = decision.gate;
+		o.onCommand(orderOf(cm.command));
+		publish(); // 처리할 때마다 전체 상태를 회신한다
+	};
 	const listener = {
 		trace: (m: TraceMessage) => {
 			if (m.win && restart.equals(m.restart)) o.onTrace?.(m.win.value, m.turn.value, traceJson(m));
@@ -303,11 +314,9 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			ends.delete(l);
 		},
 		message: (cm: CommandMessage) => {
-			const decision = decide(gate, cm.command, restart);
-			if (!(decision instanceof Accepted)) return;
-			gate = decision.gate;
-			o.onCommand(orderOf(cm.command));
-			publish(); // 처리할 때마다 전체 상태를 회신한다
+			// 전체화면 명령은 직접 연 창과 출처를 확인한 뒤에만 받는다.
+			if (cm.command.action instanceof EnterFullscreen || cm.command.action instanceof ExitFullscreen) return;
+			receive(cm);
 		},
 		beat: () => (published ? capture() : null)
 	};
@@ -366,6 +375,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		now: () => Date.now()
 	});
 
+	const stopFullscreen = listenFullscreen(win, () => token, receive);
 	const stopCalling = callPresenter(win, () => ends.size === 0);
 	const popup = presenterPopup(win);
 	// 문서가 떠나면(닫기, 다시 불러오기) 붙은 발표자 보기에게 알린다. 다시 불러오는 동안 발표자 보기가 앞 문서를 보고 명령을 보내지 않는다
@@ -417,6 +427,7 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 			stopClaiming?.();
 			stopAnswering?.();
 			stopCalling?.();
+			stopFullscreen();
 			part();
 		}
 	};
@@ -477,6 +488,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 	/** 이 창이 다시 연 발표 화면. 구운 파일은 창을 거쳐서만 이으므로 그 창에 연결을 청한다 */
 	let reopened: PostTarget | null = null;
 	// 원래 창이 살아 있어도 다시 연 발표의 토큰은 그쪽으로 보내지 않는다.
+	const screen = directScreen(win, () => reopened ?? win.opener, () => token);
 	const expected = savedStageName(win, token);
 	const onCall = (event: OfferEvent): void => {
 		if (!reopened && token.equals(role.token) && event.data === expected && isPostTarget(event.source)) reopened = event.source;
@@ -497,6 +509,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			...(last.screen === null ? {} : { screen: last.screen.value }),
 			...coverJson(last.cover),
 			...loopJson(last.looping),
+			...(connected && last.fullscreen && screen.target() && fullscreenJson(last.fullscreen)),
 			...(last.media && { mediaUnread: true }),
 			// 주소와 채널의 세션 토큰을 넘기지 않는다. 한 발표 화면에 연결된 모든 창이 같은 회차다.
 			...(last.spot && { spot: spotJson(last.spot), run: last.restart.value }),
@@ -586,7 +599,10 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			const next = CommandSeq.parse(seq + 1);
 			if (order === null || next instanceof InvalidNumber) return;
 			seq += 1;
-			end.send(new CommandMessage(new Command(me, next, last.restart, order)));
+			const message = new CommandMessage(new Command(me, next, last.restart, order));
+			if (order instanceof EnterFullscreen || order instanceof ExitFullscreen) {
+				if (last.fullscreen && !screen.send(message)) show(true);
+			} else end.send(message);
 		},
 		reopen() {
 			if (end !== null || last === null) return;
@@ -604,7 +620,8 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			const page = new URL(stageAddress(win.location.href));
 			if (last.looping?.interval) page.searchParams.set('loop', String(last.looping.interval.seconds));
 			else if (page.searchParams.has('loop')) page.searchParams.delete('loop');
-			const stage = win.open(page.href + hash, name, '');
+			// 같은 창의 탭으로 열면 발표자 보기로 돌아온 순간 청중 문서가 숨겨져 전체화면을 받을 수 없다.
+			const stage = win.open(page.href + hash, name, name === '_blank' ? 'popup' : '');
 			if (stage === null || stage === undefined) return;
 			// 시계와 달리 복구용 이름은 청중 창과 그 창이 P로 열 발표자 창에 물려주지 않는다.
 			if (name !== '_blank') {
@@ -632,6 +649,10 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 /** turn 은 마지막으로 받은 확대의 차례다 */
 const actionOf = (action: Action, at: number | undefined, zoom: Zoom | undefined, turn: PresenterState['turn']): Command['action'] | null => {
 	switch (action) {
+		case 'enterFullscreen':
+			return new EnterFullscreen();
+		case 'exitFullscreen':
+			return new ExitFullscreen();
 		case 'laser':
 		case 'pen':
 		case 'off':

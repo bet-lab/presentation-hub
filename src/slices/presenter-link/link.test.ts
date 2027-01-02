@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Command, EndLoop, GoTo, Next, PauseLoop, Prev, ResetClock, ResumeLoop } from './command.model.ts';
+import { Command, EndLoop, EnterFullscreen, ExitFullscreen, GoTo, Next, PauseLoop, Prev, ResetClock, ResumeLoop } from './command.model.ts';
 import { channelName, parseHash, parseMessage, presenterHash, serializeMessage, stageHash } from './link.wire.ts';
 import {
 	Ack,
@@ -133,6 +133,8 @@ describe('메시지', () => {
 		new CommandMessage(command(new PauseLoop())),
 		new CommandMessage(command(new ResumeLoop())),
 		new CommandMessage(command(new EndLoop())),
+		new CommandMessage(command(new EnterFullscreen())),
+		new CommandMessage(command(new ExitFullscreen())),
 		new CommandMessage(command(new ResetClock()))
 	];
 
@@ -161,6 +163,17 @@ describe('메시지', () => {
 		for (const loop of [{ loopPaused: true }, { loopSeconds: 1 }, { looping: true, loopSeconds: 0 }, { looping: true, loopSeconds: Infinity }]) {
 			expect(parseMessage({ t: 'state', state: { ...base, ...loop } })).toBeInstanceOf(InvalidMessage);
 		}
+	});
+
+	it('전체화면 상태가 없는 옛 창과 켜고 끌 수 있는 창을 구분한다', () => {
+		const base = { restart: 'r1', rev: 4, at: 2, total: 3, time: 12.5, elapsedMs: 3000 };
+		for (const value of [base, { ...base, fullscreen: 'on' }, { ...base, fullscreen: 'off' }]) {
+			const wire = { t: 'state', state: value };
+			const parsed = parseMessage(wire);
+			if (!(parsed instanceof StateMessage)) throw new Error('발표 상태가 아니다');
+			expect(serializeMessage(parsed)).toEqual(wire);
+		}
+		expect(parseMessage({ t: 'state', state: { ...base, fullscreen: true } })).toBeInstanceOf(InvalidMessage);
 	});
 
 	it('원본 정지 자리는 발표용 장수보다 커도 되며, 옛 발표 화면은 보내지 않는다', () => {

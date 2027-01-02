@@ -80,8 +80,18 @@ export class PresenterState {
 		/** 발표를 다시 열 때 쓸 파일의 정지 자리. 이 값을 보내지 않는 옛 화면만 null이다. */
 		readonly sourceAt: StopIndex | null = null,
 		readonly tool: DrawingTool | null = null,
-		readonly looping: Looping | null = null
+		readonly looping: Looping | null = null,
+		readonly fullscreen: FullscreenOn | FullscreenOff | null = null
 	) {}
+}
+
+/** 옛 창과 전체화면을 허용하지 않는 문서는 이 값을 보내지 않는다. */
+export class FullscreenOn {
+	declare private readonly nominal: void;
+}
+
+export class FullscreenOff {
+	declare private readonly nominal: void;
 }
 
 // 두 운반으로 오가는 메시지

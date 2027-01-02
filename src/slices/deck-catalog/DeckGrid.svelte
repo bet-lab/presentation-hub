@@ -105,7 +105,7 @@
 					{/if}
 					<!-- 제목이 한 줄인 카드와 두 줄인 카드가 한 줄에 서도 단추의 자리는 같다 -->
 					<div class="mt-auto flex min-w-0 items-center gap-2">
-						<p class={['flex min-w-0 flex-1 items-center gap-x-3 text-2xs text-muted-foreground', deck.excluded && 'flex-wrap']}>
+						<p class="flex min-w-0 flex-wrap items-center gap-x-3 text-2xs text-muted-foreground">
 							<span class="shrink-0 tabular-nums">{#if deck.excluded}발표 {deck.segmentCount}장 · {deck.excluded}장 제외{:else}슬라이드 {deck.segmentCount}장{/if}</span>
 							{#if deck.canvas.h !== 720}<span class="shrink-0 tabular-nums">{canvasText(deck.canvas)}</span>{/if}
 							<FinalsLink id={deck.id} count={finalsOf(deck.id)} />

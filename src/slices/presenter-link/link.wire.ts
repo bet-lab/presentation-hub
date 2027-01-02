@@ -1,11 +1,13 @@
 // 두 창 사이의 경계. 원시 JSON 과 주소 해시를 도메인 클래스로 바꾸고 되돌린다.
 // 메시지 형식은 종류 문자열을 가진 JSON 이다(Handbook 「발표 화면과 발표자 보기 통신 프로토콜」).
 import * as v from 'valibot';
-import { Command, CoverBlack, CoverWhite, GoTo, PauseLoop, ResumeLoop, EndLoop, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
+import { Command, CoverBlack, CoverWhite, EnterFullscreen, ExitFullscreen, GoTo, PauseLoop, ResumeLoop, EndLoop, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
 import {
 	Ack,
 	Bye,
 	Claim,
+	FullscreenOff,
+	FullscreenOn,
 	CommandMessage,
 	CoveredBlack,
 	CoveredWhite,
@@ -103,6 +105,7 @@ const StateShape = v.object({
 	zoom: v.optional(ZoomShape),
 	zoomTurn: v.optional(v.number()),
 	tool: v.optional(ToolShape),
+	fullscreen: v.optional(v.picklist(['on', 'off'])),
 	mediaUnread: v.optional(v.literal(true)),
 	spot: v.optional(v.object({ id: v.string(), progress: v.number(), from: v.optional(v.number()) }))
 });
@@ -111,6 +114,8 @@ const sender = { win: v.string(), seq: v.number(), restart: v.string() };
 const turn = v.optional(v.number());
 
 const CommandShape = v.variant('kind', [
+	v.object({ ...sender, kind: v.literal('enterFullscreen') }),
+	v.object({ ...sender, kind: v.literal('exitFullscreen') }),
 	v.object({ ...sender, kind: v.literal('tool'), tool: ToolShape, turn: v.number() }),
 	v.object({ ...sender, kind: v.literal('pauseLoop') }),
 	v.object({ ...sender, kind: v.literal('resumeLoop') }),
@@ -178,6 +183,12 @@ export const loopJson = (loop: Looping | null): LoopFields => loop === null ? {}
 	...(loop.paused && { loopPaused: true })
 };
 
+export const readFullscreen = (mode: StateWire['fullscreen']) =>
+	mode === undefined ? null : mode === 'on' ? new FullscreenOn() : new FullscreenOff();
+
+export const fullscreenJson = (mode: PresenterState['fullscreen']): { fullscreen?: 'on' | 'off' } =>
+	mode === null ? {} : { fullscreen: mode instanceof FullscreenOn ? 'on' : 'off' };
+
 /** 입력 판이 없는 상태도 기존 운반에서 받는다. 명시한 값이 잘못되면 상태 전체를 버린다. */
 const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const restart = RestartId.parse(raw.restart);
@@ -206,7 +217,7 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber) return new InvalidMessage();
 	return new PresenterState(
 		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, raw.tool ? DrawingTool.of(raw.tool) : null,
-		loop
+		loop, readFullscreen(raw.fullscreen)
 	);
 };
 
@@ -218,6 +229,10 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 		return new InvalidMessage();
 	}
 	switch (raw.kind) {
+		case 'enterFullscreen':
+			return new Command(win, seq, restart, new EnterFullscreen());
+		case 'exitFullscreen':
+			return new Command(win, seq, restart, new ExitFullscreen());
 		case 'tool': {
 			const turn = ZoomTurn.parse(raw.turn);
 			return turn instanceof InvalidNumber ? new InvalidMessage() : new Command(win, seq, restart, new SelectTool(DrawingTool.of(raw.tool), turn));
@@ -319,6 +334,8 @@ export const turnJson = (turn: ZoomTurn | null): { turn?: number } => (turn === 
 const commandWire = (c: Command): CommandWire => {
 	const base = { win: c.win.value, seq: c.seq.value, restart: c.restart.value };
 	const action = c.action;
+	if (action instanceof EnterFullscreen) return { ...base, kind: 'enterFullscreen' };
+	if (action instanceof ExitFullscreen) return { ...base, kind: 'exitFullscreen' };
 	if (action instanceof SelectTool) return { ...base, kind: 'tool', tool: action.tool.value, turn: action.turn.value };
 	if (action instanceof Next) return { ...base, kind: 'next' };
 	if (action instanceof Prev) return { ...base, kind: 'prev' };
@@ -358,6 +375,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				...(s.input === null ? {} : { input: s.input.value }),
 				...(s.screen === null ? {} : { screen: s.screen.value }),
 				...coverJson(s.cover),
+				...fullscreenJson(s.fullscreen),
 				...(s.media && { mediaUnread: true }),
 				...(s.spot && { spot: spotJson(s.spot) }),
 				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) }),

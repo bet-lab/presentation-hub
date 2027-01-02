@@ -59,6 +59,18 @@ describe('발표자 보기의 키', () => {
 		expect(calls).toEqual(['next', 'next', 'next', 'next', 'prev', 'prev', 'prev', 'first', 'last']);
 	});
 
+	it('단축키 표가 열려 있어도 클리커로 넘기고, Shift 를 누른 아래·위 방향키는 노트만 움직인다', () => {
+		const calls = listen();
+		const panel = document.createElement('dialog');
+		panel.className = 'ph-key-panel';
+		document.body.append(panel);
+		for (const [code, shiftKey] of [['PageDown', false], ['ArrowDown', true], ['ArrowUp', true], ['ArrowUp', false]] as const) {
+			expect(down(code, { shiftKey }, panel).defaultPrevented).toBe(true);
+			up(code);
+		}
+		expect(calls).toEqual(['next', '노트 1', '노트 -1', 'prev']);
+	});
+
 	it('받는 키의 기본 동작(쪽 굴리기)을 막고, 받지 않는 키는 두다', () => {
 		listen();
 		expect(down('ArrowRight').defaultPrevented).toBe(true);

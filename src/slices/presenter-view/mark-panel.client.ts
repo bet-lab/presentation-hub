@@ -40,7 +40,7 @@ export function createMarkPanel(
 	const mark = shortcut('표시', 'M');
 	const memo = shortcut('개인 메모', 'R');
 	memo.setAttribute('aria-description', '이 브라우저에만 저장하는 개인 메모');
-	const history = button(doc, 'ph-tool', '');
+	const history = button(doc, 'ph-tool ph-mark-history', '');
 	const total = element(doc, 'span', '', '기록 0개');
 	const count = element(doc, 'span', 'ph-tool-value');
 	count.ariaHidden = 'true';
@@ -334,7 +334,7 @@ export function createMarkPanel(
 	memo.addEventListener('click', write);
 	history.addEventListener('click', showList);
 	return {
-		add, write, edit: (item: Mark, restore: () => void) => edit(item, true, false, restore),
+		tools, add, write, edit: (item: Mark, restore: () => void) => edit(item, true, false, restore),
 		draw(next: Place) {
 			place = next;
 			availability();
