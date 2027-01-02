@@ -45,7 +45,7 @@ const BROWSER_SECONDS = {
 	'editor-controls': 200, 'request-pins': 190, 'editor-import': 180, 'deck-check': 170, 'hub-a11y': 170, requests: 170, 'scene-watch': 160,
 	'picture-crop': 150, assets: 140, 'editor-boxes': 140, 'editor-ratio': 140, 'editor-slide-grid': 140, 'baked-deck': 130, 'editor-media': 130,
 	'editor-replace': 130, 'theme-write': 130, 'editor-align': 130, 'editor-sections': 100, 'editor-send': 120, 'free-layout-editor': 120, 'request-objects': 120,
-	'editor-picture-insert': 120, 'editor-emphasis': 130, 'theme-apply': 110, 'present-loop': 110, 'editor-box-groups': 100, 'editor-workspaces': 110, present: 110, 'presenter-reopen': 110, slides: 110, workspaces: 110,
+	'editor-picture-insert': 120, 'editor-emphasis': 130, 'theme-apply': 110, 'theme-flow': 110, 'speaker-pdf': 40, 'present-loop': 110, 'editor-box-groups': 100, 'editor-workspaces': 110, present: 110, 'presenter-reopen': 110, slides: 110, workspaces: 110,
 	'editor-boxes-away': 110, 'deck-removal': 100, 'library-pointing': 100, 'library-requests': 100, 'library-write': 100, presenter: 100,
 	'scene-list': 100, 'editor-migrate': 90, 'hub-land': 90, 'presenter-review': 90, themes: 90, 'working-copy': 90, decks: 80,
 	'editor-playback': 80, 'present-pointer': 70, 'pdf-range': 50, 'presenter-tools': 50, 'deck-tools': 20, 'export-run': 50, handout: 20, 'presenter-note-requests': 80, 'theme-language': 80, 'theme-draft': 80, 'specimen-insert': 80, 'deck-creation': 70, 'deck-rename': 70, 'editor-paste': 70,
