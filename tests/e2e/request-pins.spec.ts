@@ -855,9 +855,10 @@ test.describe('휴대폰의 요청 상세와 편집기', () => {
 			await expect(point).toBeVisible();
 			await expect(menu).toBeVisible();
 			await expect(head.locator('.count')).toBeVisible({ visible: width > 348 });
-			await expect(point.locator('svg')).toBeVisible({ visible: width < 384 });
+			await expect(point.locator('svg')).toBeVisible();
+			await expect(button(head, '에이전트용 주소 복사')).toBeVisible({ visible: width >= 416 });
 			const controls = head.locator('button:visible');
-			await expect(controls).toHaveCount(7);
+			await expect(controls).toHaveCount(width >= 416 ? 8 : 7);
 			await reachable(controls);
 			// 화면 폭을 바꾸면 단추의 안쪽 여백이 변하는 동안 두 단추가 함께 움직인다. 같은 프레임에서 간격을 잰다.
 			const gap = await add.or(point).evaluateAll((buttons) => {

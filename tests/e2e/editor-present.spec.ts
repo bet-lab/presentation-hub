@@ -249,3 +249,35 @@ test('전환을 보다가 제외하면 첫 장면으로 돌아가고 앞 장을 
 	await row('b').click();
 	await expect(timeline.locator('[data-look]')).toBeEnabled();
 });
+
+test('머리줄 내보내기는 저장을 기다리고 고른 장과 무관하게 덱 전체로 열며 닫으면 초점이 돌아온다', async ({ page, site }) => {
+	await open(page, site, talk);
+	await stop(page, 2).click();
+	const bar = page.locator('[data-editor-bar]');
+	const download = button(bar, '내보내기');
+	const dialog = page.getByRole('dialog', { name: '내보내기' });
+	await expect(download).toHaveAttribute('title', '내보내기');
+	const saving = Promise.withResolvers<void>();
+	await page.route(deck, async (route) => {
+		if (route.request().method() === 'PUT') await saving.promise;
+		await route.continue();
+	});
+	await page.getByRole('textbox', { name: '제목', exact: true }).fill('고친 가운데');
+	await download.click();
+	await expect(download).toHaveAttribute('aria-busy', 'true');
+	await expect(dialog).toBeHidden();
+	saving.resolve();
+	await expect(dialog.getByRole('radio', { name: 'HTML' })).toBeChecked(wait);
+	await expect(page.locator('[data-save-status]')).toHaveText('저장됨');
+	await dialog.getByRole('radio', { name: 'PDF', exact: true }).check();
+	await expect(dialog.getByLabel('슬라이드 범위 지정')).not.toBeChecked();
+	await page.keyboard.press('Escape');
+	await expect(download).toBeFocused();
+
+	await page.unroute(deck);
+	await page.route(deck, (route) => route.request().method() === 'PUT' ? route.fulfill({ status: 500, body: '' }) : route.continue());
+	await page.getByRole('textbox', { name: '제목', exact: true }).fill('저장하지 못할 제목');
+	await download.click();
+	await expect(page.getByText('저장하지 못한 변경이 있어 내보내지 않았습니다.')).toBeVisible();
+	await expect(dialog).toBeHidden();
+});

@@ -16,14 +16,13 @@
 	import { showResult } from '$hub-ui/parts/result-toast.ts';
 	import * as DropdownMenu from '$hub-ui/ui/dropdown-menu/index.ts';
 	import { onApple, shortcut } from './editor-clipboard.client.ts';
-	import { copyReference, showClipped } from './editor-tab.svelte.ts';
+	import { copySlides, showClipped } from './editor-tab.svelte.ts';
 	import type { EditorPart } from './editor.client.ts';
 	import type { DeckJson } from './format.wire.ts';
 	import { chosenKind, enterChosen, receivers } from './entrance-choice.client.ts';
 	import { removalText, removeSlides, removeUsed, usedVersion } from './removal.svelte.ts';
 	import { clipSelection, duplicateSelection } from './segment-list.client.ts';
 	import { mergeSelection, mergeText } from './segment-merge.svelte.ts';
-	import { segmentReference } from './segment-reference.client.ts';
 	import type { SendWay } from './segment-send.client.ts';
 	import { consecutive } from './sections.client.ts';
 	import RunEditor from './RunEditor.svelte';
@@ -125,7 +124,7 @@
 			</DropdownMenu.Item>
 		{/if}
 		<DropdownMenu.Separator />
-		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copyReference(segmentReference(actions.current(), location.origin + location.pathname)))}><AtSign aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
+		<DropdownMenu.Item class={item} disabled={!!view.peek} onSelect={onAimed(() => copySlides(actions))}><AtSign aria-hidden="true" />에이전트용 주소 복사</DropdownMenu.Item>
 		<DropdownMenu.Separator />
 		<!-- 무엇이 사라지는지를 누르기 전에 적는다. 버전이 있으면 지금 쓰는 버전 하나와 슬라이드 전체를 따로 고른다 -->
 		{#if version && usable.length > 1}

@@ -162,13 +162,16 @@ test('판을 고르면 목록과 무대가 그 판이 되고, 고칠 수 없으�
 		await heading(page, 'p').click({ button: 'right' });
 		const items = page.getByRole('menuitem');
 		await expect(items).toHaveCount(13);
+		for (const name of ['내보내기…', '에이전트용 주소 복사']) await expect(page.getByRole('menuitem', { name })).toBeDisabled();
 		await expect(page.locator('[role="menuitem"]:not([aria-disabled="true"])')).toHaveText([/^\s*복사/]);
 		await page.keyboard.press('Escape');
 		await expect(items).toHaveCount(0);
 		// 메뉴를 닫은 Esc는 지난 판을 떠나지 않는다
 		await expect(bar(page)).toBeVisible();
 	});
-	await test.step('막는 것: 영역 선택과 요청', async () => {
+	await test.step('막는 것: 내보내기, 주소 복사, 영역 선택과 요청', async () => {
+		await expect(button(page.locator('[data-editor-bar]'), '내보내기')).toBeDisabled();
+		await expect(button(page.locator('.stage-title'), '에이전트용 주소 복사')).toBeDisabled();
 		await expect(button(page, '영역 선택')).toBeDisabled();
 		await expect(button(page, '요청 남기기')).toBeDisabled();
 	});

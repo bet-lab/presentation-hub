@@ -5,6 +5,7 @@
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
 	import { takeArrival } from './arrival.svelte.ts';
 	import { editorMedia } from './editor-media.svelte.ts';
+	import { editorExport } from './editor-export.svelte.ts';
 	import { editorPins } from './editor-pins.svelte.ts';
 	import { openEditorTab } from './editor-tab.svelte.ts';
 	import type { BoxPick, EditorProps } from './editor.client.ts';
@@ -96,6 +97,9 @@
 	const view = $derived(snapshot?.view);
 	const { session } = tab;
 	const { actions } = session;
+	const Exporter = editorExport();
+	let exporter = $state<ReturnType<typeof Exporter>>();
+	const exportFile = (restore: () => void, chosen?: readonly string[]) => exporter?.show(actions.current().deck.id, restore, chosen);
 	const toSlide = () => focus(actions.current().segment?.id ?? null);
 	const tool = createElementTool(actions, (index) => canvas?.chooseBoxes([index]));
 	const turns = createPictureTurns(actions, {
@@ -172,9 +176,9 @@
 		select={actions.select} flush={session.saving.flush} dirty={tab.pinDirty}>
 		{#snippet children(pins)}
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
-				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pause={session.pause} {rename} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} overview={spread ? overview : null} bind:this={panels}>
+				<EditorPanels {exportFile} {snapshot} {actions} offline={tab.offline} run={tab.run} pause={session.pause} {rename} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} overview={spread ? overview : null} bind:this={panels}>
 					{#snippet outline(stacked)}
-						<SegmentList {requested} {stacked} {view} {actions} {expand} move={(request) => mover?.move(request)} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
+						<SegmentList {exportFile} {requested} {stacked} {view} {actions} {expand} move={(request) => mover?.move(request)} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
 					{/snippet}
 					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />
@@ -212,6 +216,7 @@
 					<SlideGrid {view} {actions} {stacked} place={gridPlace} move={(request) => mover?.move(request)} open={shrink} close={() => shrink(null)}
 						notice={tab.notice} dismiss={tab.dismiss} bind:this={grid} />
 				{/snippet}
+				<Exporter bind:this={exporter} {openEvents} workspace={view.workspace} />
 				<LinkedMove {actions} bind:this={mover} />
 				{#if props.template}
 					<TemplateInsert {view} {actions} save={snapshot.save} files={session.unsaved} template={props.template} {toSlide} />
