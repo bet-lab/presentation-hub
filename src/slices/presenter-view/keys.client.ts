@@ -22,6 +22,7 @@ export type ViewKeys = {
 	/** 청중 화면을 검게, 희게 가린다 */
 	black(): void;
 	white(): void;
+	loopKey?(code: string): (() => void) | null;
 	/** 슬라이드의 일부 확대(zoom.client.ts) */
 	drawing?: { key(code: string): (() => void) | null } | undefined;
 	zoom: { toggle(): void; active(): boolean };
@@ -50,6 +51,8 @@ const OWN_KEYS = 'input, textarea, select, button, a[href], [contenteditable]:no
 const fromControl = (target: EventTarget | null): boolean => target instanceof Element && target.closest(OWN_KEYS) !== null;
 
 const actionOf = (code: string, o: ViewKeys): (() => void) | null => {
+	const loop = o.loopKey?.(code);
+	if (loop) return loop;
 	if (code === 'KeyM' && o.marks) return o.marks.add;
 	if (code === 'KeyR' && o.marks) return o.marks.write;
 	if (code === 'KeyO') return o.overview.toggle;

@@ -2,9 +2,9 @@
 // 창 열기, 주소 해시 쓰기, 키 판정이 여기 있고, 도메인 클래스는 이 파일 안에서만 만들고 푼다.
 import { decide } from './gate.decide.ts';
 import { Accepted, Gate } from './gate.model.ts';
-import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
-import { coverJson, parseHash, presenterHash, readCover, readTurn, readUnseen, spotJson, stageHash, traceJson, traceMessage, type Trace, turnJson, unseenJson, zoomJson } from './link.wire.ts';
-import { CommandMessage, Looping, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage, type TraceMessage } from './message.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, PauseLoop, ResumeLoop, EndLoop, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
+import { coverJson, loopJson, readLoop, parseHash, presenterHash, readCover, readTurn, readUnseen, spotJson, stageHash, traceJson, traceMessage, type Trace, turnJson, unseenJson, zoomJson } from './link.wire.ts';
+import { CommandMessage, MediaUnread, PresenterRole, PresenterState, StageGone, StageRole, StateMessage, type TraceMessage } from './message.model.ts';
 import { acceptBroadcast, connectBroadcast, type Channel, type StageBroadcast } from './broadcast-transport.client.ts';
 import { claimToken } from './claim.client.ts';
 import { sessionClock, type ClockStorage } from './clock.client.ts';
@@ -47,7 +47,7 @@ export type LinkWindow = TransportWindow & PopupOpener & {
 
 /** 확대해 보는 영역. 덱 캔버스의 좌표(px)다 */
 export type Zoom = { x: number; y: number; w: number; h: number };
-export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool['value'];
+export type Action = 'next' | 'prev' | 'goto' | 'resetClock' | 'pauseLoop' | 'resumeLoop' | 'endLoop' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool['value'];
 /** win 은 확대에 딸린 명령(aim, zoom, unzoom)을 보낸 발표자 보기이고, turn 은 그 창이 보고 있던 확대의 차례다 */
 export type StageOrder = { action: Action; at?: number; zoom?: Zoom; win?: string; turn?: number };
 export type StageSnapshot = {
@@ -56,6 +56,8 @@ export type StageSnapshot = {
 	// 발표 시계를 아직 재지 않는다. 그때 elapsedMs 는 0 이다
 	clockWaiting?: true;
 	looping?: true;
+	loopSeconds?: number;
+	loopPaused?: true;
 	time: number;
 	elapsedMs: number;
 	/** 작업 공간에서 노트를 뺀 화면 서명 */
@@ -123,6 +125,9 @@ const orderOf = ({ action, win: { value: win } }: Command): StageOrder => {
 	if (action instanceof Next) return { action: 'next' };
 	if (action instanceof Prev) return { action: 'prev' };
 	if (action instanceof GoTo) return { action: 'goto', at: action.at.value };
+	if (action instanceof PauseLoop) return { action: 'pauseLoop' };
+	if (action instanceof ResumeLoop) return { action: 'resumeLoop' };
+	if (action instanceof EndLoop) return { action: 'endLoop' };
 	if (action instanceof ResetClock) return { action: 'resetClock' };
 	if (action instanceof CoverBlack) return { action: 'coverBlack' };
 	if (action instanceof CoverWhite) return { action: 'coverWhite' };
@@ -222,11 +227,13 @@ export function startStageLink(win: LinkWindow, o: StageSource, presenter: strin
 		if (screen instanceof InvalidId) return null;
 		const zoom = s.zoom === undefined ? null : ZoomArea.parse(s.zoom);
 		const turn = readTurn(s.zoomTurn);
+		const loop = readLoop(s);
+		if (loop instanceof InvalidNumber) return null;
 		const sourceAt = originalAt(at);
 		if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber || sourceAt instanceof InvalidNumber) return null;
 		return new StateMessage(new PresenterState(
 			restart, revision, at, total, time, elapsed, opened, readCover(s.cover), unseen, spot, screen, s.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, s.tool ? DrawingTool.of(s.tool) : null,
-			s.looping ? new Looping() : null
+			loop
 		));
 	};
 
@@ -489,7 +496,7 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			...(last.input === null ? {} : { input: last.input.value }),
 			...(last.screen === null ? {} : { screen: last.screen.value }),
 			...coverJson(last.cover),
-			...(last.looping && { looping: true }),
+			...loopJson(last.looping),
 			...(last.media && { mediaUnread: true }),
 			// 주소와 채널의 세션 토큰을 넘기지 않는다. 한 발표 화면에 연결된 모든 창이 같은 회차다.
 			...(last.spot && { spot: spotJson(last.spot), run: last.restart.value }),
@@ -594,7 +601,10 @@ export function startPresenterLink(win: LinkWindow, o: { onState(s: PresenterSna
 			const hash = sourceAt ? stageHash(fresh, sourceAt) : stageHash(fresh, at) + legacyMarker;
 			sessionClock(win, fresh).follow(elapsed instanceof ClockWaiting ? null : elapsed.value + (Date.now() - takenAt));
 			const name = win.location.href.startsWith('file:') ? `ph-stage-${WindowId.random().value}` : '_blank';
-			const stage = win.open(stageAddress(win.location.href) + hash, name, '');
+			const page = new URL(stageAddress(win.location.href));
+			if (last.looping?.interval) page.searchParams.set('loop', String(last.looping.interval.seconds));
+			else if (page.searchParams.has('loop')) page.searchParams.delete('loop');
+			const stage = win.open(page.href + hash, name, '');
 			if (stage === null || stage === undefined) return;
 			// 시계와 달리 복구용 이름은 청중 창과 그 창이 P로 열 발표자 창에 물려주지 않는다.
 			if (name !== '_blank') {
@@ -630,6 +640,12 @@ const actionOf = (action: Action, at: number | undefined, zoom: Zoom | undefined
 			return new Next();
 		case 'prev':
 			return new Prev();
+		case 'pauseLoop':
+			return new PauseLoop();
+		case 'resumeLoop':
+			return new ResumeLoop();
+		case 'endLoop':
+			return new EndLoop();
 		case 'resetClock':
 			return new ResetClock();
 		case 'coverBlack':

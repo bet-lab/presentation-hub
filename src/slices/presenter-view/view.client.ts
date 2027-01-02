@@ -52,6 +52,8 @@ export type LinkState = {
 	/** 발표 화면이 아직 시간을 재지 않는다 */
 	clockWaiting?: true;
 	looping?: true;
+	loopSeconds?: number;
+	loopPaused?: true;
 	time: number;
 	elapsedMs: number;
 	connected: boolean;
@@ -71,7 +73,7 @@ export type LinkState = {
 	zoomTurn?: number;
 	tool?: DrawingTool;
 };
-export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool;
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'pauseLoop' | 'resumeLoop' | 'endLoop' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool;
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = {
 	/** aim 은 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다 */
@@ -439,6 +441,30 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		setTool(parts.cover, text === '' ? COVER_LABEL.open : COVER_LABEL.covered, 'B');
 	};
 
+	let loopButtons: { pause: HTMLButtonElement; end: HTMLButtonElement } | null = null;
+	const drawLoop = (state: LinkState | null): void => {
+		// 반복 여부만 아는 옛 발표 화면에는 새 명령을 보내지 않는다.
+		if (!state?.loopSeconds) {
+			loopButtons?.pause.remove();
+			loopButtons?.end.remove();
+			loopButtons = null;
+			return;
+		}
+		if (!loopButtons) {
+			const pause = button(doc, 'ph-presenter-step ph-loop-toggle', '');
+			const end = button(doc, 'ph-presenter-step ph-loop-end', '');
+			pause.setAttribute('aria-keyshortcuts', 'K');
+			end.setAttribute('aria-keyshortcuts', 'X');
+			setTool(end, '자동 반복 끝내기', 'X');
+			pause.addEventListener('click', event => press(last?.loopPaused ? 'resumeLoop' : 'pauseLoop')(event));
+			end.addEventListener('click', event => press('endLoop')(event));
+			parts.cover.after(pause, end);
+			loopButtons = { pause, end };
+		}
+		loopButtons.pause.toggleAttribute('data-resume', !!state.loopPaused);
+		setTool(loopButtons.pause, state.loopPaused ? '자동 반복 이어 하기' : '자동 반복 일시정지', 'K');
+	};
+
 	/** 마지막으로 받은 상태를 그린다. 복구 단추를 거둘 때 그 단추에 있던 초점만 옮긴다. */
 	const draw = (received = false): void => {
 		const state = last;
@@ -460,6 +486,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		// 마지막 자리를 불러오지 못했으면 다음이 그 자리를 다시 부른다
 		parts.next.disabled = !usable || state === null || (followingAt(state.at, state.total) === null && !covered && state.unseen?.failed !== true);
 		parts.cover.disabled = !usable;
+		drawLoop(usable ? state : null);
 		drawCover(usable ? state?.cover : null);
 		// 다시 이어졌을 때 가림을 먼저 되살리고 확대한 영역을 그 아래에 그린다
 		parts.zoom.draw(usable ? state : null);
@@ -580,6 +607,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		prev: () => send('prev'),
 		first: () => send('goto', 0),
 		last: () => send('goto', deck.stops.length - 1),
+		loopKey: code => {
+			if (!loopButtons) return null;
+			if (code === 'KeyK') return () => send(last?.loopPaused ? 'resumeLoop' : 'pauseLoop');
+			if (code === 'KeyX') return () => send('endLoop');
+			return null;
+		},
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
 		zoom: parts.zoom, drawing,

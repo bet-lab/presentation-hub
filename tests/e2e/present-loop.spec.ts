@@ -159,3 +159,44 @@ test('이웃 장의 장면 요청이 끊겼다가 돌아오면 그 장을 다시
 	await at(page, 2);
 	await at(page, 0);
 });
+
+test.describe('손가락으로 자동 반복 조작', () => {
+	test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+	test('두 창의 단추를 누르고 닫힌 발표 화면을 같은 시간으로 다시 연다', async ({ page, site }) => {
+		await page.goto(site.url + '/decks/show/present?run=short&loop=30');
+		await at(page, 2);
+		const pause = button(page, '자동 반복 일시정지');
+		await expect(pause).toHaveAttribute('data-tip', /K/);
+		await expect(pause).not.toHaveAttribute('data-shown');
+		await page.touchscreen.tap(195, 420);
+		await pause.tap();
+		const [view] = await Promise.all([page.waitForEvent('popup'), button(page, '발표자 보기').tap()]);
+		await button(view, '자동 반복 이어 하기').tap();
+		await expect(pause).toHaveCount(1);
+		await button(view, '자동 반복 일시정지').tap();
+		await expect(button(page, '자동 반복 이어 하기')).toHaveCount(1);
+		for (const win of [page, view]) {
+			for (const size of [{ width: 390, height: 844 }, { width: 320, height: 568 }]) {
+				await win.setViewportSize(size);
+				const tools = win.locator('.ph-loop-toggle, .ph-loop-end');
+				await expect(tools).toHaveCount(2);
+				const boxes = await tools.evaluateAll(items => items.map(el => el.getBoundingClientRect().toJSON()));
+				expect(boxes[0].y).toBe(boxes[1].y);
+				for (const box of boxes) {
+					expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+					expect(box.x).toBeGreaterThanOrEqual(0);
+					expect(box.right).toBeLessThanOrEqual(size.width);
+				}
+			}
+		}
+		await page.close();
+		const reopen = button(view, '발표 화면 다시 열기');
+		const [stage] = await Promise.all([view.waitForEvent('popup'), reopen.tap()]);
+		await at(stage, 2);
+		expect(new URL(stage.url()).searchParams.get('loop')).toBe('30');
+		await button(view, '자동 반복 끝내기').tap();
+		await expect(stage).not.toHaveURL(/loop=/);
+		for (const win of [stage, view]) await expect(button(win, '자동 반복 끝내기')).toHaveCount(0);
+	});
+});

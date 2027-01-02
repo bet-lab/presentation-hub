@@ -1,5 +1,5 @@
 import type { Command } from './command.model.ts';
-import type { ClockWaiting, DeckInput, DeckScreen, Elapsed, RestartId, Revision, SceneTime, SeenSpot, SessionToken, StopIndex, TracePoint, TraceAction, DrawingTool, WindowId, ZoomArea, ZoomTurn } from './session.values.ts';
+import type { LoopInterval, ClockWaiting, DeckInput, DeckScreen, Elapsed, RestartId, Revision, SceneTime, SeenSpot, SessionToken, StopIndex, TracePoint, TraceAction, DrawingTool, WindowId, ZoomArea, ZoomTurn } from './session.values.ts';
 
 /** 발표 화면을 검게 가려 두었다 */
 export class CoveredBlack {
@@ -11,8 +11,14 @@ export class CoveredWhite {
 	declare private readonly nominal: void;
 }
 
+export class LoopPaused {
+	declare private readonly nominal: void;
+}
+
 export class Looping {
 	declare private readonly nominal: void;
+	/** 시간 없이 반복 여부만 보내던 창에서는 단추와 반복 복구를 쓰지 않는다. */
+	constructor(readonly interval: LoopInterval | null, readonly paused: LoopPaused | null) {}
 }
 
 export class MediaUnread {

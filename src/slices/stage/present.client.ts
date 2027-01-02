@@ -199,7 +199,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 	const stops = presenting && mode.deck instanceof BootDeck ? mode.deck.references?.sourceStops : null;
 	const screen = presenting && mode.deck instanceof BootDeck ? mode.deck.screen : null;
 	let started = false;
-	let looping = false;
+	let loop: { seconds: number; pause(on: boolean): void; toggle(): void; end(): void } | undefined;
 	let notice: HTMLElement | undefined;
 	/** 발표 시계. 발표 문서가 시작한 뒤에만 있다 */
 	let clock: TalkClock | null = null;
@@ -212,7 +212,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 		const region = zoom?.region() ?? null;
 		return {
 			at: position.seen,
-			...(looping && { looping: true }),
+			...(loop && { looping: true, loopSeconds: loop.seconds, ...(pauses.has('loop') && { loopPaused: true }) }),
 			...(screen && { screen: screen.text }),
 			spot: {
 				id: position.seenId, progress: position.seenProgress,
@@ -357,6 +357,9 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				awake?.renew();
 				if (order.action === 'next') turn(o.decks.next);
 				else if (order.action === 'prev') turn(previous);
+				else if (order.action === 'pauseLoop') loop?.pause(true);
+				else if (order.action === 'resumeLoop') loop?.pause(false);
+				else if (order.action === 'endLoop') loop?.end();
 				else if (order.action === 'resetClock') clock?.reset();
 				else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
@@ -398,15 +401,17 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				const times = new URLSearchParams(doc.location.search).getAll('loop');
 				const ms = Number(times[0]) * 1000;
 				if (times.length === 1 && ms > 0 && Number.isFinite(ms)) {
-					looping = true;
 					o.decks.loop(ms, false);
-					ownKeys.set('KeyK', () => {
-						const paused = !pauses.has('loop');
+					const hold = (paused: boolean): void => {
+						if (!loop || paused === pauses.has('loop')) return;
 						pause('loop', paused);
 						o.decks.loop(ms, paused);
-					});
-					ownKeys.set('KeyX', () => {
-						looping = false;
+						controls?.loopChanged(paused);
+						remember?.();
+					};
+					const end = (): void => {
+						loop = undefined;
+						controls?.loopChanged(null);
 						o.decks.loop(null, false);
 						pause('loop', false);
 						ownKeys.delete('KeyK');
@@ -419,9 +424,12 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 							// 주소를 바꿀 수 없는 파일에서도 현재 발표의 반복은 끝낸다.
 						}
 						remember?.();
-					});
+					};
+					loop = { seconds: Number(times[0]), pause: hold, toggle: () => hold(!pauses.has('loop')), end };
+					ownKeys.set('KeyK', loop.toggle);
+					ownKeys.set('KeyX', end);
 				}
-				const wake = keepScreenAwake({ doc, effects: o.effects, wake: o.wake, looping: () => looping && !pauses.has('loop') });
+				const wake = keepScreenAwake({ doc, effects: o.effects, wake: o.wake, looping: () => !!loop && !pauses.has('loop') });
 				awake = wake;
 				held.push(() => {
 					wake.close();
@@ -510,7 +518,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 					copyReference: references === null ? null : () => copySlideReference({
 						references, position: o.decks.position, origin: doc.location.origin, copyText: o.copyText
 					}),
-					desk, drawing: ink.buttons,
+					desk, drawing: ink.buttons, loop,
 					zoom: { toggle: lens.toggle, look: () => ({ ...lens.look(), covered: sheet.color() !== null }) }
 				});
 				controls = buttons;

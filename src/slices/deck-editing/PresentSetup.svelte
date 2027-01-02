@@ -216,7 +216,7 @@
 				{#if invalidTime}
 					<p role="alert" class="text-warning">기본 표시 시간을 0초보다 길게 입력하세요.</p>
 				{:else if loop}
-					<p class="text-2xs text-muted-foreground">발표 화면에서 K로 일시정지·재개하고 X로 반복을 끝냅니다.</p>
+					<p class="text-2xs text-muted-foreground">발표 화면의 단추나 K로 일시정지하고 X로 끝냅니다.</p>
 				{/if}
 			</div>
 		{/if}

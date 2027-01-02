@@ -9,6 +9,15 @@ export class InvalidId {
 	declare private readonly nominal: void;
 }
 
+export class LoopInterval {
+	declare private readonly nominal: void;
+	private constructor(readonly seconds: number) {}
+
+	static parse(raw: number): LoopInterval | InvalidNumber {
+		return raw > 0 && Number.isFinite(raw * 1000) ? new LoopInterval(raw) : new InvalidNumber();
+	}
+}
+
 export class InvalidNumber {
 	declare private readonly nominal: void;
 }

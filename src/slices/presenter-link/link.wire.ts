@@ -1,7 +1,7 @@
 // 두 창 사이의 경계. 원시 JSON 과 주소 해시를 도메인 클래스로 바꾸고 되돌린다.
 // 메시지 형식은 종류 문자열을 가진 JSON 이다(Handbook 「발표 화면과 발표자 보기 통신 프로토콜」).
 import * as v from 'valibot';
-import { Command, CoverBlack, CoverWhite, GoTo, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
+import { Command, CoverBlack, CoverWhite, GoTo, PauseLoop, ResumeLoop, EndLoop, Next, Prev, ResetClock, SelectTool, ZoomAim, ZoomOut, ZoomTo } from './command.model.ts';
 import {
 	Ack,
 	Bye,
@@ -16,6 +16,7 @@ import {
 	LoadFailed,
 	Loading,
 	Looping,
+	LoopPaused,
 	MediaUnread,
 	NoRole,
 	StageGone,
@@ -33,6 +34,7 @@ import {
 } from './message.model.ts';
 import {
 	ClockWaiting,
+	LoopInterval,
 	CommandSeq,
 	DrawingTool,
 	TraceAction,
@@ -90,6 +92,8 @@ const StateShape = v.object({
 	// 아직 재지 않는다. 그때 elapsedMs 는 0 이라, 이 칸을 모르는 앞 문서도 상태를 읽는다
 	clockWaiting: v.optional(v.literal(true)),
 	looping: v.optional(v.literal(true)),
+	loopSeconds: v.optional(v.number()),
+	loopPaused: v.optional(v.literal(true)),
 	time: v.number(),
 	elapsedMs: v.number(),
 	input: v.optional(v.string()),
@@ -108,6 +112,9 @@ const turn = v.optional(v.number());
 
 const CommandShape = v.variant('kind', [
 	v.object({ ...sender, kind: v.literal('tool'), tool: ToolShape, turn: v.number() }),
+	v.object({ ...sender, kind: v.literal('pauseLoop') }),
+	v.object({ ...sender, kind: v.literal('resumeLoop') }),
+	v.object({ ...sender, kind: v.literal('endLoop') }),
 	v.object({ ...sender, kind: v.literal('next') }),
 	v.object({ ...sender, kind: v.literal('prev') }),
 	v.object({ ...sender, kind: v.literal('goto'), at: v.number() }),
@@ -156,6 +163,21 @@ export const coverJson = (cover: CoveredBlack | CoveredWhite | null): { cover?: 
 /** 확대의 차례를 읽는다. 차례를 모르는 앞 문서의 것이면 null 이다 */
 export const readTurn = (raw: number | undefined): ZoomTurn | InvalidNumber | null => (raw === undefined ? null : ZoomTurn.parse(raw));
 
+type LoopFields = Pick<StateWire, 'looping' | 'loopSeconds' | 'loopPaused'>;
+
+export const readLoop = (raw: LoopFields): Looping | InvalidNumber | null => {
+	if (!raw.looping) return raw.loopSeconds === undefined && !raw.loopPaused ? null : new InvalidNumber();
+	const interval = raw.loopSeconds === undefined ? null : LoopInterval.parse(raw.loopSeconds);
+	if (interval instanceof InvalidNumber) return interval;
+	return new Looping(interval, raw.loopPaused ? new LoopPaused() : null);
+};
+
+export const loopJson = (loop: Looping | null): LoopFields => loop === null ? {} : {
+	looping: true,
+	...(loop.interval && { loopSeconds: loop.interval.seconds }),
+	...(loop.paused && { loopPaused: true })
+};
+
 /** 입력 판이 없는 상태도 기존 운반에서 받는다. 명시한 값이 잘못되면 상태 전체를 버린다. */
 const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	const restart = RestartId.parse(raw.restart);
@@ -179,10 +201,12 @@ const readState = (raw: StateWire): PresenterState | InvalidMessage => {
 	if (unseen instanceof InvalidNumber) return new InvalidMessage();
 	const zoom = raw.zoom === undefined ? null : ZoomArea.parse(raw.zoom);
 	const turn = readTurn(raw.zoomTurn);
+	const loop = readLoop(raw);
+	if (loop instanceof InvalidNumber) return new InvalidMessage();
 	if (zoom instanceof InvalidNumber || turn instanceof InvalidNumber) return new InvalidMessage();
 	return new PresenterState(
 		restart, rev, at, total, time, elapsed, input, readCover(raw.cover), unseen, spot, screen, raw.mediaUnread ? new MediaUnread() : null, zoom, turn, sourceAt, raw.tool ? DrawingTool.of(raw.tool) : null,
-		raw.looping ? new Looping() : null
+		loop
 	);
 };
 
@@ -202,6 +226,12 @@ const readCommand = (raw: CommandWire): Command | InvalidMessage => {
 			return new Command(win, seq, restart, new Next());
 		case 'prev':
 			return new Command(win, seq, restart, new Prev());
+		case 'pauseLoop':
+			return new Command(win, seq, restart, new PauseLoop());
+		case 'resumeLoop':
+			return new Command(win, seq, restart, new ResumeLoop());
+		case 'endLoop':
+			return new Command(win, seq, restart, new EndLoop());
 		case 'resetClock':
 			return new Command(win, seq, restart, new ResetClock());
 		case 'coverBlack':
@@ -293,6 +323,9 @@ const commandWire = (c: Command): CommandWire => {
 	if (action instanceof Next) return { ...base, kind: 'next' };
 	if (action instanceof Prev) return { ...base, kind: 'prev' };
 	if (action instanceof GoTo) return { ...base, kind: 'goto', at: action.at.value };
+	if (action instanceof PauseLoop) return { ...base, kind: 'pauseLoop' };
+	if (action instanceof ResumeLoop) return { ...base, kind: 'resumeLoop' };
+	if (action instanceof EndLoop) return { ...base, kind: 'endLoop' };
 	if (action instanceof ResetClock) return { ...base, kind: 'resetClock' };
 	if (action instanceof CoverBlack) return { ...base, kind: 'coverBlack' };
 	if (action instanceof CoverWhite) return { ...base, kind: 'coverWhite' };
@@ -328,7 +361,7 @@ export function serializeMessage(m: LinkMessage): unknown {
 				...(s.media && { mediaUnread: true }),
 				...(s.spot && { spot: spotJson(s.spot) }),
 				...(s.unseen === null ? {} : { unseen: unseenJson(s.unseen) }),
-				...(s.looping && { looping: true }),
+				...loopJson(s.looping),
 				...(s.tool && { tool: s.tool.value }),
 				...(s.zoom && { zoom: zoomJson(s.zoom) }),
 				...(s.turn && { zoomTurn: s.turn.value })

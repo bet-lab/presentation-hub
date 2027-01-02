@@ -297,3 +297,22 @@ it('반복 중 마지막 장면의 다음은 첫 장면이고 그 자리에서 �
 	expect(v.next.disabled).toBe(true);
 	expect(v.text('.ph-presenter-next .ph-presenter-where')).toBe('');
 });
+
+it('반복 시간을 보낸 화면에만 단추와 키로 멈춤·이어서 재생·끝내기를 보낸다', () => {
+	const v = open();
+	v.state({ looping: true });
+	v.key('KeyX');
+	expect(v.root.querySelector('.ph-loop-end')).toBeNull();
+	v.state({ looping: true, loopSeconds: 5 });
+	const pause = v.q<HTMLButtonElement>('.ph-loop-toggle');
+	expect(pause.dataset.tip).toBe('자동 반복 일시정지 (K)');
+	pause.click();
+	v.state({ looping: true, loopSeconds: 5, loopPaused: true });
+	expect(pause.dataset.tip).toBe('자동 반복 이어 하기 (K)');
+	v.key('KeyK');
+	v.key('KeyX');
+	v.state();
+	expect(v.root.querySelector('.ph-loop-toggle')).toBeNull();
+	v.key('KeyK');
+	expect(v.sent).toEqual([['pauseLoop', undefined], ['resumeLoop', undefined], ['endLoop', undefined]]);
+});

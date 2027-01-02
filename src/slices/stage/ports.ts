@@ -167,6 +167,8 @@ export type LinkSnapshotJson = {
 	/** 발표 시계를 아직 재지 않는다. 그때 elapsedMs 는 0 이다 */
 	clockWaiting?: true;
 	looping?: true;
+	loopSeconds?: number;
+	loopPaused?: true;
 	time: number;
 	elapsedMs: number;
 	/** 작업 공간에서 노트를 뺀 화면 서명 */
@@ -195,7 +197,7 @@ export type ZoomJson = { x: number; y: number; w: number; h: number };
  * 되돌린다. 이 셋은 보낸 발표자 보기(win)와 그 창이 보고 있던 확대의 차례(turn)를 함께 싣는다
  */
 export type LinkOrderJson = {
-	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
+	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'pauseLoop' | 'resumeLoop' | 'endLoop' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
 };
 
 export type DrawingTool = 'off' | 'laser' | 'pen';

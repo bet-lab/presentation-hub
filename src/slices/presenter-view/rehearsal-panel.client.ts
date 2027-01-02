@@ -179,7 +179,7 @@ export function createRehearsal(deck: PresenterDeck, book: MarkBook, o: Options)
 		start.disabled = !point || looping;
 		pause.hidden = finish.hidden = retry.hidden = !run;
 		put(pause, run?.paused ? '계속' : '일시정지');
-		put(issue, looping ? '연습하려면 발표 화면에서 X로 자동 반복을 끝내세요.' : !point ? '발표 화면과 연결해 지금 장면을 확인하세요.' : problem || stored);
+		put(issue, looping ? '연습하려면 ‘자동 반복 끝내기’ 단추를 누르세요.' : !point ? '발표 화면과 연결해 지금 장면을 확인하세요.' : problem || stored);
 		if (!run) return;
 		put(here, point ? '지금 · ' + sceneName(point) : '지금 장면');
 		const chosen = target();

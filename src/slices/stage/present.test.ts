@@ -834,3 +834,25 @@ it.each(['이웃 장 요청 실패', '장면 코드 없음', 'ready 거절', 're
 		history.replaceState(null, '', prior);
 	}
 });
+
+it('반복 단추는 반복 중에만 두며, 늦게 온 멈춤이나 재개로 끝낸 반복을 되살리지 않는다', async () => {
+	const prior = location.href;
+	try {
+		history.replaceState(null, '', '?loop=2.5');
+		const h = await presenting(0);
+		const get = (name: string) => h.root.querySelector<HTMLButtonElement>('[aria-label="자동 반복 ' + name + '"]');
+		expect(get('일시정지')?.dataset.tip).toContain('K');
+		get('일시정지')?.click();
+		h.linkSource.onCommand({ action: 'pauseLoop' });
+		expect(h.linkSource.state()).toMatchObject({ loopSeconds: 2.5, loopPaused: true });
+		get('이어 하기')?.click();
+		expect(h.linkSource.state().loopPaused).toBeUndefined();
+		get('끝내기')?.click();
+		h.linkSource.onCommand({ action: 'resumeLoop' });
+		expect(h.linkSource.state().looping).toBeUndefined();
+		expect(get('끝내기')).toBeNull();
+		h.close();
+	} finally {
+		history.replaceState(null, '', prior);
+	}
+});
