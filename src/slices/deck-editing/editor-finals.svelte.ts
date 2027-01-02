@@ -9,6 +9,7 @@ type Keeper = Component<{
 	/** 미룬 저장을 마친 판의 태그. 저장하지 못했으면 null 이다 */
 	tag(signal: AbortSignal): Promise<string | null>;
 	disabled?: boolean;
+	icon?: boolean;
 	variant?: 'ghost' | 'outline';
 	class?: string;
 }>;

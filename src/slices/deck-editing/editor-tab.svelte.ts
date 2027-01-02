@@ -20,7 +20,7 @@ import type { PreviewTargetJson } from './preview.client.ts';
 import { REMOVED } from './removal.svelte.ts';
 import { chooseAll } from './segment-list.client.ts';
 import { MERGED } from './segment-merge.svelte.ts';
-import { segmentName } from './segment-reference.client.ts';
+import { segmentName, segmentReference } from './segment-reference.client.ts';
 import { LANGUAGE_NOTICE, showLanguage, themeLanguages } from './theme-languages.svelte.ts';
 
 type Controls = {
@@ -68,6 +68,10 @@ export function showReshaped(actions: EditorActions, ids: string[], canvas: Deck
 		id: 'deck-ratio', action: { label: '다시 그리기', run: redraw }
 	});
 }
+
+/** 무대와 슬라이드 메뉴에서 같은 선택을 복사한다. */
+export const copySlides = (actions: EditorActions) =>
+	copyReference(segmentReference(actions.current(), location.origin + location.pathname));
 
 /** 에이전트 대화에 붙여 넣을 글을 담는다. */
 export async function copyReference(text: string) {

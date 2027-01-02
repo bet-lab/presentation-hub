@@ -13,7 +13,7 @@
 		segment?: string;
 		/** 저장을 기다리는 동안 도는 표시로 바뀐다 */
 		icon?: Snippet;
-		children: Snippet;
+		children?: Snippet;
 	} = $props();
 	const life = new AbortController();
 	onDestroy(() => life.abort());
@@ -58,5 +58,5 @@
 </script>
 
 <Button {...rest} bind:ref={link} {href} onclick={go} aria-busy={waiting || undefined} title={waiting ? '저장이 끝나면 옮겨 갑니다' : rest.title}>
-	{#if waiting}<LoaderCircle class="motion-safe:animate-spin" aria-hidden="true" />{:else}{@render icon?.()}{/if}{@render children()}
+	{#if waiting}<LoaderCircle class="motion-safe:animate-spin" aria-hidden="true" />{:else}{@render icon?.()}{/if}{@render children?.()}
 </Button>

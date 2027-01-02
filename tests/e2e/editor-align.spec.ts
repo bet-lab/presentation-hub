@@ -457,6 +457,10 @@ test.describe('손가락으로 쓰는 화면', () => {
 			await page.setViewportSize({ width, height: 844 });
 			await expect(button(page, '정렬')).toBeEnabled();
 			const rows = await tools(page).getByRole('button').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().toJSON()));
+			expect(new Set(rows.map(row => row.top)).size).toBe(1);
+			const status = tools(page).getByRole('status');
+			await expect(status).toHaveText('3개 선택');
+			expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 			await button(page, '정렬').tap();
 			const menu = page.getByRole('menu');
 			await expect(menu).toBeVisible();
@@ -475,4 +479,23 @@ test.describe('손가락으로 쓰는 화면', () => {
 		await page.getByRole('menuitem', { name: '위쪽 맞춤' }).tap();
 		await expect.poll(async () => (await seen(page)).slice(1).map(({ top }) => top)).toEqual([200, 200, 200]);
 	});
+});
+
+test('무대와 자유 배치 도구는 이름표가 있는 아이콘이며 무대에서 슬라이드 주소를 복사한다', async ({ page }) => {
+	const head = page.locator('[data-editor-stage] .stage-title');
+	for (const [row, names] of [
+		[page.locator('[data-editor-bar]'), ['이력', '최종본', '내보내기', '넓게 보기']],
+		[head, ['가리켜 적기', '영역 선택', '요청 남기기', '직접 조작', '에이전트용 주소 복사']],
+		[tools(page), ['격자 맞춤', '뒤로 보내기', '앞으로 가져오기', '여러 개 고르기', '정렬', '묶기']]
+	] as const) {
+		for (const name of names) {
+			const tool = button(row, name);
+			await expect(tool.locator('svg').first()).toBeVisible();
+			await expect(tool).toHaveText('');
+			await expect(tool).toHaveAttribute('title', /.+/);
+		}
+	}
+	await expect(button(head, '가리켜 적기')).toHaveAttribute('title', '가리켜 적기 (R)');
+	await button(head, '에이전트용 주소 복사').click();
+	expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('/decks/demo/edit?segment=one&beat=0');
 });

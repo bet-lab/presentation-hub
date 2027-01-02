@@ -6,8 +6,8 @@
 	import ExportDeck from './ExportDeck.svelte';
 	import { readBuildGeneration, readDeckList, readDeckRevision, type DeckListJson } from './list.wire.ts';
 
-	let { workspace, restore, openEvents }: {
-		workspace?: string; restore(): void;
+	let { workspace, openEvents }: {
+		workspace?: string;
 		openEvents(url: string): EventTarget & { readonly readyState: number; close(): void };
 	} = $props();
 	let exporter: ReturnType<typeof ExportDeck>;
@@ -31,7 +31,7 @@
 	onDestroy(close);
 
 	/** 구독과 첫 조회를 함께 시작한다. 이후에는 창을 다시 열지 않고 목록만 갈아 끼운다. */
-	export function show(id: string, chosen: readonly string[]) {
+	export function show(id: string, restore: () => void, chosen?: readonly string[]) {
 		close();
 		const url = workspace === undefined ? resolve('/decks.json') : resolve('/w/[name]/decks.json', { name: workspace });
 		const events = workspace === undefined ? resolve('/events') : resolve('/w/[name]/events', { name: workspace });
@@ -44,7 +44,7 @@
 				if (!shown) {
 					close();
 					restore();
-					showFailure(failed, () => show(id, chosen));
+					showFailure(failed, () => show(id, restore, chosen));
 				} else showFailure(failed, () => void listing.load());
 				return null;
 			}

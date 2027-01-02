@@ -37,13 +37,12 @@
 	import ListLookToggle from './ListLookToggle.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
-	import { editorPins } from './editor-pins.svelte.ts';
-	import { editorExport } from './editor-export.svelte.ts';
 	import SlidePng from './SlidePng.svelte';
 	import SegmentMenu from './SegmentMenu.svelte';
 	import type { SendWay } from './segment-send.client.ts';
 
-	let { view, actions, send, bring, stacked, move, expand, requested }: EditorPart & {
+	let { view, actions, send, bring, stacked, move, expand, requested, exportFile }: EditorPart & {
+		exportFile(restore: () => void, chosen: readonly string[]): void;
 		requested?: string; stacked: boolean; send(way: SendWay): void; bring(opener: HTMLElement): void;
 		move(request: MoveRequest): void;
 		/** 전체 보기를 연다 */
@@ -78,9 +77,6 @@
 	let speech = $state('');
 	let look = $state(readLook());
 	let menuOpen = $state(false);
-	const Exporter = editorExport();
-	const { openEvents } = editorPins();
-	let exporter = $state<ReturnType<typeof Exporter>>();
 	let png = $state<SlidePng>();
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
 	/** 메뉴를 연 줄과 그때의 덱·고른 구간. 메뉴는 이 대상에만 건다. */
@@ -693,8 +689,7 @@
 		<p hidden={replacing} class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 장면을 오갑니다. 첫 장면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 		<SegmentMenu {view} {actions} bind:open={menuOpen} from={menuFrom?.deck} at={menuAt} {aimed} restore={leaveMenu} {send} png={() => png?.show()}
-			exportFile={() => exporter?.show(view.deck.id, view.chosen)} group={() => naming?.open()} />
-		<Exporter bind:this={exporter} {openEvents} workspace={view.workspace} restore={returnToMenu} />
+			exportFile={() => exportFile(returnToMenu, view.chosen)} group={() => naming?.open()} />
 		<SectionName {view} {actions} bind:this={naming} back={() => {
 			if (namedFrom?.isConnected) namedFrom.focus();
 			else if (current) focusSegment(current);

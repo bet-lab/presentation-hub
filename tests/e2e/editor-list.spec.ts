@@ -1215,7 +1215,7 @@ test.describe('손가락 화면', () => {
 				expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(44);
 			}
 			const line = await head.evaluate((node) => {
-				const items = [...node.querySelectorAll('h2, .count, button')].map((item) => item.getBoundingClientRect());
+				const items = [...node.querySelectorAll('h2, .count, button')].filter(item => item.checkVisibility()).map(item => item.getBoundingClientRect());
 				return { over: node.scrollWidth - node.clientWidth, middles: items.map(({ top, bottom }) => (top + bottom) / 2) };
 			});
 			expect(line.over, width + 'px').toBeLessThanOrEqual(0);
