@@ -157,6 +157,30 @@ test('컴포넌트를 읽는 동안 비교 화면에서 연 실험 관리도 누
 	await expect(page.getByRole('dialog')).toContainText('실험 전체 합치기');
 });
 
+test('기다리던 빌드가 실패하면 비교 화면이 다시 읽지 못해도 실험 관리가 까닭을 바로 알린다', async ({ page, site }) => {
+	const trial = await site.take('broken');
+	await retitle(trial, 'first', '빌드를 기다리는 제목');
+	await trial.save();
+	let waiting = true;
+	let after = 0;
+	await page.route('**/api/w/broken/changes', async (route) => {
+		if (!waiting && ++after > 1) return route.fulfill({ status: 503, json: { message: '잠시 읽지 못했습니다.' } });
+		const response = await route.fetch();
+		const block = waiting ? { code: 'build', waiting: true, message: '아직 읽는 중입니다.' } : { code: 'build', message: '마지막 빌드가 실패했습니다.' };
+		await route.fulfill({ response, json: { ...await response.json(), blocks: [block] } });
+	});
+	await page.goto(site.url + '/w/broken/changes');
+	await expect(notice(page)).toContainText('아직 읽는 중입니다.', SLOW);
+	await page.getByTestId('workspace-menu').click();
+	await page.getByRole('menuitem', { name: '실험 관리' }).click();
+	const manage = page.getByRole('dialog', { name: '실험 관리' });
+	await expect(manage).toContainText('자동으로 다시 확인합니다.', SLOW);
+	waiting = false;
+	await expect(manage).toContainText('마지막 빌드가 실패했습니다.', { timeout: 15_000 });
+	await expect(manage).not.toContainText('자동으로 다시 확인합니다.');
+	await expect(manage.getByRole('button', { name: '라이브에 합치기' })).toHaveCount(0);
+});
+
 test('장면 코드만 바뀐 구간은 멈춘 화면이 같으면 접고, 다르면 처음 다른 멈춤점에서 연다', async ({ page, context, site }) => {
 	const trial = await site.take('code');
 	await editScene(trial);
