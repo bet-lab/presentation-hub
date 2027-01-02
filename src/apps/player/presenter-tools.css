@@ -401,3 +401,38 @@ html[data-desk='dark'] .desk-transport .ph-tool-prev:enabled {
 		grid-template-columns: 18rem 9.5rem minmax(0, 1fr);
 	}
 }
+
+/* 전체화면 단추까지 일곱 개면 한 줄에 332px가 든다. 표시 도구를 더 넓은 창에서도 아랫줄로 내리고, 그래도 모자라면 전체화면 단추를 숨긴다. */
+@media (width <= 48rem) {
+	.ph-presenter-nav:has(.ph-loop-end):has(.ph-audience-screen:not([hidden])) {
+		grid-template-columns: minmax(0, 7fr) minmax(0, 3fr);
+	}
+	@container nav (width < 30rem) {
+		.ph-presenter-steps:has(.ph-loop-end):has(.ph-audience-screen:not([hidden])) {
+			grid-column: 1 / -1;
+		}
+		.ph-presenter-steps:has(.ph-loop-end):has(.ph-audience-screen:not([hidden])) ~ .ph-mark-tools + .ph-presenter-strip {
+			grid-column: 2;
+		}
+	}
+	@container nav (width < 20.75rem) {
+		.ph-presenter-steps:has(.ph-loop-end) .ph-audience-screen.ph-tool:not([hidden]) {
+			display: none;
+		}
+	}
+}
+@media (width < 31.5rem) {
+	.ph-presenter-nav:has(.ph-loop-end):has(.ph-audience-screen:not([hidden])) {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+@media (34rem < width < 40rem) and (height < 35rem) {
+	.ph-presenter-nav:has(.ph-loop-end):has(.ph-audience-screen:not([hidden])) .ph-mark-tools + .ph-presenter-strip {
+		grid-column: 1 / -1;
+	}
+}
+@media (40rem <= width <= 48rem) and (height < 35rem) {
+	.ph-presenter-nav:has(.ph-loop-end):has(.ph-audience-screen:not([hidden])) {
+		grid-template-columns: 21rem 9.5rem minmax(0, 1fr);
+	}
+}

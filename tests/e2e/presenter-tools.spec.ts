@@ -117,4 +117,18 @@ test.describe('좁은 발표자 창', () => {
 			}), String(width)).toBe(true);
 		}
 	});
+
+	test('자동 반복 단추 둘이 더해져도 도구가 겹치거나 잘리지 않는다', async ({ page }) => {
+		const view = await openPresenter(page, '/decks/demo/present?loop=30');
+		for (const [width, height] of [[320, 568], [355, 844], [360, 740], [390, 844], [430, 932], [480, 844], [503, 844], [504, 844], [560, 390], [667, 375], [768, 1024]]) {
+			await view.setViewportSize({ width, height });
+			const tools = view.locator('.ph-presenter-nav .ph-tool:visible');
+			await expect(tools, String(width)).toHaveCount(width < 356 ? 9 : 10);
+			expect(await tools.evaluateAll((items) => {
+				const boxes = items.map((item) => item.getBoundingClientRect());
+				return boxes.flatMap((a, i) => a.width >= 44 && a.height >= 44 && a.left >= 0 && a.right <= innerWidth &&
+					boxes.slice(i + 1).every((b) => a.right <= b.left || a.bottom <= b.top) ? [] : [items[i].className + ' ' + a.left + '-' + a.right]);
+			}), width + '×' + height).toEqual([]);
+		}
+	});
 });
