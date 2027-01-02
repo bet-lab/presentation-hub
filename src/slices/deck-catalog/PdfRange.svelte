@@ -35,6 +35,8 @@
 	});
 
 	export function selection() { return selected; }
+	/** 바뀐 목록을 확인하고 다시 받은 뒤에는 앞 안내를 거둔다. */
+	export function confirm() { notice = ''; }
 
 	/** 판이 바뀌어도 앞서 적은 번호를 다른 장에 넘기지 않는다. 남은 id만 새 번호로 바꿔 보여 준다. */
 	export function refresh() {

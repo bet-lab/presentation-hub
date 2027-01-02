@@ -77,7 +77,7 @@
 	const grid = $derived(handoutGrid(selection?.totals.slide ?? 0, settings.perPage, settings.ruled));
 	const totals = $derived(!selection || (!run && !ranging && stale) ? undefined : { ...selection.totals, handout: grid.sheets });
 	const summary = $derived(selection && [
-		selection.name, '슬라이드 ' + selection.totals.slide + '장',
+		selection.name, '슬라이드 ' + selection.totals.slide + '장', !ranging && selection.excluded ? selection.excluded + '장 제외' : '',
 		format === 'pdf' && totals ? (handout ? '용지 ' : 'PDF ') + totals[pages] + '쪽' : '', format !== 'pdf' && notes ? '노트 포함' : '노트 없음'
 	].filter(Boolean).join(' · '));
 	const missing = $derived(run || ranging ? selection?.missing ?? [] : (stale ? reported : null) ?? deck?.missing ?? []);
@@ -175,8 +175,17 @@
 		try {
 			const response = await fetch(href, { method: 'HEAD', cache: 'no-store', signal: mine.signal });
 			if (mine.signal.aborted || selection !== checked) return;
-			if (response.status === 409) {
+			if (response.status === 412) {
 				panel?.refresh();
+				return;
+			}
+			if (response.status === 409) {
+				// 받을 수 없는 까닭은 본문에 있다. HEAD 답에는 본문이 없어 한 번 더 묻고, 그사이 준비된 파일은 여기서 읽지 않는다.
+				const asked = await fetch(href, { cache: 'no-store', signal: mine.signal });
+				const reason = asked.status === 409 ? await asked.text() : void asked.body?.cancel();
+				if (mine.signal.aborted) return;
+				panel?.confirm();
+				problem = reason || '파일이 준비됐습니다. 다시 받아 주세요.';
 				return;
 			}
 			if (!response.ok || wait) {

@@ -74,8 +74,8 @@ it('굽기를 마친 덱의 파일을 그대로 내려주고, 덱을 고치면 �
 	await expect.poll(state, wait).toBe('ready');
 	const current = await live.decks();
 	expect((await live.offline('talk', { run: 'short' })).status).toBe(400);
-	expect((await live.offline('talk', { tag: '이전 판' })).status).toBe(409);
-	expect((await live.offline('talk', { generation: '이전 세대' })).status).toBe(409);
+	expect((await live.offline('talk', { tag: '이전 판' })).status).toBe(412);
+	expect((await live.offline('talk', { generation: '이전 세대' })).status).toBe(412);
 	const first = await live.offline('talk', { tag: current.decks[0].tag, generation: current.generation });
 	expect(first.status).toBe(200);
 	expect(Object.fromEntries(first.headers)).toMatchObject({

@@ -6,12 +6,13 @@ afterEach(() => {
 	localStorage.clear();
 });
 
-it('구성은 덱과 작업 공간별로 기억하고 사본과 발표 이외의 문서는 기록을 바꾸지 않는다', () => {
+it('구성은 덱과 작업 공간별로 기억하고 저장 전 사본에서 고른 것도 이으며 발표 이외의 문서는 기록을 바꾸지 않는다', () => {
 	rememberPresentation('/decks/talk/presenter?run=short&order=first');
 	rememberPresentation('/w/%ED%8C%80/decks/talk/presenter?run=long');
-	rememberPresentation('/decks/talk/presenter?copy=held&run=other');
 	rememberPresentation(null);
 	expect(recentRun('talk')).toBe('short');
+	rememberPresentation('/decks/talk/presenter?copy=held&run=other');
+	expect(recentRun('talk')).toBe('other');
 	expect(recentRun('another')).toBe('');
 	expect(recentRun('talk', '팀')).toBe('long');
 	rememberPresentation('/decks/talk/presenter');

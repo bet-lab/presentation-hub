@@ -1,13 +1,13 @@
 const lifetime = 12 * 60 * 60 * 1000;
 const key = (id: string, workspace?: string) => 'ph-last-run:' + JSON.stringify([workspace ?? null, id]);
 
-/** 허브의 발표 문서만 발표자 보기 주소를 받는다. 사본은 저장된 덱의 구성을 덮지 않는다. */
+/** 허브의 발표 문서만 발표자 보기 주소를 받는다. 저장 전 사본에서 고른 구성도 적는다. 저장한 덱에 그 구성이 없으면 내보내기 창이 전체로 연다. */
 export function rememberPresentation(presenter: string | null) {
 	if (!presenter) return;
 	try {
 		const url = new URL(presenter, location.origin);
 		const match = /^(?:\/w\/([^/]+))?\/decks\/([^/]+)\/presenter$/.exec(url.pathname);
-		if (!match || url.searchParams.has('copy')) return;
+		if (!match) return;
 		const name = key(decodeURIComponent(match[2]), match[1] && decodeURIComponent(match[1]));
 		const run = url.searchParams.get('run');
 		if (run) localStorage.setItem(name, JSON.stringify({ run, at: Date.now() }));

@@ -76,7 +76,7 @@ test('미리 구운 덱과 구분해 선택한 발표 순서만 HTML·ZIP·PDF�
 		for (const format of ['HTML', 'ZIP', 'PDF']) {
 			await show();
 			await run.selectOption('short');
-			await expect(dialog.locator('summary')).toContainText('요약 순서 · 슬라이드 2장 · 노트 없음');
+			await expect(dialog.locator('summary')).toContainText('요약 순서 · 슬라이드 2장 · 1장 제외 · 노트 없음');
 			await expect(dialog.locator('#pdf-list')).toBeHidden();
 			await dialog.locator('summary').click();
 			await expect(dialog.locator('#pdf-list')).toContainText('제외한 슬라이드 1장은 넣지 않습니다.');
@@ -126,7 +126,7 @@ test('미리 구운 덱과 구분해 선택한 발표 순서만 HTML·ZIP·PDF�
 		await expect(dialog.getByRole('link', { name: '받기' })).toHaveCount(0);
 		await expect(run).toHaveCount(0);
 		await dialog.getByRole('button', { name: '전체 슬라이드 확인' }).click();
-		await expect(dialog.locator('summary')).toContainText('슬라이드 3장 · 노트 없음');
+		await expect(dialog.locator('summary')).toContainText('슬라이드 3장 · 1장 제외 · 노트 없음');
 	} finally {
 		await hub?.close();
 		await content.cleanup();

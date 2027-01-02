@@ -592,7 +592,8 @@ export function createLiveBakes(o: Options) {
 			const list = await decks();
 			const found = list.decks.find((deck) => deck.id === id);
 			if ((tag != null && tag !== found?.tag) || (generation != null && generation !== list.generation)) {
-				return plainText(409, '덱이 바뀌었습니다. 내보내기 창을 다시 열어 확인해 주세요.');
+				// 고른 판과 다르다는 답만 번호를 가른다. 창은 이 답에서만 목록을 다시 읽고, 다른 까닭은 글로 보인다.
+				return plainText(412, '덱이 바뀌었습니다. 내보내기 창을 다시 열어 확인해 주세요.');
 			}
 			if (found?.excluded && !found.segmentCount) return plainText(409, NO_SLIDES_TO_EXPORT);
 			const bake = found?.bake;
@@ -601,7 +602,10 @@ export function createLiveBakes(o: Options) {
 			const good = bake.state === 'ready' || bake.state === 'placeholder';
 			if (good && !zip && bake.html === 'too-large') return plainText(409, 'HTML 크기 한도를 넘었습니다. ZIP으로 받아 주세요.');
 			const file = good && publication ? publishedFile(o, id, publication.stamp, format) : null;
-			if (!file) return plainText(409, '받을 수 있는 파일이 없습니다. 덱 목록에서 상태를 확인해 주세요.');
+			if (!file) {
+				return plainText(409, bake.state === 'checking' ? '파일을 만들고 검사하는 중입니다. 잠시 뒤 다시 받아 주세요.'
+					: '받을 수 있는 파일이 없습니다. 덱 목록에서 상태를 확인해 주세요.');
+			}
 			if (notes) return deckFile(id, format, { size: file.size, bytes: file.slice(0, file.size) });
 			const { withoutNotes } = o;
 			const silent = withoutNotes && await (zip ? zipWithoutNotes(file, withoutNotes) : htmlWithoutNotes(file, withoutNotes)).catch(() => null);

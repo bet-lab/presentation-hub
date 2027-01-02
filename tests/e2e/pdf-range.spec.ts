@@ -330,9 +330,11 @@ test('전체 파일을 받기 직전에 변경과 연결을 확인하고 중복 
 	const release = Promise.withResolvers<void>();
 	await page.route('**/five/offline?*', async route => {
 		requests.push(route.request().method());
-		if (requests.length === 1) return route.fulfill({ status: 409 });
+		if (requests.length === 1) return route.fulfill({ status: 412 });
 		if (requests.length === 2) return route.abort();
-		if (requests.length === 3) await release.promise;
+		if (requests.length === 3) return route.fulfill({ status: 409 });
+		if (requests.length === 4) return route.fulfill({ status: 409, contentType: 'text/plain; charset=utf-8', body: '노트를 빼지 못했습니다.' });
+		if (requests.length === 5) await release.promise;
 		await route.fulfill({ status: 200, body: '' }).catch(() => {});
 	});
 	await page.goto(hub.url + '/decks');
@@ -342,12 +344,15 @@ test('전체 파일을 받기 직전에 변경과 연결을 확인하고 중복 
 	await expect(dialog(page)).toContainText('덱이나 발표 구성이 바뀌었습니다');
 	await link.click();
 	await expect(dialog(page)).toContainText('연결');
+	await link.click();
+	await expect(dialog(page).getByTestId('export-state')).toHaveText('노트를 빼지 못했습니다.');
+	await expect(dialog(page)).not.toContainText('발표 구성이 바뀌었습니다');
 	await link.evaluate(el => { (el as HTMLElement).click(); (el as HTMLElement).click(); });
-	await expect.poll(() => requests.length).toBe(3);
+	await expect.poll(() => requests.length).toBe(5);
 	await dialog(page).getByRole('button', { name: '취소' }).click();
 	release.resolve();
 	await expect(dialog(page)).toBeHidden();
 	await (await deckMenuItem(page, '다섯 장', '내보내기…')).click();
 	await expect(link).toBeVisible();
-	expect(requests).toEqual(['HEAD', 'HEAD', 'HEAD']);
+	expect(requests).toEqual(['HEAD', 'HEAD', 'HEAD', 'GET', 'HEAD']);
 });
