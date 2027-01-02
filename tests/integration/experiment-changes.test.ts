@@ -14,7 +14,7 @@ import { deck, name, openChanges, segment } from './changes-fixture.ts';
 import { fixture, format, path } from './deck-save-fixture.ts';
 
 type Body = {
-	blocks: { code: string; message: string }[];
+	blocks: { code: string; message: string; waiting?: true }[];
 	decks: { id: string; canvas: object; segments: { id: string; kind: string; causes: string[]; both: boolean }[] }[];
 };
 const rows = ({ decks }: Body) =>
@@ -79,7 +79,7 @@ describe('비교', () => {
 
 	it('그림을 그린 두 세대를 싣고, 세대가 지금 파일의 것이 아니면 글이나 테마만 바뀐 실험도 막는다', async () => {
 		const { build, changes, edit } = await openChanges({ ...deck(segment('a'), segment('b')), theme: 'paper' }, { 'themes/paper/theme.css': ':root{}\n' });
-		const unread = [{ code: 'build', message: '실험의 컴포넌트를 아직 읽지 못해 어느 슬라이드가 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.' }];
+		const unread = [{ code: 'build', message: '실험의 컴포넌트를 아직 읽지 못해 어느 슬라이드가 바뀌는지 확인하지 못했습니다. 잠시 뒤 다시 확인하세요.', waiting: true }];
 		await edit({ [path]: format({ ...deck(segment('a', '실험'), segment('b')), theme: 'paper' }) });
 		expect(await changes()).toMatchObject({ blocks: [], built: { now: 'gen-live', next: 'gen-paper' } });
 		// 앞 세대로 그린 그림이 나오므로 바뀐 구간을 알아도 승인하게 두지 않는다.
@@ -320,6 +320,7 @@ describe('승인', () => {
 			const body = await changes();
 			expect(codes(body)[0]).toBe('build');
 			expect(body.blocks[0].message).toContain(text);
+			expect(body.blocks[0].waiting).toBe(text === unopened || undefined);
 			expect(body.tag).toBe(seen.tag);
 			expect(await post('land', seen.tag)).toMatchObject({ status: 409, body: { message: body.blocks[0].message } });
 		}

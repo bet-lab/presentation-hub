@@ -51,6 +51,7 @@ beforeEach(() => {
 afterEach(async () => {
 	await close?.();
 	close = undefined;
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 	vi.clearAllMocks();
 });
@@ -137,6 +138,90 @@ it('범위 조회 중이나 실패 뒤에도 다른 관리는 열고, 다시 확
 	for (const part of ['책', '덱 설정 1개 변경', '슬라이드 3번', '옛 책', '덱 삭제', '삭제할 슬라이드 1번',
 		'decks/book/deck.json', 'decks/old/deck.json', 'notes.txt', 'tsconfig.json', '타입 검사']) expect(dialog()).toContain(part);
 	expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+});
+
+const unopened = { code: 'build', waiting: true, message: '컴포넌트를 아직 읽지 못했습니다. 잠시 뒤 다시 확인하세요.' };
+const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/changes')).length;
+/** 읽는 중이라 막힌 창을 가짜 시계로 연다 */
+const showWaiting = async (blocks: object[] = [unopened]) => {
+	vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+	answers.push(status(managed));
+	scope = summary({ blocks });
+	vi.mocked(fetch).mockImplementation(async (url) => {
+		if (!String(url).endsWith('/changes')) return answers.shift() ?? Promise.reject(new Error('받지 않은 요청이다'));
+		return (await (scope ?? summary())).clone();
+	});
+	show('paper');
+	await vi.waitFor(() => expect(dialog()).toContain('수정한 덱'));
+};
+
+it('읽는 중이라 막혔으면 누르지 않아도 다시 확인하고, 그동안 초점과 펼친 목록을 그대로 둔다', async () => {
+	await showWaiting();
+	expect(dialog()).toContain('자동으로 다시 확인합니다.');
+	expect(dialog()).not.toContain('잠시 뒤 다시 확인하세요.');
+	const list = document.querySelector<HTMLDetailsElement>('[role=dialog] details');
+	const title = list?.querySelector('summary');
+	if (!list || !title) throw new Error('변경 파일 목록이 없다');
+	list.open = true;
+	title.focus();
+	await vi.advanceTimersByTimeAsync(3000);
+	expect(reads()).toBe(2);
+	expect(dialog()).not.toContain('상태를 확인하고 있습니다.');
+	// 한 번 읽지 못해도 이어 간다.
+	scope = new Response(null, { status: 503 });
+	await vi.advanceTimersByTimeAsync(3000);
+	expect(dialog()).toContain('자동으로 다시 확인합니다.');
+	scope = summary();
+	await vi.advanceTimersByTimeAsync(3000);
+	expect(dialog()).toContain('라이브에 합치기');
+	expect(dialog()).not.toContain('자동으로 다시 확인합니다.');
+	expect(list.isConnected && list.open).toBe(true);
+	expect(document.activeElement).toBe(title);
+	const done = reads();
+	await vi.advanceTimersByTimeAsync(10_000);
+	expect(reads()).toBe(done);
+});
+
+it('2분이 지나도 풀리지 않으면 멈추고 직접 확인하게 한다', async () => {
+	await showWaiting();
+	await vi.advanceTimersByTimeAsync(130_000);
+	expect(dialog()).toContain(unopened.message);
+	expect(dialog()).not.toContain('자동으로 다시 확인합니다.');
+	const done = reads();
+	expect(done).toBeGreaterThan(30);
+	await vi.advanceTimersByTimeAsync(30_000);
+	expect(reads()).toBe(done);
+	answers.push(status(managed));
+	scope = summary();
+	await press('상태 다시 확인');
+	await vi.waitFor(() => expect(dialog()).toContain('라이브에 합치기'));
+});
+
+it('다른 작업을 확인받는 동안과 창을 닫은 뒤에는 다시 확인하지 않는다', async () => {
+	await showWaiting();
+	await press('파일로 편집하기');
+	await vi.waitFor(() => expect(dialog()).toContain('파일로 편집하기 확인'));
+	const before = reads();
+	await vi.advanceTimersByTimeAsync(10_000);
+	expect(reads()).toBe(before);
+	await press('취소');
+	await vi.advanceTimersByTimeAsync(3000);
+	expect(reads()).toBeGreaterThan(before);
+	await close?.();
+	close = undefined;
+	const closed = reads();
+	await vi.advanceTimersByTimeAsync(10_000);
+	expect(reads()).toBe(closed);
+});
+
+it.each([
+	['고쳐야 풀리는 까닭이면', [{ code: 'build', message: '실험의 마지막 빌드가 실패했습니다.' }]],
+	['고쳐야 풀리는 까닭이 함께 있으면', [unopened, { code: 'both', message: '라이브 변경을 가져오세요.' }]]
+])('%s 다시 확인하지 않고 까닭을 모두 보인다', async (_, blocks) => {
+	await showWaiting(blocks);
+	for (const { message } of blocks) expect(document.body.textContent).toContain(message);
+	await vi.advanceTimersByTimeAsync(10_000);
+	expect(reads()).toBe(1);
 });
 
 it('다른 화면에서 버렸으면 보던 화면에 남는다', async () => {

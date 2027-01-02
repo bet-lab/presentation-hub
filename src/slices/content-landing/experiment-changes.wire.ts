@@ -42,7 +42,8 @@ export type DeckChange = {
 	both: boolean;
 	segments: SegmentChange[];
 };
-export type ChangeBlock = { code: 'dirty' | 'catchup' | 'build' | 'both' | 'conflict' | 'finals' | 'readonly'; message: string };
+/** waiting은 사람이 고치지 않아도 빌드가 끝나면 풀리는 까닭이다. */
+export type ChangeBlock = { code: 'dirty' | 'catchup' | 'build' | 'both' | 'conflict' | 'finals' | 'readonly'; message: string; waiting?: true };
 export type ChangesJson = {
 	live: string;
 	head: string;
