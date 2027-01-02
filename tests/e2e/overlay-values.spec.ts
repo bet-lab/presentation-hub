@@ -98,11 +98,12 @@ test('적은 글꼴·굵기·크기·자리·폭·단 비율이 발표 화면에
 	const stops = await presented(page);
 	const cover = one(stops[STOP.cover]!, 'h1.');
 	expect(cover).toMatchObject({ size: '72px', weight: '400', family: expect.stringContaining('night-field__body') });
-	const [heading, item, image] = [one(stops[STOP.columns]!, 'h2.'), one(stops[STOP.columns]!, 'li.', 1), one(stops[STOP.columns]!, 'img.')];
+	// 글자 값은 요점의 표지와 나뉜 글 요소에 걸린다
+	const [heading, item, image] = [one(stops[STOP.columns]!, 'h2.'), one(stops[STOP.columns]!, 'span.', 1), one(stops[STOP.columns]!, 'img.')];
 	// 테마의 슬라이드 제목은 36px, 본문은 28px 이다
 	expect(Number.parseFloat(heading.size)).toBeCloseTo(39.6, 3);
 	expect(item).toMatchObject({ size: '30px', weight: '300', family: expect.stringContaining('night-field__heading') });
-	expect(Number.parseFloat(one(stops[STOP.columns]!, 'li.').size)).toBeCloseTo(30.8, 3);
+	expect(Number.parseFloat(one(stops[STOP.columns]!, 'span.').size)).toBeCloseTo(30.8, 3);
 	expect(image.box[2]).toBeCloseTo(300, 1);
 	// 설명은 폭을 바꾼 그림의 바로 아래로 따라온다
 	const caption = one(stops[STOP.columns]!, 'figcaption.');
@@ -258,5 +259,5 @@ test('테마를 견줄 때는 덱 전체 글자를 빼고 그 사실을 적는�
 	await seek(page, STOP.columns);
 	await expect(page.locator(active + ' h2')).toHaveCSS('font-size', '36px');
 	// 구간의 값은 그대로 건다
-	await expect(page.locator(active + ' li').nth(1)).toHaveCSS('font-size', '30px');
+	await expect(page.locator(active + ' li > span').nth(1)).toHaveCSS('font-size', '30px');
 });

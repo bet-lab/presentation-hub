@@ -20,7 +20,8 @@ test.use({ more: { decks: [show, recovery] } });
 test.describe.configure({ timeout: 120_000 });
 
 async function at(page: Page, index: number) {
-	await page.waitForFunction(i => location.hash.endsWith('&at=' + i), index, { timeout: 10_000 });
+	// 다시 연 창의 주소에는 화면이 뜨기 전부터 자리가 적혀 있다.
+	await page.waitForFunction(i => '__deck' in window && location.hash.endsWith('&at=' + i), index, { timeout: 10_000 });
 	await ready(page);
 }
 
