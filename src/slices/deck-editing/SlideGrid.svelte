@@ -23,10 +23,10 @@
 	import { cellAfter, goToCell } from './scene-choice.client.ts';
 	import { chooseAll, liftRow, neighbor, pickRow, segmentRows, writing, type MoveLift, type MoveRequest, type Row } from './segment-list.client.ts';
 	import { showRow } from './segment-moves.client.ts';
-	import { gapStops, sectionStanding, sectionStep, isSettled, markGap, nearestMark, moveText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
+	import { gapStops, sectionStanding, sectionStep, unchangedDrop, markGap, nearestMark, moveText, restIndex, stepStop, type Mark } from './segment-order.client.ts';
 	import { searchRows } from './segment-search.client.ts';
 	import SectionName from './SectionName.svelte';
-	import { consecutive, membershipAt } from './sections.client.ts';
+	import { consecutive } from './sections.client.ts';
 	import RunEditor from './RunEditor.svelte';
 	import SkipItems from './SkipItems.svelte';
 	import { tileGrid } from './slide-view.client.ts';
@@ -281,10 +281,7 @@
 		}), { x, y });
 		const at = next && markGap(deck.segments, next);
 		if (!next || at === null || lifted.ids.includes(next.id)) return null;
-		if (!isSettled(deck.segments, lifted.ids, at)) return next;
-		if (!deck.sections) return null;
-		const target = membershipAt(deck, lifted.ids, restIndex(deck.segments, lifted.ids, at), next.side);
-		return target.keep || target.section === deck.segments.find(row => row.id === lifted?.id)?.section ? null : next;
+		return unchangedDrop(deck, lifted.ids, at, next.side) ? null : next;
 	}
 	const onDragStart: DragDropEventHandlers['onDragStart'] = ({ operation }) => {
 		const id = String(operation.source?.id).replace(/^tile:/, '');

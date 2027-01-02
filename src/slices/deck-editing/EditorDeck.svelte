@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { X } from '@lucide/svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import { Textarea } from '$hub-ui/ui/textarea/index.ts';
@@ -26,6 +26,8 @@
 	import { holdStrayFiles } from './stray-files.client.ts';
 
 	let props: EditorProps = $props();
+	// 첫 슬라이드를 자동으로 고를 때에도 주소가 바뀌므로 열기 전 주소를 기억한다.
+	const requested = untrack(() => props.position?.segment);
 	const { Composer, address, keepDrafts, openEvents } = editorPins();
 	let interactive = $state(false);
 	let scrubbing = $state(false);
@@ -171,7 +173,7 @@
 			<div bind:this={root} class="min-w-0 scroll-mt-bar" data-deck-editor={view.deck.id}>
 				<EditorPanels {snapshot} {actions} offline={tab.offline} run={tab.run} pause={session.pause} {rename} pinActive={pins.active} pinExpanded={pins.expanded} {past} {setPast} trips={tool.trips + tab.resumes} overview={spread ? overview : null} bind:this={panels}>
 					{#snippet outline(stacked)}
-						<SegmentList {stacked} {view} {actions} {expand} move={(request) => mover?.move(request)} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
+						<SegmentList {requested} {stacked} {view} {actions} {expand} move={(request) => mover?.move(request)} send={(way) => sender?.open(way)} bring={(opener) => importer?.open(opener)} bind:this={list} />
 					{/snippet}
 					{#snippet stage(stacked)}
 						<HistoryBar {view} {session} save={snapshot.save} offline={tab.offline} {leave} close={closePast} />

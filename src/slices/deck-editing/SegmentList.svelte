@@ -41,8 +41,8 @@
 	import SegmentMenu from './SegmentMenu.svelte';
 	import type { SendWay } from './segment-send.client.ts';
 
-	let { view, actions, send, bring, stacked, move, expand }: EditorPart & {
-		stacked: boolean; send(way: SendWay): void; bring(opener: HTMLElement): void;
+	let { view, actions, send, bring, stacked, move, expand, requested }: EditorPart & {
+		requested?: string; stacked: boolean; send(way: SendWay): void; bring(opener: HTMLElement): void;
 		move(request: MoveRequest): void;
 		/** 전체 보기를 연다 */
 		expand(): void;
@@ -389,7 +389,7 @@
 	let previous: string | undefined;
 	$effect(() => {
 		const id = current;
-		if (id && id !== previous) untrack(() => unfold(id));
+		if (id && id !== previous && (previous || id === requested)) untrack(() => unfold(id));
 		previous = id;
 	});
 	$effect(() => {
@@ -471,7 +471,7 @@
 	};
 	function point(start: Lift | MadeLift, at: { x: number; y: number }) {
 		if (!deck.sections) return destination(start, list, at);
-		target = sectionDestination(list, at);
+		target = sectionDestination(list, at, deck, start.kind === 'move' ? start.ids : []);
 		return target?.gap ?? null;
 	}
 	const onDragMove: DragDropEventHandlers['onDragMove'] = ({ operation, to }) => {

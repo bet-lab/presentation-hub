@@ -1,9 +1,9 @@
 import { expect, it } from 'vitest';
 import { planConflict } from './conflict-plan.client.ts';
-import { mergeDecks } from './deck-merge.client.ts';
+import { mergeDecks, startingDeck } from './deck-merge.client.ts';
 import { applyEdit, copySegments, type EditJson } from './edit.client.ts';
 import { markGap, restIndex, sectionStep } from './segment-order.client.ts';
-import type { DeckJson, SegmentJson } from './format.wire.ts';
+import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 
 const scenes = { scenes: [{
 	id: 'board', name: '보드', version: 1, kind: 'continuous' as const, continuable: true,
@@ -106,10 +106,10 @@ it('모르는 소속은 이동해도 그대로 남기고 그 뒤에 새로 넣�
 
 const plan = (mine: DeckJson, theirs: DeckJson) => planConflict(deck, mine, theirs, { commit: null, sceneOf: ({ scene }) => scene });
 
-it('서로 다른 장에 만든 두 구역을 장 차례로 합친다', () => {
+it('서로 다른 장에 만든 두 구역을 기존 이름 뒤에 함께 남긴다', () => {
 	const first = change({ kind: 'groupSection', ids: ['a'], id: 'new', name: '머리' });
 	const last = change({ kind: 'groupSection', ids: ['d'], id: 'last', name: '끝' });
-	expect(mergeDecks(deck, last, first)?.sections?.map(({ id }) => id)).toEqual(['new', 'one', 'two', 'last']);
+	expect(mergeDecks(deck, last, first)?.sections?.map(({ id }) => id)).toEqual(['one', 'two', 'last', 'new']);
 });
 
 it('삭제와 노트 중 남기는 장의 이름만 되살리고 버리는 쪽의 새 구역은 남기지 않는다', () => {
@@ -177,4 +177,60 @@ it('구역 경계에서 한 번은 소속만, 한 번 더 옮기면 차례를 �
 	expect(membership(down)).toEqual(['one', 'last', 'last', 'last']);
 	expect(step(up, 'c', -1).segments.map(row => row.id)).toEqual(['a', 'c', 'b', 'd']);
 	expect(step(down, 'b', 1).segments.map(row => row.id)).toEqual(['a', 'c', 'b', 'd']);
+});
+
+it('한쪽만 바꾸거나 양쪽이 같은 덱은 구역이 떨어지거나 비어 있어도 글자까지 같다', () => {
+	let seed = 228;
+	const random = (size: number) => {
+		seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+		return Math.floor(seed / 2 ** 32 * size);
+	};
+	const names = [...deck.sections ?? [], { id: 'empty', name: '빈 구역' }];
+	for (let i = 0; i < 256; i++) {
+		const next = {
+			...deck, sections: random(2) ? names : names.toReversed(),
+			segments: deck.segments.map(row => ({ ...row, section: ['one', 'two', undefined][random(3)] }))
+		};
+		for (const [mine, theirs] of [[next, deck], [deck, next], [next, structuredClone(next)]]) {
+			const result = mergeDecks(deck, mine, theirs);
+			expect(result && formatDeck(result)).toBe(formatDeck(next));
+		}
+	}
+});
+
+it('떨어진 구역과 빈 이름, 구역 목록 차례를 보존해 답을 잃은 저장과 바깥 노트를 찾는다', () => {
+	const before = {
+		...deck, sections: [{ id: 'empty', name: '남길 이름' }, ...deck.sections?.toReversed() ?? []],
+		segments: deck.segments.map(row => row.id === 'd' ? { ...row, section: 'one' } : row)
+	};
+	const sent = change({ kind: 'setNotes', id: 'a', notes: '보냄' }, before);
+	const outside = { kind: 'setNotes', id: 'c', notes: '다른 곳' } as const;
+	const expected = change(outside, sent);
+	expect(mergeDecks(before, sent, change(outside, before))).toEqual(expected);
+	expect(startingDeck(before, [sent], expected)).toEqual(sent);
+	const conflict = planConflict(before, sent, change(outside, before), { commit: null, sceneOf: ({ scene }) => scene });
+	const detached: number[] = [];
+	expect(conflict.resolve(new Map(), detached)).toEqual(expected);
+	expect(detached).toEqual([]);
+});
+
+it('구역 풀기와 이름 바꾸기는 묻지 않고 남은 장에만 바뀐 이름을 쓴다', () => {
+	const loose = change({ kind: 'ungroupSection', id: 'one' });
+	const renamed = change({ kind: 'renameSection', id: 'one', name: '서론' });
+	expect(plan(loose, renamed).choices).toEqual([]);
+	expect(mergeDecks(deck, renamed, loose)).toEqual(loose);
+	const added = change({ kind: 'insert', index: 2, id: 'e', scene: 'board', seed: 4, props: { title: '추가' } }, renamed);
+	expect(mergeDecks(deck, loose, added)?.sections).toEqual(renamed.sections);
+});
+
+it('복제로 이미 떨어진 구역은 남기고 합치면서 처음 끊긴 다른 구역만 알린다', () => {
+	const mine = change({ kind: 'groupSection', id: 'new', ids: ['c', 'd'], name: '결론' });
+	const copied = copySegments(deck, ['a']);
+	if (!copied.ok) throw new Error('복사 실패');
+	const other = change({ kind: 'duplicate', ids: ['e'], index: 3, parts: [], clip: copied.clip });
+	expect(mergeDecks(deck, mine, other)).toBeNull();
+	const detached: number[] = [];
+	const joined = plan(mine, other).resolve(new Map(), detached);
+	expect(detached).toEqual([5]);
+	expect(joined && membership(joined)).toEqual(['one', 'one', 'new', 'one', undefined]);
 });

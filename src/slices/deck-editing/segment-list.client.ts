@@ -7,7 +7,7 @@ import type { EditorActions, EditorPart, EditorView } from './editor.client.ts';
 import { formatDeck, type DeckJson, type SegmentJson } from './format.wire.ts';
 import { deckUrl } from './save-api.wire.ts';
 import { readPositions } from './segment-list.wire.ts';
-import { restIndex } from './segment-order.client.ts';
+import { restIndex, unchangedDrop } from './segment-order.client.ts';
 import { segmentTitle } from './segment-title.wire.ts';
 import { shotOf, type Shot } from './take-view.client.ts';
 import { lookName } from './picture-look.client.ts';
@@ -390,7 +390,16 @@ export async function readPictures(
 export type SectionDrop = { gap: number; side: 'before' | 'after'; header?: number; edge?: 'before' | 'after' };
 
 /** 머리줄의 위는 앞 구역 끝, 아래는 이 구역 처음이다. 접혔으면 머리줄 전체가 그 구역 끝이다. */
-export function sectionDestination(list: HTMLElement, { x, y }: { x: number; y: number }): SectionDrop | null {
+export function sectionDestination(list: HTMLElement, point: { x: number; y: number }, deck: DeckJson, ids: readonly string[]): SectionDrop | null {
+	const spot = pointedSection(list, point);
+	if (!spot || !ids.length) return spot;
+	const index = spot.gap - (spot.side === 'after' ? 1 : 0);
+	const over = deck.segments[index];
+	if (spot.header === undefined && over && ids.includes(over.id)) return null;
+	return unchangedDrop(deck, ids, spot.gap, spot.side) ? null : spot;
+}
+
+function pointedSection(list: HTMLElement, { x, y }: { x: number; y: number }): SectionDrop | null {
 	const box = list.getBoundingClientRect();
 	if (x < box.left || x >= box.right || y < box.top || y >= box.bottom) return null;
 	for (const element of list.querySelectorAll<HTMLElement>('[data-segment-index], [data-section-first]')) {

@@ -25,6 +25,18 @@ export function reordered<T extends Row>(rows: readonly T[], ids: readonly strin
 export const isSettled = (rows: Rows, ids: readonly string[], gap: number): boolean =>
 	reordered(rows, ids, gap).every((row, index) => row === rows[index]);
 
+/** 차례가 같더라도 구역 경계를 넘어 소속만 바꾸는 자리는 남긴다. */
+export function unchangedDrop(deck: DeckJson, ids: readonly string[], gap: number, side: Mark['side']) {
+	if (!isSettled(deck.segments, ids, gap)) return false;
+	if (!deck.sections) return true;
+	// 자기 머리줄 바로 아래에 놓으면 뺀 뒤의 이웃 대신 원래 소속을 가리킨다.
+	const anchor = deck.segments[gap - (side === 'after' ? 1 : 0)];
+	if (anchor && ids.includes(anchor.id)) return true;
+	const index = restIndex(deck.segments, ids, gap);
+	const target = membershipAt(deck, ids, index, side);
+	return target.keep || target.section === deck.segments[index]?.section;
+}
+
 /** 그 자리의 틈. 덱에 없는 구간이면 null이다 */
 export function markGap(rows: Rows, { id, side }: Mark): number | null {
 	const index = rows.findIndex((row) => row.id === id);

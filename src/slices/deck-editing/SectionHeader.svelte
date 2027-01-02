@@ -11,6 +11,7 @@
 		block: SectionBlock; folded: boolean; placement?: 'before' | 'after'; toggle(): void; rename(from: HTMLElement): void; select(): void; shift(step: -1 | 1): void;
 	} = $props();
 	let trigger: HTMLButtonElement | null = $state(null);
+	const selectionId = $props.id();
 	const touch = '[@media(hover:none)]:min-h-11';
 	const ids = $derived(view.deck.segments.filter((row) => row.section === block.id).map((row) => row.id));
 	const chosen = $derived(block.ids.filter(id => view.chosen.includes(id)).length);
@@ -19,11 +20,12 @@
 <li class={['relative flex items-center gap-1 bg-muted px-2 py-1', { chosen: folded && chosen > 0 }]}
 	data-section-header data-section-first={block.first} data-fold-end={folded ? block.first + block.ids.length : undefined} data-drop={placement}>
 	<button type="button" class="flex min-h-7 min-w-0 grow items-center gap-2 px-1 text-left {touch}" data-section-toggle
+		aria-label={block.name + ' ' + block.ids.length + '장'} aria-describedby={folded && chosen ? selectionId : undefined}
 		aria-expanded={!folded} onclick={toggle} title={block.name}>
 		{#if folded}<Plus size={15} class="shrink-0" aria-hidden="true" />{:else}<Minus size={15} class="shrink-0" aria-hidden="true" />{/if}
 		<span class="truncate font-semibold">{block.name}</span>
 		<span class="shrink-0 text-xs tabular-nums text-muted-foreground">
-			{#if folded && chosen}{block.ids.length}장 중 <strong class="font-semibold text-foreground">{chosen}장 선택</strong>
+			{#if folded && chosen}{block.ids.length}장 중 <strong id={selectionId} class="font-semibold text-foreground">{chosen}장 선택</strong>
 			{:else}{block.ids.length}장{/if}
 		</span>
 	</button>

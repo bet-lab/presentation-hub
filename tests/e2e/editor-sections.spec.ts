@@ -168,6 +168,9 @@ test('접힌 양 끝 구역을 넘어 이동하고 이어 고르기와 전체 �
 	await heading(page, 'c').press('ControlOrMeta+a');
 	await expect(page.locator('[data-editor-list]')).toContainText('접힌 구역의 3장 포함');
 	await expect(page.locator('[data-section-header]').first()).toContainText('2장 중 2장 선택');
+	await page.goto(site.url + '/decks/chapters/edit');
+	await expect(heading(page, 'c')).toBeVisible();
+	await expect(button(page, '도입 2장')).toHaveAttribute('aria-expanded', 'false');
 	await page.goto(site.url + '/decks/chapters/edit?segment=b');
 	await expect(heading(page, 'b')).toBeVisible();
 	await expect(heading(page, 'e')).toHaveCount(0);
@@ -243,4 +246,50 @@ test('접힌 머리줄에 놓으면 그 구역의 마지막 장 뒤에 들어간
 	await expect(header).toHaveAttribute('data-drop', 'after');
 	await page.mouse.up();
 	expect((await saved(page, site)).segments[2]).toEqual({ ...deck.segments[3], section: 'first' });
+});
+
+test('집은 줄과 원래 소속 그대로인 자리에 놓으면 안내도 저장도 없다', async ({ page, site }) => {
+	await open(page, site, deck);
+	await page.locator('[aria-label="작은 그림"]').click();
+	const saves: string[] = [];
+	page.on('request', request => { if (request.method() === 'PUT') saves.push(request.url()); });
+	const list = page.locator('[data-editor-list]');
+	const header = list.locator('[data-section-header]').last();
+	const label = list.locator('[data-section-placement]');
+	const drag = async (id: string) => {
+		const box = await list.locator('[data-segment-index]').filter({ has: heading(page, id) }).boundingBox();
+		if (!box) throw new Error('슬라이드가 없다');
+		await page.mouse.move(box.x + 100, box.y + box.height * .7);
+		await page.mouse.down();
+		await page.mouse.move(box.x + 100, box.y + box.height * .3, { steps: 10 });
+		await expect(list).toHaveAttribute('data-lifted', '');
+		return box;
+	};
+	const unchanged = async () => {
+		await expect(list.locator('[data-drop]')).toHaveCount(0);
+		await expect(label).toHaveCount(0);
+	};
+	await heading(page, 'b').click();
+	await drag('b');
+	await unchanged();
+	await page.mouse.up();
+	await heading(page, 'a').click({ modifiers: ['Shift'] });
+	const box = await drag('b');
+	await page.mouse.move(box.x + 100, box.y - 12);
+	await unchanged();
+	await page.mouse.up();
+	await heading(page, 'e').click();
+	await drag('e');
+	await unchanged();
+	const at = await header.boundingBox();
+	if (!at) throw new Error('머리줄이 없다');
+	await page.mouse.move(at.x + 100, at.y + 4);
+	await expect(header).toHaveAttribute('data-drop', 'before');
+	await expect(label).toContainText('구역 없음');
+	await page.mouse.move(at.x + 100, at.y + at.height - 4);
+	await unchanged();
+	await page.mouse.up();
+	await expect(button(page, '되돌리기')).toBeDisabled();
+	expect(await saved(page, site)).toEqual(deck);
+	expect(saves).toEqual([]);
 });

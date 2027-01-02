@@ -7,7 +7,7 @@
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import type { EditorActions, EditorView } from './editor.client.ts';
 	import { dropInGap, type MoveLift, type MoveRequest } from './segment-list.client.ts';
-	import { linkedMove, moveText, type LinkedMovePlan } from './segment-order.client.ts';
+	import { linkedMove, moveText, unchangedDrop, type LinkedMovePlan } from './segment-order.client.ts';
 	import { numbers } from './take-removal.client.ts';
 
 	let { actions }: { actions: EditorActions } = $props();
@@ -27,7 +27,7 @@
 		const view = actions.current();
 		const { lift, gapOf, done } = request;
 		const gap = gapOf(lift.ids, view);
-		if (gap === null) return done(null);
+		if (gap === null || (lift.side && unchangedDrop(view.deck, lift.ids, gap, lift.side))) return done(null);
 		const plan = view.writable && lift.revision === view.revision ? planOf(view, request) : null;
 		if (!plan) return done(dropInGap({ view, actions }, lift, gap) ? lift.ids : null);
 		const { order, groups, wide } = plan;
