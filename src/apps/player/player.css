@@ -4,6 +4,8 @@ body {
 	margin: 0;
 	height: 100%;
 	overflow: hidden;
+	/* 슬라이드를 쓸어 넘길 때 브라우저가 앞뒤 페이지로 가거나 새로 고치지 않게 한다 */
+	overscroll-behavior: none;
 	background: #111;
 }
 body {

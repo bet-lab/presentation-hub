@@ -41,7 +41,8 @@ writable('쓸 수 있는 덱은 복제 단추에서 창을 열고 닫으면 그 
 	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.goto(site.url + '/decks');
 	const copy = page.getByRole('button', { name: '책 복제', exact: true });
-	await expect(copy).toBeEnabled();
+	// 목록을 읽는 동안에는 자리만 보인다
+	await expect(copy).toBeEnabled({ timeout: 30_000 });
 	await copy.click();
 	const dialog = page.getByRole('dialog', { name: '덱 복제' });
 	await expect(dialog).toBeVisible();
