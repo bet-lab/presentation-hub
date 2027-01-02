@@ -4,7 +4,7 @@ import { configureMedia, seededRandom, svelteScene, type SceneInput } from '@pre
 import Scene from './Scene.svelte';
 import type { Props } from './scene.ts';
 
-const area = { x: 5, y: 7, width: 80, height: 30, rotation: 20, appear: 0 };
+const area = { group: 0, x: 5, y: 7, width: 80, height: 30, rotation: 20, appear: 0 };
 const picture = { ...area, kind: 'image', src: `media:${'a'.repeat(64)}`, alt: '나비', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 } as const;
 const nextPicture = { ...picture, src: `media:${'b'.repeat(64)}`, alt: '잠자리' };
 const target = document.createElement('div');

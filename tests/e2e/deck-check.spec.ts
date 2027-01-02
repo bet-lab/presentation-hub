@@ -339,8 +339,8 @@ const TOUCHING = {
 };
 
 const text = (value: string, over: object = {}) =>
-	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
-const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: scene === 'free-layout' ? 2 : 1, seed: 1, props, beats: [], ...over });
+	({ kind: 'text', x: 80, y: 80, width: 600, height: 120, rotation: 0, group: 0, appear: 0, text: value, font: '--font-sans', color: '--color-text-primary', ...over });
+const segment = (id: string, scene: string, props: object, over: object = {}) => ({ id, scene, sceneVersion: scene === 'free-layout' ? 3 : 1, seed: 1, props, beats: [], ...over });
 const title = (id: string, over: object = {}) => segment(id, 'title', { title: id }, over);
 const put = (root: string, id: string, segments: unknown[]) =>
 	putDeck(root, id, JSON.stringify({ v: 1, id, title: id, canvas: { w: 1280, h: 720 }, theme: 'default', segments }));

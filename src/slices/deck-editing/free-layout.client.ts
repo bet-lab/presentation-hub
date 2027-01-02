@@ -137,7 +137,7 @@ export function newBox(boxes: readonly JsonValue[], chosen: number, canvas: { w:
 	const scale = Math.min(1, canvas.w * 0.75 / w, canvas.h * 0.75 / h);
 	const width = Math.round(w * scale), height = Math.round(h * scale);
 	const right = canvas.w - width, bottom = canvas.h - height;
-	const made = (x: number, y: number) => ({ kind: what.kind, x, y, width, height, rotation: 0, appear: 0, ...contents(what) });
+	const made = (x: number, y: number) => ({ kind: what.kind, x, y, width, height, rotation: 0, appear: 0, group: 0, ...contents(what) });
 	if (at) return made(clamp(Math.round(at.x - width / 2), 0, right), clamp(Math.round(at.y - height / 2), 0, bottom));
 	const from = boxes[chosen];
 	const taken = new Set(boxes.filter(isBox).map(({ x, y }) => x + ',' + y));

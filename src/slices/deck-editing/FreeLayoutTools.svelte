@@ -2,7 +2,9 @@
 	import { untrack } from 'svelte';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import ToggleButton from '$hub-ui/parts/ToggleButton.svelte';
-	import { Grid2x2, BringToFront, SendToBack, SquareDashedMousePointer } from '@lucide/svelte';
+	import { Group, Ungroup, Grid2x2, BringToFront, SendToBack, SquareDashedMousePointer } from '@lucide/svelte';
+	import type { GroupAction } from './box-groups.client.ts';
+	import { onApple, shortcut } from './editor-clipboard.client.ts';
 	import AlignMenu from './AlignMenu.svelte';
 	import type { BoxPick, EditorPart } from './editor.client.ts';
 	import type { HeldBoxes } from './box-choice.client.ts';
@@ -19,8 +21,8 @@
 		/** 보이지 않는 것까지 고른 상자들. 재생처럼 입력을 잠깐 놓은 동안에도 남는다 */
 		held?: HeldBoxes | null;
 	} = $props();
-	type Selection = { picks: readonly number[]; aim: readonly number[]; rect: Rect | null; grid: boolean; several: boolean };
-	const none: Selection = { picks: [], aim: [], rect: null, grid: false, several: false };
+	type Selection = { later: number; groupAction: GroupAction | null; picks: readonly number[]; aim: readonly number[]; rect: Rect | null; grid: boolean; several: boolean };
+	const none: Selection = { later: 0, groupAction: null, picks: [], aim: [], rect: null, grid: false, several: false };
 	let controls = $state.raw<ReturnType<typeof bindLayoutTools>>(null);
 	let selection = $state.raw(none);
 	const result = $derived(drawing(view));
@@ -28,11 +30,13 @@
 	const boxes = $derived(view.segment?.props.boxes);
 	const last = $derived(Array.isArray(boxes) ? boxes.length - 1 : -1);
 	const count = $derived(selection.picks.length);
+	// 글 확정 뒤 새 그림이 오기 전에는 정렬이 먼저 새 선택을 안다.
+	const multiple = $derived(count > 1 ? count : selection.aim.length);
 	/** 앞뒤 순서는 하나씩 바꾼다 */
 	const one = $derived(count === 1 ? selection.picks[0] : null);
 	/** 끄는 동안의 자리와 크기. 적어 고치는 칸은 속성에만 있고 놓을 때까지 바뀌지 않는다 */
 	const status = $derived.by(() => {
-		if (selection.aim.length > 1) return selection.aim.length + '개 선택';
+		if (multiple > 1) return multiple + (selection.groupAction === 'ungroup' ? '개 묶음' : '개 선택');
 		if (!selection.rect) return '';
 		const { x, y, width, height } = selection.rect;
 		return `X ${Math.round(x)} Y ${Math.round(y)} · ${Math.round(width)}×${Math.round(height)}`;
@@ -70,6 +74,7 @@
 	});
 	/** 고른 상자를 푼다 */
 	export const clear = () => controls?.choose([]);
+	export const group = (how: GroupAction) => controls?.group(how);
 	$effect(() => {
 		const next = view, binding = controls;
 		untrack(() => binding?.sync(next));
@@ -82,7 +87,12 @@
 	});
 </script>
 
-<div data-slot="free-layout-tools" data-picked={selection.picks.join(' ') || undefined} role="group" aria-label="자유 배치" class="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+<div data-slot="free-layout-tools" data-picked={selection.picks.join(' ') || undefined} role="group" aria-label="자유 배치" class="relative flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+	{#if selection.later}
+		<p role="status" class="pointer-events-none absolute right-0 bottom-full z-10 mb-1 rounded-md border bg-popover px-2 py-1 text-popover-foreground shadow-sm">
+			나중에 나타나는 상자 {selection.later}개도 함께 움직입니다.
+		</p>
+	{/if}
 	<Button variant={selection.grid ? 'secondary' : 'outline'} class={touch} disabled={locked} aria-pressed={selection.grid}
 		title="8px 격자에 맞춤" onclick={() => controls?.snap()}><Grid2x2 />격자 맞춤</Button>
 	<Button variant="outline" class={touch} disabled={locked || !one} title={count > 1 ? '앞뒤 순서는 하나만 골라 바꿉니다' : undefined} onclick={() => controls?.layer(-1)}><SendToBack />뒤로 보내기</Button>
@@ -90,7 +100,13 @@
 		onclick={() => controls?.layer(1)}><BringToFront />앞으로 가져오기</Button>
 	<ToggleButton pressed={selection.several} disabled={locked} title="누르는 상자마다 더하거나 뺍니다 (Shift를 누른 채 눌러도 같습니다)"
 		onclick={() => controls?.gather()}><SquareDashedMousePointer />여러 개 고르기</ToggleButton>
-	<AlignMenu count={selection.aim.length} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
+	<AlignMenu count={selection.aim.length} grouped={count > 1 && selection.groupAction !== 'group'} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
+	<Button variant="outline" class={touch} disabled={locked || !selection.groupAction}
+		title={selection.groupAction === 'ungroup' ? `묶음 풀기 (${onApple() ? '⇧⌘G' : 'Ctrl+Shift+G'})` :
+			selection.groupAction ? `상자 묶기 (${shortcut('G')})` : count > 1 ? '기존 묶음을 먼저 풀어 주세요' : '상자를 두 개 이상 고르세요'}
+		onclick={() => selection.groupAction && group(selection.groupAction)}>
+		{#if selection.groupAction === 'ungroup'}<Ungroup />풀기{:else}<Group />묶기{/if}
+	</Button>
 	<!-- 끄는 동안 줄이 늘면 무대의 크기가 바뀌어 끌기가 끊긴다. 남은 자리만 쓰고 자리를 요구하지 않는다. -->
-	<p class="min-w-0 flex-1 basis-0 truncate text-right text-2xs tabular-nums text-muted-foreground" role={selection.aim.length > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
+	<p class="min-w-0 flex-1 basis-0 truncate text-right text-2xs tabular-nums text-muted-foreground" role={multiple > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
 </div>

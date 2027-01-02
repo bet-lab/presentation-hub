@@ -494,7 +494,7 @@ test('자유 배치에서는 상자 도구로 고른 글 상자의 글꼴과 정
 	const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
 	await controls.open((deck) => {
 		deck.theme = 'night-field';
-		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes }, beats: [] }];
+		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes }, beats: [] }];
 	});
 	const at = await middle(said(page, TITLE));
 	await page.mouse.click(at.x, at.y);
@@ -565,7 +565,7 @@ test('자유 배치에서 상자의 글을 쓰다가 무대에서 다른 상자�
 	const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
 	const other = boxes.findIndex((one: { kind: string }, index: number) => index > 0 && one.kind === 'text');
 	await controls.open((deck) => {
-		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes }, beats: [] }];
+		deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes }, beats: [] }];
 	});
 	const words = page.getByRole('textbox', { name: '글', exact: true });
 	/** 쓰는 글을 무대가 다 그릴 때까지 기다린다 */
@@ -1055,7 +1055,7 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 		await controls.open(async (deck) => {
 			deck.segments = [
 				{ id: 'cover', scene: 'cover', sceneVersion: 1, seed: 1, props: await preview('cover'), beats: [], adjust: [{ at: '/title', ...fixed }] },
-				{ id: 'boxes', scene: 'free-layout', sceneVersion: 2, seed: 2, props: { boxes }, beats: [] },
+				{ id: 'boxes', scene: 'free-layout', sceneVersion: 3, seed: 2, props: { boxes }, beats: [] },
 				{ id: 'number', scene: 'big-number', sceneVersion: 1, seed: 3, props: await preview('big-number'), beats: [] }
 			];
 		});
@@ -1115,7 +1115,7 @@ test.describe('손가락으로 쓰는 좁은 화면', () => {
 		const props = await preview('free-layout');
 		const boxes = props.boxes.map((one: object) => ({ ...one, appear: 0 }));
 		await controls.open((deck) => {
-			deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes }, beats: [] }];
+			deck.segments = [{ id: 'boxes', scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes }, beats: [] }];
 		});
 		const pressed = await page.evaluateHandle(() => {
 			const seen: string[] = [];

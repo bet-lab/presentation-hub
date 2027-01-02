@@ -25,12 +25,8 @@ export function heldBoxes(held: HeldBoxes | null, segment: SegmentJson | null, o
 	return held.indexes.filter((index) => same([...held.items], boxes, index));
 }
 
-/** 하나를 더하거나 뺀 목록 */
-export const toggled = (picks: readonly number[], index: number): number[] =>
-	picks.includes(index) ? picks.filter((pick) => pick !== index) : [...picks, index];
-
 export function createBoxChoice() {
-	/** 무대에 보이는 고른 상자 */
+	/** 무대에서 고른 상자. 묶음에 딸려 나중에 나타나는 상자도 들어 있다 */
 	let picks: number[] = [];
 	/** 다시 그리는 동안 고른 상자. 새 그림이 오면 고른다. */
 	let wanted: number[] | undefined;
@@ -114,7 +110,7 @@ export function createBoxChoice() {
 			loose = false;
 			visited = null;
 		},
-		/** 새 그림에 맞춘다. 보이지 않는 상자는 무대에 표시하지 않고, 하나만 골랐을 때만 번호를 기억한다. 여럿이면 보이지 않는 채로 함께 옮겨지지 않게 놓는다 */
+		/** 새 그림에 맞춘다. 묶음에도 딸리지 않고 보이지 않는 상자는 하나만 골랐을 때만 번호를 기억한다 */
 		mark(indexes: readonly number[], isShown: (index: number) => boolean) {
 			const sure = !loose;
 			loose = false;

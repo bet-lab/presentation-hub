@@ -16,6 +16,7 @@
 	import ElementLayer from './ElementLayer.svelte';
 	import type { ElementTool } from './element-tool.svelte.ts';
 	import FreeLayoutTools from './FreeLayoutTools.svelte';
+	import type { GroupAction } from './box-groups.client.ts';
 	import { heldBoxes, type HeldBoxes } from './box-choice.client.ts';
 	import { drawing, scenePoint } from './free-layout-input.client.ts';
 	import { sceneSpace } from './free-layout.client.ts';
@@ -175,6 +176,7 @@
 	export function pickedBoxes() {
 		return segment?.scene === 'free-layout' && !view.peek ? heldBoxes(held, segment, view.outside) : [];
 	}
+	export const groupBoxes = (how: GroupAction) => layoutTools?.group(how);
 	export const boxesLocked = () => away;
 	/** 상자 도구가 내려가 있는 자유 배치다. 무대에서 누른 키를 구간의 것으로 읽지 않는다 */
 	export const boxesParked = () => segment?.scene === 'free-layout' && !!away;

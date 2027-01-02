@@ -128,11 +128,11 @@ describe('buildGeneration', () => {
 	it('자유 배치 미리보기의 멈춤점과 두 매체를 읽고 잘못된 상자는 칸마다 거절한다', async () => {
 		const scenes = sceneMetasOf({ generation: sharedBuild, lastBuild: null });
 		const layout = scenes.scenes.find(({ id }) => id === 'free-layout');
-		expect(layout).toMatchObject({ name: '자유 배치', kind: 'slide', version: 2, beats: [0.17, 0.83, 1] });
+		expect(layout).toMatchObject({ name: '자유 배치', kind: 'slide', version: 3, beats: [0.17, 0.83, 1] });
 		const contentRoot = await newCache();
 		/** 같은 세대에서 나온 선언으로 실제 덱 파일을 연다. */
 		const read = async (props: unknown) => {
-			const segment = { id: 'page', scene: 'free-layout', sceneVersion: 2, seed: 1, props, beats: layout?.beats?.map((at) => ({ at })) };
+			const segment = { id: 'page', scene: 'free-layout', sceneVersion: 3, seed: 1, props, beats: layout?.beats?.map((at) => ({ at })) };
 			await putDeck(contentRoot, 'boxes', deckJson({ id: 'boxes', title: '배치', segments: [segment] }));
 			return openDeck({ contentRoot, id: 'boxes', scenes });
 		};
@@ -143,7 +143,7 @@ describe('buildGeneration', () => {
 			{ ref: 'media:bac39c3ff3e1ab9c6f2502e18d691c2cc9ab8eecb92289d23458a8eae15ef449', pixels: false }
 		]);
 
-		const area = { x: 0, y: 0, width: 1, height: 1, rotation: 0, appear: 0 };
+		const area = { x: 0, y: 0, width: 1, height: 1, rotation: 0, group: 0, appear: 0 };
 		const invalid = await read({ boxes: [
 			{ ...area, kind: 'text', width: 0, text: '', color: '#000', font: 'serif' },
 			{ ...area, kind: 'shape', shape: 'path', fill: 'url(x)', stroke: '--color-border', height: -1 },

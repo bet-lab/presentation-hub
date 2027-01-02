@@ -5,7 +5,7 @@ import { button, select, stage, test } from '../helpers/editor-controls.ts';
 test.use({ viewport: { width: 1440, height: 900 }, actionTimeout: 10_000 });
 test.setTimeout(180_000);
 
-const base = { rotation: 0, appear: 0 };
+const base = { rotation: 0, group: 0, appear: 0 };
 const words = { ...base, kind: 'text', x: 60, y: 40, width: 500, height: 60, text: '규칙', color: '--color-text-primary', font: '--font-sans' };
 /** 크기가 저마다 다르다 */
 let photos = [[60, 200, 320, 180], [520, 260, 200, 260], [900, 230, 240, 120]].map(([x, y, width, height]) => ({ ...base, kind: 'image', x, y, width, height, src: '', alt: '', fit: 'whole', zoom: 1, centerX: 0.5, centerY: 0.5 }));
@@ -22,7 +22,7 @@ test.beforeEach(async ({ page, controls }) => {
 		const row = deck.segments.find(({ id }) => id === 'rule-30');
 		if (!row) throw new Error('그림이 든 슬라이드가 없다');
 		photos = photos.map((photo) => ({ ...photo, src: String(row.props.image) }));
-		const free = (id: string, boxes: object[]) => ({ id, scene: 'free-layout', sceneVersion: 2, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [] });
+		const free = (id: string, boxes: object[]) => ({ id, scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes: JSON.parse(JSON.stringify(boxes)) }, beats: [] });
 		deck.segments = [free('one', [words, ...photos]), free('turned', turned), free('tight', tight), free('two', []), row, free('apart', apart), free('apart-turned', apartTurned)];
 	});
 	await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(page.url()).origin });

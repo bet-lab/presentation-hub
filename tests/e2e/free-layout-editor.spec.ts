@@ -20,7 +20,7 @@ import { pixelChange, sampleRgb } from '../helpers/png.ts';
 const id = 'overlap';
 const file = `decks/${id}/deck.json`;
 const back = {
-	kind: 'shape', shape: 'rect', x: 280, y: 208, width: 480, height: 352, rotation: 0, appear: 0,
+	kind: 'shape', shape: 'rect', x: 280, y: 208, width: 480, height: 352, rotation: 0, group: 0, appear: 0,
 	fill: '--color-text-primary', stroke: '--color-text-primary'
 };
 const front = {
@@ -46,7 +46,7 @@ function source(h: number, picture: typeof native, upper = front, behind = false
 	];
 	return {
 		v: 1, id, title: '규칙과 무늬', canvas: { w: 1280, h }, theme: 'default',
-		segments: [{ id: 'patterns', scene: 'free-layout', sceneVersion: 2, seed: 7, props: { boxes }, beats: [{ at: 1, dur: 500 }] }]
+		segments: [{ id: 'patterns', scene: 'free-layout', sceneVersion: 3, seed: 7, props: { boxes }, beats: [{ at: 1, dur: 500 }] }]
 	};
 }
 

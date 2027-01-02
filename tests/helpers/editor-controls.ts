@@ -72,7 +72,7 @@ export class Controls {
 	}
 
 	/** 한 번 확정할 때마다 연산 이름 하나, PUT 하나, 커밋 하나와 새 탭의 상태를 확인한다. */
-	async save(kind: SaveOperation, action: () => Promise<void>, verify: (tab: Page, deck: DeckJson) => Promise<void>) {
+	async save(kind: SaveOperation | `${SaveOperation},${SaveOperation}`, action: () => Promise<void>, verify: (tab: Page, deck: DeckJson) => Promise<void>) {
 		const { page, repo: { root, git } } = this;
 		const parent = await git('rev-parse', 'HEAD');
 		const saved = page.waitForResponse((r) => new URL(r.url()).pathname === api && r.request().method() === 'PUT', { timeout: 90_000 });
