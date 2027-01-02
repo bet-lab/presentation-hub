@@ -28,7 +28,8 @@ export const openInspectionWithMedia = async (o: OpenInput, shelf: MediaShelf) =
 /** PDF를 찍는 바로 그 덱에서 창에 알릴 누락을 찾는다. */
 export async function openPdfDeck(input: OpenInput, shelf: MediaShelf) {
 	const original = await openOriginalSource(input);
-	const { source: { opened } } = selectRun(original, runOutput, input);
+	// 파일에는 발표 재접속 주소가 필요 없다. 주소 길이로 출력할 순서를 제한하지 않는다.
+	const opened = forOutput(original.opened, input.address?.run);
 	return {
 		...await withMedia(input, shelf, opened), tag: original.tag, missing: missingSlides(opened),
 		...pdfOutline(original.opened, opened, input.scenes)

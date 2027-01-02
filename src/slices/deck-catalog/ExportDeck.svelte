@@ -11,7 +11,8 @@
 	import PdfRange from './PdfRange.svelte';
 	import { deckName, readPdfMissing, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
 
-	let { decks, urls, rename, workspace }: {
+	let { decks, urls, rename, workspace, onClose }: {
+		onClose?(): void;
 		workspace?: string;
 		decks: DeckListJson['decks'];
 		urls: {
@@ -106,7 +107,10 @@
 
 	/** 창을 여닫는다. 닫으면 만들던 파일을 그만둔다 */
 	function toggle(next: boolean) {
-		if (!next) making?.abort();
+		if (!next) {
+			making?.abort();
+			onClose?.();
+		}
 		open = next;
 	}
 	onDestroy(() => making?.abort());
@@ -196,7 +200,7 @@
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
-		<fieldset class={["grid min-w-0", ranging ? "gap-3" : "gap-4"]} disabled={making !== undefined}>
+		<fieldset class={['grid min-w-0', ranging ? 'gap-2 sm:gap-3' : 'gap-4']} disabled={making !== undefined}>
 			<legend class="sr-only">받을 파일</legend>
 			<div class="flex min-w-0 items-center gap-2">
 				<span class="shrink-0 font-semibold">파일 이름</span>
@@ -213,9 +217,12 @@
 			</div>
 			{#if format === 'pdf'}
 				<div class="grid min-w-0 gap-1.5" data-pdf-range>
-					<label class="flex min-h-7 cursor-pointer items-center gap-2 font-medium [@media(hover:none)]:min-h-11">
-						<input type="checkbox" class="accent-selected" bind:checked={limited} onchange={() => { problem = ''; }} />슬라이드 범위 지정
-					</label>
+					<div class="flex items-center justify-between gap-2">
+						<label class="flex min-h-7 flex-1 cursor-pointer items-center gap-2 font-medium [@media(hover:none)]:min-h-11">
+							<input type="checkbox" class="accent-selected" bind:checked={limited} onchange={() => { problem = ''; }} />슬라이드 범위 지정
+						</label>
+						{#if selection}<span class="font-medium tabular-nums" aria-live="polite">{selection.totals.slide}장 선택</span>{/if}
+					</div>
 					{#if limited && id && open}
 						<PdfRange bind:this={panel} url={urls.made(id)} {chosen} clear={() => { problem = ''; }} />
 					{/if}
@@ -263,7 +270,7 @@
 				{/each}
 			{/if}
 		</p>
-		<Dialog.Footer>
+		<Dialog.Footer class={ranging ? 'max-sm:flex-row max-sm:[&>*]:flex-1' : undefined}>
 			<Button variant="outline" onclick={() => toggle(false)}>취소</Button>
 			{#if id === null || wait !== null}
 				<Button disabled>받기</Button>

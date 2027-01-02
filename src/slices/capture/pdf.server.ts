@@ -30,6 +30,8 @@ export type CapturePdfInputJson = {
 	title: string;
 	engine: PdfEngine;
 	path: { stops: number; indices: number[] } | null;
+	/** 범위 PDF와 PNG는 이 자리에서 시작하고 보이는 장만 그린다. */
+	captureAt?: number;
 };
 
 /** 찍은 PDF 와 쪽 수, 또는 실패한 정지 자리(0부터. 덱을 열지 못했으면 null)와 까닭 */
@@ -56,7 +58,7 @@ async function shoot(page: Page, o: CapturePdfInputJson): Promise<Uint8Array> {
 type Ports = { serveMedia: ServeMedia; signal?: AbortSignal };
 
 /** PDF와 한 장의 PNG가 같은 문서와 준비 검사, 재시도, 취소를 쓴다. 논리 캔버스는 그대로 둔다. */
-async function capturePages(o: CapturePdfInputJson, ports: Ports, take: (page: Page) => Promise<Uint8Array>, onlyAt?: number) {
+async function capturePages(o: CapturePdfInputJson, ports: Ports, take: (page: Page) => Promise<Uint8Array>, scale: 1 | 2 = 1) {
 	const { signal } = ports;
 	signal?.throwIfAborted();
 	const server = await startCaptureServer({ generationDir: o.generationDir, generationId: o.generationId, serveMedia: ports.serveMedia });
@@ -68,11 +70,11 @@ async function capturePages(o: CapturePdfInputJson, ports: Ports, take: (page: P
 				signal?.addEventListener('abort', stop, { once: true });
 				try {
 					signal?.throwIfAborted();
-					return await takeStops(page, url, o.path, () => take(page), onlyAt);
+					return await takeStops(page, url, o.path, () => take(page), o.captureAt);
 				} finally {
 					signal?.removeEventListener('abort', stop);
 				}
-			}), onlyAt === undefined ? 1 : 2);
+			}), scale);
 	} finally {
 		await server.close();
 	}
@@ -108,7 +110,7 @@ export async function capturePng(o: CapturePdfInputJson, ports: Ports) {
 		const broken = await page.evaluate(unmigratedInPage);
 		if (broken) throw Object.assign(new Error('장면의 버전을 옮기지 못했습니다. ' + broken.text), { segmentId: broken.segmentId });
 		return page.screenshot({ type: 'png' });
-	}, o.path.indices[0]);
+	}, 2);
 	ports.signal?.throwIfAborted();
 	return result.ok ? { ok: true as const, png: result.shots[0] } : result;
 }

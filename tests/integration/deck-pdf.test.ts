@@ -405,3 +405,24 @@ it('발표 구성과 제외 뒤의 표시 번호를 유지하고 고른 구간�
 		{ stops: 4, indices: [3] }, { stops: 4, indices: [1, 2, 3] }, { stops: 4, indices: [0, 3] }, { stops: 5, indices: [0, 3, 4] }
 	]);
 });
+
+it('발표 주소에 다 담기지 않는 긴 구성에서도 PDF는 전체 순서를 쓰고 PNG는 원래 순서를 쓴다', async () => {
+	if (!built.ok) throw new Error('예제를 빌드하지 못했다');
+	const { download, asked } = pdfs();
+	const id = 'many';
+	const segments = Array.from({ length: 200 }, (_, index) => ({
+		id: 'section-' + 'a'.repeat(35) + index, scene: 'title', sceneVersion: 1, seed: 1, props: { title: '시작' }, beats: []
+	}));
+	const order = segments.map(row => row.id).reverse();
+	const deck = { ...JSON.parse(deckJson({ id, title: '긴 구성', segments })), runs: [{ id: 'long', name: '역순', segments: order }] };
+	await putDeck(contentRoot, id, JSON.stringify(deck));
+	const preview = await download(new Request('http://hub/decks/many/export?run=long'), id);
+	expect(preview.status).toBe(200);
+	const { tag, generation, slides } = await preview.json();
+	expect(slides).toHaveLength(order.length);
+	expect(slides[0].id).toBe(order[0]);
+	const range = { tag, generation, run: 'long', ids: [order[0]] };
+	expect((await download(ask({ format: 'pdf', pages: 'slide', range }), id)).status).toBe(200);
+	expect((await download(ask({ format: 'png', generation, source: { tag }, segment: order[0], beat: 0 }), id)).status).toBe(200);
+	expect(asked.map(row => row.path?.indices)).toEqual([[0], [199]]);
+});

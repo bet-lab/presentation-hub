@@ -21,6 +21,8 @@ export type PdfRequestJson = {
 	title: string;
 	engine: PdfEngineJson;
 	path: { stops: number; indices: number[] } | null;
+	/** 범위 PDF와 PNG는 이 자리에서 시작하고 보이는 장만 그린다. */
+	captureAt?: number;
 	contentRoot: string;
 	hubRoot: string;
 };
@@ -80,6 +82,7 @@ export async function preparePdf(o: {
 	// 덱과 정지 자리를 그대로 두고 찍을 위치만 거른다. 번호와 이어 가기의 기준 시각이 바뀌지 않는다.
 	const { selected } = o;
 	const indices = selected ? (candidates ?? segments.map((_, at) => at)).filter(at => selected.has(segments[at])) : candidates;
+	if (selected) captureAt = indices?.[0];
 	const path = indices && { stops: segments.length, indices };
 	return {
 		ok: true, ...(opened.sourceIndices && { sourceIndices: opened.sourceIndices }),
@@ -87,7 +90,7 @@ export async function preparePdf(o: {
 		request: {
 			generationDir: generation.dir, generationId: generation.manifest.id,
 			document: await playerDocument({ generation, mode: 'capture', opened, derived, captureAt }),
-			canvas, title: deck.title, engine, path, contentRoot, hubRoot
+			canvas, title: deck.title, engine, path, contentRoot, hubRoot, ...(captureAt !== undefined && { captureAt })
 		}
 	};
 }

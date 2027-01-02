@@ -99,6 +99,9 @@ export function forInspection(opened: OpenDeckJson): OpenDeckJson {
 /** 원본의 진단 위치도 함께 옮긴다. 제외한 장의 경고는 편집기에만 남는다. */
 export function forOutput(opened: OpenDeckJson, run?: string | RunOrder): OpenDeckJson {
 	if (!opened.ok) return opened;
+	if (typeof run === 'string' && run && !opened.deck.runs?.some(row => row.id === run)) {
+		return { ok: false, errors: [{ rule: 'deck-empty', path: '/runs', message: MISSING_RUN }] };
+	}
 	const deck = outputDeck(opened.deck, run);
 	if (deck === opened.deck) return opened;
 	// 삭제된 대상의 링크만 껐을 때는 발표 순서와 요청 범위를 바꾸지 않는다.

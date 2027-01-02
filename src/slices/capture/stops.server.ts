@@ -35,7 +35,7 @@ type Failure = { ok: false; stop: number | null; segmentId?: string; message: st
 type Taken<T> = { ok: true; shots: T[] } | Failure;
 
 /**
- * 처음 연 자리의 준비 실패는 그 자리로 센다. 한 장의 PNG만 고른 자리에서 바로 연다. 덱 자체를 열지 못한 경우만 자리가 없다.
+ * 처음 연 자리의 준비 실패는 그 자리로 센다. 범위 PDF와 PNG는 고른 첫 자리에서 바로 연다. 덱 자체를 열지 못한 경우만 자리가 없다.
  * 지정한 경로가 없으면 모든 자리를 차례로 찍는다. 요청과 페이지 오류는 촬영이 끝난 뒤에도 확인한다.
  */
 export async function takeStops<T>(

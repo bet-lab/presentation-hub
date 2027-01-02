@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
 	import { Input } from '$hub-ui/ui/input/index.ts';
-	import { parsePages, readOutline, type PdfOutline } from './pdf-range.client.ts';
+	import { pageExample, parsePages, readOutline, type PdfOutline } from './pdf-range.client.ts';
 
 	let { url, chosen, clear }: { url: string; chosen?: readonly string[]; clear(): void } = $props();
 	let run = $state('');
@@ -13,6 +13,8 @@
 	let problem = $state('');
 	let reading: AbortController | undefined;
 	const parsed = $derived(outline && parsePages(text, outline.slides));
+	const first = $derived(outline?.slides[0]?.number ?? 1);
+	const error = $derived(problem || parsed?.error);
 	const selected = $derived.by(() => {
 		if (!outline || !parsed?.rows?.length || problem) return null;
 		const { tag, generation, missing } = outline;
@@ -77,17 +79,22 @@
 {#if notice}<p role="alert" class="text-warning">{notice}</p>{/if}
 {#if outline}
 	<label class="grid min-w-0 grid-cols-[auto_1fr] items-center gap-2 font-medium">쪽 번호
-		<Input type="text" bind:value={text} aria-describedby="pdf-hint pdf-list" aria-invalid={!!(problem || parsed?.error)}
+		<Input type="text" bind:value={text} aria-describedby="pdf-hint pdf-list" aria-invalid={!!error}
 			class="h-9 tabular-nums [@media(hover:none)]:h-11" oninput={() => { clear(); problem = ''; notice = ''; }} />
 	</label>
-	<div id="pdf-list" aria-live="polite" class="grid max-h-24 gap-1 overflow-y-auto text-xs">
+	<p id="pdf-hint" role={error ? 'alert' : undefined} class={['text-xs break-keep wrap-anywhere', error ? 'text-destructive' : 'text-muted-foreground']}>
+		{#if error}{error}
+		{:else if first !== 1}이 덱의 쪽 번호는 {first}번부터입니다. {pageExample(outline.slides)}처럼 적으세요.
+		{:else}발표 화면의 쪽 번호를 {pageExample(outline.slides)}처럼 적으세요.{/if}
+	</p>
+	<div id="pdf-list" aria-live="polite" class="grid max-h-[8.125rem] gap-1 overflow-y-auto text-xs sm:max-h-[11.125rem]">
 		{#if !parsed?.rows}<p class="font-medium">출력할 수 있는 슬라이드</p>{/if}
 		{#each parsed?.rows ?? outline.slides as row (row.id)}
 			<p class="flex gap-2"><span class="min-w-6 shrink-0 text-right font-medium tabular-nums">{row.number}</span><span class="wrap-anywhere">{row.title}</span></p>
 		{/each}
 	</div>
-	<p id="pdf-hint" class="text-xs text-muted-foreground">발표 화면의 쪽 번호를 1,3-4처럼 적으세요.</p>
-{:else if !problem}
+{:else if problem}
+	<p role="alert" class="text-destructive">{problem}</p>
+{:else}
 	<p role="status">슬라이드를 읽고 있습니다.</p>
 {/if}
-{#if problem || parsed?.error}<p role="alert" class="text-destructive">{problem || parsed?.error}</p>{/if}

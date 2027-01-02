@@ -33,6 +33,7 @@
 	import ListLookToggle from './ListLookToggle.svelte';
 	import SceneBrowser from './SceneBrowser.svelte';
 	import SegmentItem from './SegmentItem.svelte';
+	import { editorPins } from './editor-pins.svelte.ts';
 	import { editorExport } from './editor-export.svelte.ts';
 	import SlidePng from './SlidePng.svelte';
 	import SegmentMenu from './SegmentMenu.svelte';
@@ -72,6 +73,7 @@
 	let look = $state(readLook());
 	let menuOpen = $state(false);
 	const Exporter = editorExport();
+	const { openEvents } = editorPins();
 	let exporter = $state<ReturnType<typeof Exporter>>();
 	let png = $state<SlidePng>();
 	let menuAt = $state.raw<{ x: number; y: number } | HTMLElement | null>(null);
@@ -566,8 +568,8 @@
 		<p hidden={replacing} class="sr-only" id={uid + '-keys'}>위아래 방향키로 슬라이드를, 좌우 방향키로 장면을 오갑니다. 첫 장면에서 왼쪽 방향키를 누르면 들어오는 전환을 봅니다. Home과 End는 처음과 끝, PageUp과 PageDown은 한 페이지만큼 옮깁니다. Shift를 함께 누르면 이어서 고르고, {shortcut('A')}로 모두 고릅니다.{view.writable ? ' 스페이스로 집고 위아래 방향키로 옮긴 뒤 스페이스로 놓습니다. Esc로 취소합니다.' : ''}</p>
 		<p class="sr-only" role="status">{speech}</p>
 		<SegmentMenu {view} {actions} bind:open={menuOpen} from={menuFrom?.deck} at={menuAt} {aimed} restore={leaveMenu} {send} png={() => png?.show()}
-			exportFile={() => void exporter?.show(view.deck.id, view.chosen)} />
-		<Exporter bind:this={exporter} workspace={view.workspace} restore={returnToMenu} />
+			exportFile={() => exporter?.show(view.deck.id, view.chosen)} />
+		<Exporter bind:this={exporter} {openEvents} workspace={view.workspace} restore={returnToMenu} />
 		<SlidePng bind:this={png} {view} {actions} restore={returnToMenu} />
 	</section>
 	<DragOverlay dropAnimation={null}>

@@ -132,3 +132,99 @@ test('편집기에서 여러 장을 고르면 범위를 채우고 제외한 장�
 	await expect(dialog(page)).toContainText('발표에서 제외되었습니다');
 	await expect(get(page)).toBeDisabled();
 });
+
+test('범위 밖에서 첫 장이나 이웃 장의 그림이 깨져도 고른 장만 찍는다', async ({ request }) => {
+	test.setTimeout(120_000);
+	const lost = {
+		id: 'lost', scene: 'full-image', sceneVersion: 3, seed: 1, beats: [],
+		props: { image: 'media:' + '0'.repeat(64), caption: '읽을 수 없는 그림', fit: 'fill', zoom: 1, centerX: 0.5, centerY: 0.5 }
+	};
+	const [a, b, , d] = segments;
+	for (const first of [true, false]) {
+		const id = first ? 'lost-first' : 'lost-neighbor';
+		await putDeck(content.root, id, deckJson({ id, title: '그림', segments: first ? [lost, a, b, d] : [a, b, lost, d] }));
+		const url = hub.url + '/decks/' + id + '/export';
+		const { tag, generation } = await (await request.get(url)).json();
+		const make = (ids: string[]) => request.post(url, {
+			data: { format: 'pdf', pages: ids.length === 1 ? 'slide' : 'stop', range: { run: '', tag, generation, ids } }
+		});
+		for (const ids of first ? [['d']] : [['b'], ['d'], ['b', 'd']]) {
+			const file = await make(ids);
+			expect.soft(file.status(), id + ' ' + ids.join()).toBe(200);
+			if (!file.ok()) continue;
+			const { pages } = await readPdf(new Uint8Array(await file.body()));
+			expect(pages.map(row => pageText(row))).toEqual(ids.map(key => 'Chapter ' + key.toUpperCase()));
+		}
+		const failed = await make(['lost']);
+		expect(failed.status()).toBe(409);
+		expect(await failed.text()).toContain((first ? 1 : 3) + '번 슬라이드의 그림');
+	}
+});
+
+test('편집기 내보내기는 굽기 알림을 따라가며 형식과 범위를 유지하고 닫으면 구독을 거둔다', async ({ page }) => {
+	await page.addInitScript(() => {
+		window.EventSource = class extends EventSource {
+			constructor(url: string | URL, init?: EventSourceInit) {
+				super(url, init);
+				window.addEventListener('baked', () => this.dispatchEvent(new MessageEvent('decks', {
+					data: JSON.stringify({ revision: String(performance.now()) })
+				})));
+			}
+		};
+	});
+	let state = 'checking';
+	let reads = 0;
+	await page.route('**/decks.json', async route => {
+		const response = await route.fetch();
+		const list = await response.json();
+		for (const deck of list.decks) deck.bake = { state, input: 'a', different: [] };
+		reads++;
+		await route.fulfill({ response, json: list });
+	});
+	await page.goto(hub.url + '/decks/five/edit');
+	const row = page.locator('[data-group="a"]');
+	await row.hover();
+	await row.getByTitle('슬라이드 메뉴').click();
+	await page.getByRole('menuitem', { name: '내보내기…' }).click();
+	await expect(get(page)).toBeDisabled();
+	const notify = () => page.evaluate(() => window.dispatchEvent(new Event('baked')));
+	state = 'ready';
+	await notify();
+	const link = dialog(page).getByRole('link', { name: '받기' });
+	await expect(link).toHaveAttribute('download', 'five.html');
+	await dialog(page).getByRole('radio', { name: 'ZIP' }).check();
+	state = 'checking';
+	await notify();
+	await expect(get(page)).toBeDisabled();
+	state = 'ready';
+	await notify();
+	await expect(link).toHaveAttribute('download', 'five.zip');
+	await dialog(page).getByRole('radio', { name: 'PDF', exact: true }).check();
+	await input(page).fill('1,3-4');
+	const refreshed = page.waitForResponse('**/decks.json');
+	await notify();
+	await refreshed;
+	await expect(input(page)).toHaveValue('1,3-4');
+	await page.keyboard.press('Escape');
+	await expect(dialog(page)).toHaveCount(0);
+	const closed = reads;
+	await notify();
+	await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+	expect(reads).toBe(closed);
+});
+
+test('첫 번호와 가능한 범위를 입력칸 밑에 알리고 긴 목록은 장수를 보인다', async ({ page }) => {
+	const id = 'many';
+	const rows = Array.from({ length: 24 }, (_, index) => ({ ...segments[0], id: 'row-' + index }));
+	await putDeck(content.root, id, JSON.stringify({ ...JSON.parse(deckJson({ id, title: '긴 목록', segments: rows })), firstPage: 11 }));
+	await list(page, '긴 목록');
+	const hint = dialog(page).locator('#pdf-hint');
+	await expect(hint).toContainText('11번부터');
+	await expect(dialog(page)).toContainText('24장');
+	const box = dialog(page).locator('#pdf-list');
+	expect(await box.evaluate(el => el.clientHeight > 96 && el.clientHeight < el.scrollHeight)).toBe(true);
+	expect((await hint.boundingBox())!.y).toBeLessThan((await box.boundingBox())!.y);
+	await input(page).fill('1');
+	await expect(hint).toContainText('11번부터 34번까지');
+	await expect(get(page)).toBeDisabled();
+});

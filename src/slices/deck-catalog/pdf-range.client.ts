@@ -11,8 +11,16 @@ const outline = v.object({
 export type PdfOutline = v.InferOutput<typeof outline>;
 export const readOutline = (raw: unknown) => v.parse(outline, raw);
 
+/** 짧은 구성에서도 실제로 입력할 수 있는 번호를 예로 든다. */
+export function pageExample(slides: PdfOutline['slides']) {
+	const [first, second, third, fourth] = slides;
+	if (fourth) return `${first.number},${third.number}-${fourth.number}`;
+	return second ? `${first.number}-${second.number}` : String(first.number);
+}
+
 /** 긴 범위를 먼저 펼치지 않는다. 제외해서 비는 번호도 건너뛰지 않고 잘못 쓴 항목을 알려 준다. */
 export function parsePages(text: string, slides: PdfOutline['slides']) {
+	if (!slides.length) return { error: '출력할 수 있는 슬라이드가 없습니다.' };
 	if (!text.trim()) return { error: '출력할 쪽 번호를 입력해 주세요.' };
 	const available = new Set(slides.map(row => row.number));
 	const numbers = new Set<number>();
@@ -21,10 +29,15 @@ export function parsePages(text: string, slides: PdfOutline['slides']) {
 		const start = Number(match?.[1]);
 		const end = Number(match?.[2] ?? start);
 		if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || end < start) {
-			return { error: `${at + 1}번째 항목을 1 또는 3-4처럼 적어 주세요.` };
+			return { error: `${at + 1}번째 항목을 확인하세요. ${pageExample(slides)}처럼 적어 주세요.` };
 		}
 		for (let number = start; number <= end; number++) {
-			if (!available.has(number)) return { error: `${at + 1}번째 항목의 ${number}번은 제외되었거나 발표 범위에 없습니다. 쪽 번호를 고쳐 주세요.` };
+			if (!available.has(number)) {
+				const first = slides[0]?.number;
+				const last = slides.at(-1)?.number;
+				const guide = first === last ? `${first}번만 선택할 수 있습니다.` : `${first}번부터 ${last}번까지 입력하세요.`;
+				return { error: `${at + 1}번째 항목의 ${number}번은 발표 범위 밖입니다. ${guide}` };
+			}
 			numbers.add(number);
 		}
 	}
