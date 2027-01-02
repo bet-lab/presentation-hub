@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect } from '@playwright/test';
 import { formatDeck } from '../../src/slices/deck-editing/format.wire.ts';
+import { gitIn } from '../helpers/content-repo.ts';
 import { button, experiment, test } from '../helpers/library-e2e.ts';
 import { PAPER, readyStage, review, unfoldReview, WAIT } from '../helpers/theme-e2e.ts';
 
@@ -124,4 +125,53 @@ test('실험에서 후보를 써 보고 취소한 뒤 라이브 한 덱에만 �
 	await button(area, '지금 판 선택').click();
 	await expect(page).not.toHaveURL(/candidate=/);
 	await expect(apply).toBeEnabled({ timeout: WAIT });
+	await expect(page.locator('body')).not.toBeFocused();
+});
+
+test('저장하는 동안 다른 실험으로 옮겨도 되돌리기는 적용한 실험에만 남는다', async ({ page, library }) => {
+	test.setTimeout(180_000);
+	const hub = await library.start();
+	const [first, second] = [await experiment(hub, library.repo, 'aa'), await experiment(hub, library.repo, 'bb')];
+	const path = 'decks/pages/deck.json';
+	const text = JSON.parse(await readFile(join(second.root, path), 'utf8'));
+	// 옮겨 간 실험의 같은 덱이 이미 그 테마를 쓰면, 잘못 붙은 기록이 바로 드러난다.
+	await writeFile(join(second.root, path), formatDeck({ ...text, theme: PAPER }));
+	await gitIn(second.root)('commit', '-qam', '같은 테마를 쓰는 덱');
+	const gate = Promise.withResolvers<void>();
+	const sent = Promise.withResolvers<void>();
+	await page.route(hub.url + '/api/w/aa/decks/pages', async (route) => {
+		if (route.request().method() !== 'PUT') return route.continue();
+		sent.resolve();
+		await gate.promise;
+		await route.continue();
+	});
+	await page.goto(first.url + '/themes?deck=pages&view=detail&theme=' + PAPER);
+	const area = page.locator('[data-target-summary="deck"]');
+	const undo = button(area, '테마만 되돌리기');
+	const using = page.locator(`[data-using="${PAPER}"]`);
+	// 상세 보기에서는 적용 단추가 대상 안내 밖, 테마 이름 옆에 있다.
+	await page.locator(`[data-use="${PAPER}"]`).click({ timeout: WAIT });
+	await sent.promise;
+	// 주소를 새로 여는 대신 화면 안에서 옮겨야 저장을 기다리던 화면이 살아 있다.
+	await page.evaluate((to) => {
+		const link = Object.assign(document.createElement('a'), { href: to });
+		document.body.append(link);
+		link.click();
+		link.remove();
+	}, '/w/bb/themes?deck=pages&view=detail&theme=' + PAPER);
+	await expect(using).toBeVisible({ timeout: WAIT });
+	await expect(area).toContainText('‘bb’ 실험');
+	const saved = page.waitForResponse((response) => response.url() === hub.url + '/api/w/aa/decks/pages' && response.request().method() === 'PUT');
+	gate.resolve();
+	expect((await saved).status()).toBe(204);
+	await expect(page.locator('[data-sonner-toast]')).toContainText('테마를 적용했습니다', { timeout: WAIT });
+	expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('ph-theme-undo') ?? 'null'))).toMatchObject({ workspace: 'aa', deck: 'pages', to: PAPER });
+	await page.reload();
+	await expect(using).toBeVisible({ timeout: WAIT });
+	await expect(undo).toHaveCount(0);
+	await page.goto(first.url + '/themes?deck=pages&view=detail&theme=' + PAPER);
+	await undo.click({ timeout: WAIT });
+	await expect(area).toContainText('되돌렸습니다', { timeout: WAIT });
+	expect(JSON.parse(await readFile(join(first.root, path), 'utf8')).theme).toBe(text.theme);
+	expect(JSON.parse(await readFile(join(second.root, path), 'utf8')).theme).toBe(PAPER);
 });

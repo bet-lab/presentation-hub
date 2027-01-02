@@ -96,9 +96,9 @@ it('다른 덱을 바꾸는 동안 알림에서 누른 되돌리기는 앞의 �
 		return response;
 	});
 	let shown = 'a';
-	const themes = deckThemes(nothing, { workspace: null, exists: async () => true, current: ({ target }) => shown === target.id, reload: vi.fn(), refusal: () => '' });
+	const themes = deckThemes(nothing, { exists: async () => true, current: ({ target }) => shown === target.id, reload: vi.fn(), refusal: () => '' });
 	const job = (id: string) => ({
-		url: '/api/decks/' + id, title: id, target: { id, title: id, slides: 1 },
+		space: { workspace: null, themes: '/api/themes' }, url: '/api/decks/' + id, title: id, target: { id, title: id, slides: 1 },
 		from: { id: 'ink', name: '잉크' }, to: { id: 'night', name: '밤' }
 	});
 	const first = themes.change(job('a'));

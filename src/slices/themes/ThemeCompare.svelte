@@ -544,10 +544,9 @@
 		if (using !== theme || document.activeElement !== document.body) return;
 		(document.querySelector<HTMLElement>(`[data-choose="${theme}"]`) ?? document.getElementById('close-stage'))?.focus();
 	}, {
-		get workspace() { return workspace; },
 		// 화면을 떠난 뒤에도 알림에서 원래 공간의 테마로 되돌릴 수 있다.
-		exists: async (id) => {
-			const latest = catalogOf(await readJson(api, new AbortController().signal));
+		exists: async (id, themesUrl) => {
+			const latest = catalogOf(await readJson(themesUrl, new AbortController().signal));
 			if (latest.themes.some((theme) => theme.id === id)) return true;
 			if (latest.folderTags?.some((theme) => theme.id === id)) throw new Error('이전 테마를 읽지 못했습니다.');
 			return false;
@@ -571,7 +570,7 @@
 	});
 	$effect(() => {
 		if (!using || applied.busy || session.problem || session.refreshing) return;
-		const current = [deckUrl, deck, deckToastTitle, using] as const;
+		const current = [{ workspace, themes: api }, deckUrl, deck, deckToastTitle, using] as const;
 		untrack(() => applied.reconcile(...current, nameOf));
 	});
 	const result = $derived(applied.result(deckUrl));
@@ -580,9 +579,17 @@
 		if (diff.status && theme.id !== selectedId) return;
 		void choose(theme.id);
 		void applied.change({
-			url: deckUrl, title: deckToastTitle, target: { id: deck, title, slides: slideCount, ...diff.snapshot },
+			space: { workspace, themes: api }, url: deckUrl, title: deckToastTitle, target: { id: deck, title, slides: slideCount, ...diff.snapshot },
 			from: { id: using, name: nameOf(using) }, to: { id: theme.id, name: theme.name, tag: tagOf(theme.id) }, landed: !!candidate && theme.id === selectedId
 		});
+	}
+	/** 누른 단추는 사라진다. 그 판을 적용하는 단추로 초점을 옮긴다. */
+	async function chooseLatest(id: string) {
+		applied.dismiss(deckUrl);
+		await choose(id);
+		await tick();
+		(document.querySelector<HTMLElement>(`[data-use="${id}"]:enabled`)
+			?? document.querySelector<HTMLElement>(`[data-choose="${id}"]`) ?? document.getElementById('close-stage'))?.focus();
 	}
 	async function show(theme: ThemeMeta, index: number, id: string) {
 		opener = id;
@@ -641,7 +648,7 @@
 		<p class="text-muted-foreground">{workspace ? '‘' + workspace + '’ 실험' : candidate && !mismatch ? '라이브에 반영된 후보' : '라이브'} · 덱의 언어와 글자 설정은 그대로 둡니다. 요소별 글자 설정도 유지합니다.</p>
 		{@render availability()}
 		{#if mismatch && selectedId && selectedId === params.get('theme') && folderTag}
-			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => selectedId && choose(selectedId)}>지금 판 선택</Button>
+			<Button variant="outline" class="[@media(hover:none)]:min-h-11" onclick={() => selectedId && chooseLatest(selectedId)}>지금 판 선택</Button>
 		{/if}
 		{#if result}
 			<div class="flex flex-wrap items-center gap-2">
