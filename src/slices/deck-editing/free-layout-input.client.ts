@@ -268,12 +268,12 @@ export function bindLayoutTools(
 
 	function group(how: GroupAction) {
 		const { segment } = view;
-		if (!segment || !fresh() || engaged()) return;
+		if (!segment || !settled() || engaged()) return;
 		const indexes = choice.chosen();
 		const boxes = boxGroups(items()).change(indexes, how);
 		if (!boxes || !actions.commit({ kind: 'setProps', id: segment.id, props: { ...segment.props, boxes } })) return;
 		// 보이는 일부만 남기면 풀기를 되돌린 직후 그 일부만 끌게 된다.
-		const shown = new Set(visible().map(({ index }) => index));
+		const shown = new Set(boxesAt(segment, view.target)?.map(({ index }) => index));
 		choice.committed(boxes, indexes.every((index) => shown.has(index)) ? indexes : []);
 		several = false;
 		sync(actions.current());

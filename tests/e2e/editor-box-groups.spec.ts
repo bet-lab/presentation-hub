@@ -77,6 +77,26 @@ test('글·그림·다음 장면의 표시를 묶어 다시 열고 옮긴다. �
 
 type Boxes = ReturnType<typeof slide>['props']['boxes'];
 
+test('상자를 옮기고 새 그림이 오기 전에 이어 눌러도 묶는다', async ({ page, controls }) => {
+	await controls.open((deck) => {
+		deck.segments = [slide(String(deck.segments.find(({ id }) => id === 'rule-30')?.props.image))];
+	});
+	await press(page, 0);
+	await page.keyboard.down('Shift');
+	await press(page, 1);
+	await page.keyboard.up('Shift');
+	await expect(tools(page)).toHaveAttribute('data-picked', '0 1');
+	await controls.save('setProps,setProps', async () => {
+		await page.keyboard.press('ArrowRight');
+		await page.keyboard.press('ControlOrMeta+g');
+		await expect(button(page, '풀기')).toBeEnabled();
+	}, async (_, deck) => {
+		const boxes = deck.segments[0].props.boxes as Boxes;
+		expect(boxes[0].group).toBeGreaterThan(0);
+		expect(boxes.map(({ x, group }) => [x, group])).toEqual([[101, boxes[0].group], [101, boxes[0].group], [800, 0]]);
+	});
+});
+
 test('복제한 슬라이드에서만 묶음을 옮기고 풀어 글만 옮긴다', async ({ page, controls }) => {
 	await controls.open((deck) => {
 		deck.segments = [slide(String(deck.segments.find(({ id }) => id === 'rule-30')?.props.image), 7)];

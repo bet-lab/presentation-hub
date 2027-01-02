@@ -907,6 +907,34 @@ describe('자유 배치 상자 묶음', () => {
 		h.tools.group('ungroup');
 		expect(h.commit).toHaveBeenLastCalledWith({ kind: 'setProps', id: 'one', props: { boxes } });
 	});
+	it('상자를 옮긴 직후 새 그림이 오기 전에도 묶고 푼다. 덱을 못 쓰거나 아직 안 맞춘 자료면 하지 않는다', () => {
+		const h = start();
+		const boxes = [box, { ...box, x: 300 }, { ...box, x: 600 }].map((item) => ({ ...item, group: 0 }));
+		h.sync({ revision: 2, segment: { ...segment, props: { boxes } } });
+		h.tools.choose([0, 1]);
+		h.sync({ revision: 3, preview: null });
+		h.update({ revision: 4 });
+		h.tools.group('group');
+		h.sync({ writable: false });
+		h.tools.group('group');
+		expect(h.commit).not.toHaveBeenCalled();
+		h.sync({ writable: true });
+		h.commit.mockImplementation((edit) => {
+			if (edit.kind === 'setProps') h.update({ revision: h.view().revision + 1, segment: { ...segment, props: edit.props } });
+			return true;
+		});
+		const now = () => h.view().segment?.props.boxes;
+		h.tools.group('group');
+		const made = now();
+		const group = Array.isArray(made) && isBox(made[0]) ? made[0].group : 0;
+		expect(group).toBeGreaterThan(0);
+		expect(made).toEqual([{ ...boxes[0], group }, { ...boxes[1], group }, boxes[2]]);
+		expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ chosen: [0, 1], groupAction: 'ungroup' }));
+		h.tools.group('ungroup');
+		expect(now()).toEqual(boxes);
+		h.sync({ preview: h.preview });
+		expect(h.commands.at(-1)).toMatchObject({ picks: [0, 1] });
+	});
 });
 
 it('아직 한 상자만 보일 때 풀었다가 되돌려도 묶음의 일부만 잡고 있지 않는다', () => {
