@@ -47,7 +47,7 @@ async function lettered(repo: ContentRepo) {
 const drawn = (root: Locator) => root.evaluate((theme) => {
 	const outer = theme.getBoundingClientRect();
 	const scale = outer.width / 1280;
-	return [...theme.querySelectorAll('h2, li, figcaption')].map((node) => {
+	return [...theme.querySelectorAll('h2, li > span, figcaption')].map((node) => {
 		const range = document.createRange();
 		range.selectNodeContents(node);
 		const css = getComputedStyle(node);

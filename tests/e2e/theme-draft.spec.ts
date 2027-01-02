@@ -94,7 +94,7 @@ test('덱 배율과 요소 설정을 지키고 초안을 취소한 뒤 같은 �
 	await expect(stage.locator('h2')).toHaveCSS('font-weight', '600');
 	await field(page, '요점 크기').fill('20');
 	await expect(stage.locator('li').first()).toHaveCSS('font-size', '25px');
-	await expect(stage.locator('li').nth(1)).toHaveCSS('font-size', '40px');
+	await expect(stage.locator('li > span').nth(1)).toHaveCSS('font-size', '40px');
 	await button(page, '테마 자체').click();
 	await readyStage(page, 'default', 5);
 	await expect(stage.locator('h2')).toHaveCSS('font-size', '40px');

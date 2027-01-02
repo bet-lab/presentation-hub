@@ -302,7 +302,10 @@ test.describe('바꿀 말 변경', () => {
 });
 
 test.describe('결과 문맥', () => {
-	const strong = reports(['**보고서** **발간** 2 ** 3']);
+	// 부분 강조를 고를 수 있는 칸은 별표까지 그대로 그린다. 별표를 걷고 그리는 칸으로 본다
+	const strong = {
+		...deck, segments: [{ ...first, id: 'a', scene: 'section', props: { index: '1', title: '**보고서** **발간** 2 ** 3', subtitle: '' } }]
+	};
 	test.use({ more: { decks: [strong] } });
 
 	test('결과와 확인에서만 강조 표시를 걷고 바꿀 때는 원문의 별표를 둔다', async ({ page, site }) => {
@@ -317,6 +320,8 @@ test.describe('결과 문맥', () => {
 		await expect(list).toContainText('보고서 발간 2 ** 3');
 		await button(page, '1곳 바꾸기').click();
 		await expect(page.locator('[data-editor-list]')).toContainText('1곳을 바꿨습니다.');
-		expect(await stored(page, site)).toEqual(reports(['**자료집** **발간** 2 ** 3']));
+		expect(await stored(page, site)).toEqual({
+			...strong, segments: [{ ...strong.segments[0], props: { ...strong.segments[0].props, title: '**자료집** **발간** 2 ** 3' } }]
+		});
 	});
 });
