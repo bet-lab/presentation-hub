@@ -81,10 +81,10 @@ export async function experiment(hub: Hub, repo: ContentRepo, name: string) {
 
 type LibrarySite = {
 	repo: ContentRepo;
-	start(content?: string, nodeArgs?: string[]): Promise<Hub>;
+	start(content?: string, nodeArgs?: string[], bake?: boolean): Promise<Hub>;
 };
 
-/** 시험마다 예제를 독립된 main에 커밋한다. 사용자 홈, 전역 훅, 동기화와 자동 굽기는 쓰지 않는다. */
+/** 시험마다 예제를 독립된 main에 커밋한다. 사용자 홈, 전역 훅과 동기화는 쓰지 않는다. 최종본을 만드는 시험만 자동 굽기를 켠다. */
 export const test = base.extend<{ library: LibrarySite }>({
 	library: async ({ browserName }, use, info) => {
 		const repo = await contentRepo();
@@ -95,11 +95,11 @@ export const test = base.extend<{ library: LibrarySite }>({
 		try {
 			await use({
 				repo,
-				async start(content = repo.root, nodeArgs) {
+				async start(content = repo.root, nodeArgs, bake = false) {
 					const hub = await startHub({ content, nodeArgs, env: {
 						HOME: home, XDG_CONFIG_HOME: home, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1',
 						PLAYWRIGHT_BROWSERS_PATH: dirname(dirname(webkit.executablePath())), HUB_CAPTURE_ENGINE: browserName,
-						HUB_AUTOSAVE_MS: '120000', pnpm_config_offline: 'true'
+						HUB_TEST_SKIP_BAKE: bake ? '' : '1', HUB_AUTOSAVE_MS: '120000', pnpm_config_offline: 'true'
 					} });
 					servers.push(hub);
 					return hub;

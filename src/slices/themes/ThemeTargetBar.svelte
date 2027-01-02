@@ -7,7 +7,7 @@
 
 	let {
 		mode, deck, title, showDeckId = false, duplicateDecks = new Set<string>(), slideCount, usingId, usingName, selected, place, stop, total, editHref, decks, canChooseDeck,
-		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction, insertTemplate
+		applyBlockedReason = '', applyBlockId, language = '', chooseDeck, useAction, insertTemplate, application
 	}: {
 		mode: 'compare' | 'enlarged';
 		/** 비어 있으면 내장 견본 덱을 보는 중이다 */
@@ -36,6 +36,7 @@
 		chooseDeck: (id: string) => void;
 		useAction?: Snippet<[ThemeMeta]>;
 		insertTemplate?: Snippet;
+		application?: Snippet;
 	} = $props();
 
 	let pickingDeck = $state(false);
@@ -107,6 +108,7 @@
 					{@render useAction(selected)}
 				{/if}
 			</div>
+			{@render application?.()}
 		</section>
 	{:else}
 		<section aria-label="견본 덱 안내" data-target-summary="specimen"
@@ -202,6 +204,7 @@
 		{#if editHref}
 			<Button variant="outline" href={editHref} class="shrink-0 [@media(hover:none)]:min-h-11">덱 편집 열기</Button>
 		{/if}
+		{@render application?.()}
 	</div>
 {:else if selected || total > 0}
 	<!-- 휴대폰에서는 바로 위의 고르개 셋이 같은 덱, 테마, 자리를 보이므로 그림에 자리를 준다. 옆자리가 좁은 화면에서는 아래 줄로 내려 접히지 않게 하고, 넓은 화면에서는 검색 칸의 글과 같은 높이에 둔다 -->

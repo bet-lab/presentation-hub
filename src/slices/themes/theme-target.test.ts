@@ -23,6 +23,7 @@ vi.mock('$hub-ui/parts/result-toast.ts', () => ({ showResult, showWorking, hideR
 vi.mock('$hub-ui/parts/failure-toast.ts', () => ({ showFailure, clearFailure: vi.fn() }));
 
 afterEach(() => {
+	sessionStorage.clear();
 	vi.unstubAllGlobals();
 	showResult.mockClear();
 	showWorking.mockClear();
@@ -66,6 +67,7 @@ type DeckFixture = {
 
 async function mountScreen(options: {
 	query: string;
+	workspace?: string;
 	writable?: boolean;
 	deckTitle?: string;
 	nightName?: string;
@@ -196,6 +198,7 @@ async function mountScreen(options: {
 	const idle = { base: null, remote: null, draft: null, editable: false, saving: false, saved: false, failure: '', readError: '' };
 	const mounted = showThemes({
 		eventsUrl: '/events',
+		workspace: options.workspace ?? null, manage: vi.fn(),
 		query,
 		move: async (search) => {
 			moves.push(search);
@@ -946,4 +949,79 @@ it('보는 동안 사용 안 함으로 바뀐 테마는 새로 찾은 목록에�
 	expect(after).toHaveLength(before.length);
 	expect(after.at(-1)).toContain('밤의 시야');
 	await close();
+});
+
+it.each(['missing', 'changed'])('실험에서 넘어온 후보가 사라지거나 같은 ID의 다른 판이면 대신 보이는 테마도 적용하지 않는다 · %s', async (state) => {
+	const screen = await mountScreen({
+		query: '?deck=pages&theme=night-field&large=1&candidate=' + 'a'.repeat(64),
+		onThemes: () => Response.json({
+			themes: [legacyTheme('default'), legacyTheme('paper-register'), ...(state === 'missing' ? [] : [legacyTheme('night-field')])],
+			folderTags: state === 'missing' ? [] : [{ id: 'night-field', tag: TAG }],
+			reasons: { v: 1, like: [], dislike: [] }, issues: [], decks: [{ id: 'pages', theme: 'default' }], writable: true
+		})
+	});
+	await vi.waitFor(() => expect(screen.target.querySelector('[data-apply-blocked]')?.textContent).toContain('실험에서 확인한 후보'));
+	const use = screen.target.querySelector<HTMLButtonElement>('[data-use]');
+	expect(use?.disabled).toBe(true);
+	use?.click();
+	expect(screen.puts).toEqual([]);
+	expect(screen.moves).toEqual([]);
+	await screen.close();
+});
+
+it('라이브에서 달라진 후보를 같은 이름으로 다시 고르면 지금 판을 쓸 수 있다', async () => {
+	const screen = await mountScreen({
+		query: '?deck=pages&theme=night-field&candidate=' + 'a'.repeat(64),
+		onThemes: () => Response.json({
+			themes: [legacyTheme('default'), { ...legacyTheme('night-field'), status: 'adopted' }],
+			folderTags: [{ id: 'night-field', tag: TAG }],
+			reasons: { v: 1, like: [], dislike: [] }, issues: [], decks: [{ id: 'pages', theme: 'default' }], writable: true
+		})
+	});
+	const use = screen.target.querySelector<HTMLButtonElement>('[data-use="night-field"]');
+	expect(use?.disabled).toBe(true);
+	screen.target.querySelector<HTMLButtonElement>('[data-choose="night-field"]')?.click();
+	await settle();
+	expect(new URLSearchParams(screen.moves.at(-1)).has('candidate')).toBe(false);
+	expect(use?.disabled).toBe(false);
+	await screen.close();
+});
+
+it('실험에서 채택한 테마도 라이브에 없으면 반영을 안내한다', async () => {
+	let first = true;
+	const screen = await mountScreen({
+		query: '?deck=pages&theme=night-field', workspace: 'trial',
+		onThemes: () => {
+			const experiment = first;
+			first = false;
+			return Response.json({
+				themes: [legacyTheme('default'), ...(experiment ? [{ ...legacyTheme('night-field'), status: 'adopted' }] : [])],
+				folderTags: experiment ? [{ id: 'night-field', tag: TAG }] : [],
+				reasons: { v: 1, like: [], dislike: [] }, issues: [], decks: [{ id: 'pages', theme: 'default' }], writable: true
+			});
+		}
+	});
+	expect(screen.target.querySelector('[data-availability]')?.textContent).toContain('실험 반영 검토');
+	await screen.close();
+});
+
+it('다른 탭이 바꾼 테마를 읽으면 앞의 결과와 되돌리기 알림을 걷는다', async () => {
+	let other = false;
+	const screen = await mountScreen({
+		query: '?deck=pages&theme=night-field',
+		onThemes: () => other ? Response.json({
+			themes: [legacyTheme('default'), legacyTheme('night-field'), legacyTheme('paper-register')],
+			reasons: { v: 1, like: [], dislike: [] }, issues: [], decks: [{ id: 'pages', theme: 'paper-register' }], writable: true
+		}) : undefined
+	});
+	screen.target.querySelector<HTMLButtonElement>('[data-use="night-field"]')?.click();
+	await vi.waitFor(() => expect(screen.target.querySelector('[data-theme-undo]')).not.toBeNull());
+	hideResult.mockClear();
+	other = true;
+	screen.events.dispatchEvent(new MessageEvent('decks', { lastEventId: 'next' }));
+	await vi.waitFor(() => expect(screen.target.querySelector('[data-using="paper-register"]')).not.toBeNull());
+	expect(screen.target.querySelector('[data-theme-application] [role=status]')).toBeNull();
+	expect(screen.target.querySelector('[data-theme-undo]')).toBeNull();
+	expect(hideResult).toHaveBeenCalledWith('deck-theme:/api/decks/pages');
+	await screen.close();
 });

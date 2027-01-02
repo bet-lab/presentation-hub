@@ -66,3 +66,10 @@ export function built(text: string) {
 		return null;
 	}
 }
+
+const themeUndo = v.pipe(v.strictObject({
+	workspace: v.nullable(v.pipe(deckId, v.maxLength(64), v.check((name) => name !== 'main'))),
+	deck: deckId, from: themeId, to: themeId
+}), v.check(({ from, to }) => from !== to));
+export type ThemeUndo = v.InferOutput<typeof themeUndo>;
+export const readThemeUndo = (text: string) => v.parse(themeUndo, JSON.parse(text));
