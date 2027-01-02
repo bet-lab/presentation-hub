@@ -16,6 +16,7 @@ import { centerItem } from './reel.client.ts';
 import { createRehearsal } from './rehearsal-panel.client.ts';
 import type { LiveReview } from './review-live.client.ts';
 import type { MarkHistory } from './review-store.client.ts';
+import { createShortcuts } from './shortcuts.client.ts';
 import { createSlideNumber } from './slide-number.client.ts';
 import { createTimer } from './timer.client.ts';
 import { unreadText, unseenText, type UnseenState } from './unseen.client.ts';
@@ -68,9 +69,10 @@ export type LinkState = {
 	zoom?: { x: number; y: number; w: number; h: number };
 	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
 	zoomTurn?: number;
+	fullscreen?: 'on' | 'off';
 	tool?: DrawingTool;
 };
-export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool;
+export type LinkAction = 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'enterFullscreen' | 'exitFullscreen' | 'aim' | 'zoom' | 'unzoom' | DrawingTool;
 /** 발표 화면과 잇는 쪽(presenter-link 의 PresenterHandle 과 같은 꼴) */
 export type LinkPort = {
 	/** aim 은 보고 있는 자리 at 을, zoom 은 그 자리와 영역을 함께 보낸다 */
@@ -323,6 +325,17 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 			: { place, elapsedMs: elapsed() };
 	}, o.markHistory?.(book));
 
+	const tools = marks?.tools ?? element(doc, 'div', 'ph-mark-tools');
+	if (!marks) parts.strip.before(tools);
+	const shortcuts = createShortcuts(parts.main, tools, !!deck.source, !!marks);
+	const fullscreen = button(doc, 'ph-audience-screen', '');
+	fullscreen.hidden = true;
+	parts.cover.after(fullscreen);
+	fullscreen.addEventListener('click', () => {
+		fullscreen.blur();
+		if (last?.fullscreen) send(last.fullscreen === 'on' ? 'exitFullscreen' : 'enterFullscreen');
+	});
+
 	const drawClock = (): void => timer.draw(elapsed(), last?.clockWaiting === true);
 
 	const whereText = (at: number): string => {
@@ -455,6 +468,12 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		parts.next.disabled = !usable || state === null || (state.at >= state.total - 1 && !covered && state.unseen?.failed !== true);
 		parts.cover.disabled = !usable;
 		drawCover(usable ? state?.cover : null);
+		fullscreen.hidden = !usable || !state?.fullscreen;
+		const active = state?.fullscreen === 'on';
+		if (!fullscreen.hidden && fullscreen.getAttribute('aria-pressed') !== String(active)) {
+			fullscreen.setAttribute('aria-pressed', String(active));
+			setTool(fullscreen, active ? '청중 화면 전체화면 끝내기' : '청중 화면 전체화면');
+		}
 		// 다시 이어졌을 때 가림을 먼저 되살리고 확대한 영역을 그 아래에 그린다
 		parts.zoom.draw(usable ? state : null);
 		drawing?.draw(state?.tool ?? 'off', state?.zoomTurn, !usable || !state?.tool || covered || !!state.zoom);
@@ -576,7 +595,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		last: () => send('goto', deck.stops.length - 1),
 		black: () => send('coverBlack'),
 		white: () => send('coverWhite'),
-		zoom: parts.zoom, drawing,
+		zoom: parts.zoom, drawing, shortcuts,
 		notes,
 		marks,
 		number,
@@ -622,6 +641,7 @@ export function startView(root: HTMLElement, deck: PresenterDeck, o: ViewOptions
 		watchFrame?.disconnect();
 		stopTicking();
 		stopKeys();
+		shortcuts.stop();
 		stopLayout();
 		overview.stop();
 		port.close();

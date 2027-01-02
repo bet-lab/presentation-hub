@@ -5,6 +5,14 @@ export class Next {
 	declare private readonly nominal: void;
 }
 
+export class EnterFullscreen {
+	declare private readonly nominal: void;
+}
+
+export class ExitFullscreen {
+	declare private readonly nominal: void;
+}
+
 export class Prev {
 	declare private readonly nominal: void;
 }
@@ -62,7 +70,7 @@ export class Command {
 		readonly win: WindowId,
 		readonly seq: CommandSeq,
 		readonly restart: RestartId,
-		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut | SelectTool
+		readonly action: Next | Prev | GoTo | ResetClock | CoverBlack | CoverWhite | ZoomAim | ZoomTo | ZoomOut | SelectTool | EnterFullscreen | ExitFullscreen
 	) {}
 }
 

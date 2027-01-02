@@ -181,6 +181,7 @@ export type LinkSnapshotJson = {
 	zoom?: ZoomJson;
 	/** 확대의 차례. 바뀌면 그 전에 시작한 고르기와 옮기기는 끝난 것이다 */
 	zoomTurn?: number;
+	fullscreen?: 'on' | 'off';
 	tool?: DrawingTool;
 };
 
@@ -193,7 +194,7 @@ export type ZoomJson = { x: number; y: number; w: number; h: number };
  * 되돌린다. 이 셋은 보낸 발표자 보기(win)와 그 창이 보고 있던 확대의 차례(turn)를 함께 싣는다
  */
 export type LinkOrderJson = {
-	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'aim' | 'zoom' | 'unzoom' | DrawingTool; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
+	action: 'next' | 'prev' | 'goto' | 'resetClock' | 'coverBlack' | 'coverWhite' | 'enterFullscreen' | 'exitFullscreen' | 'aim' | 'zoom' | 'unzoom' | DrawingTool; at?: number; zoom?: ZoomJson; win?: string; turn?: number;
 };
 
 export type DrawingTool = 'off' | 'laser' | 'pen';

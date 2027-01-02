@@ -225,6 +225,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 			...(color === null ? {} : { cover: color }),
 			...(region !== null && { zoom: region }),
 			...(zoom !== null && { zoomTurn: zoom.turn() }),
+			...(o.fullscreen.supported() && o.root.ownerDocument.fullscreenEnabled && { fullscreen: o.fullscreen.active() ? 'on' : 'off' }),
 			...(drawing && { tool: drawing.tool() })
 		};
 	};
@@ -356,7 +357,11 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				if (order.action === 'next') turn(o.decks.next);
 				else if (order.action === 'prev') turn(previous);
 				else if (order.action === 'resetClock') clock?.reset();
-				else if (order.action === 'coverBlack') cover?.toggle('black');
+				else if (order.action === 'enterFullscreen') {
+					if (!o.fullscreen.active()) o.fullscreen.enter();
+				} else if (order.action === 'exitFullscreen') {
+					if (o.fullscreen.active()) o.fullscreen.leave();
+				} else if (order.action === 'coverBlack') cover?.toggle('black');
 				else if (order.action === 'coverWhite') cover?.toggle('white');
 				else if (order.action === 'laser' || order.action === 'pen' || order.action === 'off') {
 					if (order.turn !== undefined) drawing?.select(order.action, order.turn, order.win);
@@ -387,6 +392,7 @@ export function createDeckDocument(o: DeckDocumentOptions): DeckDocument {
 				/** 재생의 키가 아니라 발표 화면이 스스로 쓰는 물리 키와 그때 할 일 */
 				const ownKeys = new Map<string, () => void>();
 				remember = rememberPlace;
+				held.push(o.fullscreen.onChange(rememberPlace));
 				const files = createWarmUp(deckFileJobs(deck, o.files), o.effects);
 				warmUp = files;
 				held.push(() => {

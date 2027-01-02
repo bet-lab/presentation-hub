@@ -16,6 +16,7 @@ import type { RequestPins } from './review-pins.client.ts';
 import { showUnopened } from './unopened.client.ts';
 import { startView, type ViewOptions } from './view.client.ts';
 
+export { presentationKeys } from './shortcuts.client.ts';
 export { readPresenterBoot } from './boot.wire.ts';
 export { serveBakedFrame } from './baked-frame.client.ts';
 export type { FrameDeck } from './frame.client.ts';
