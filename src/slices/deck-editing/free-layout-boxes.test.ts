@@ -1,6 +1,9 @@
 /** 자유 배치의 상자를 복제하고, 단축키로 담아 다른 구간과 다른 탭에 붙인다. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { heldBoxes } from './box-choice.client.ts';
+import { mergeDecks } from './deck-merge.client.ts';
+import { contentName } from './picture-look.client.ts';
+import { editSegments, passSegments } from './segment-command.client.ts';
 import { bindEditorKeys } from './editor-keys.client.ts';
 import { createEditorSession } from './editor-session.client.ts';
 import { formatDeck, type DeckJson, type JsonObject, type SegmentJson } from './format.wire.ts';
@@ -22,7 +25,7 @@ const boxes: FieldJson = {
 	} }
 };
 const scene = (id: string, fields: Record<string, FieldJson>) => ({
-	id, version: 1, name: id, kind: 'slide' as const, fields, anchors: [], beats: [], beatDur: 500, continuable: false, variantOf: null
+	id, version: id === 'words' ? 1 : 3, name: id, kind: 'slide' as const, fields, anchors: [], beats: [], beatDur: 500, continuable: false, variantOf: null
 });
 /** 장면 코드가 바뀌기 전의 자유 배치 */
 const past = 'free-layout@' + 'a'.repeat(40);
@@ -34,7 +37,7 @@ const old = 'media:' + 'a'.repeat(64);
 const text = (more: JsonObject = {}) => ({ kind: 'text', x: 100, y: 200, width: 400, height: 80, rotation: 0, group: 0, appear: 0, text: '글', ...more });
 const image: JsonObject = { kind: 'image', x: 100, y: 200, width: 400, height: 80, rotation: 0, group: 0, appear: 0, src: old, alt: '' };
 const free = (id: string, list: JsonObject[], more: Partial<SegmentJson> = {}): SegmentJson =>
-	({ id, scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: JSON.parse(JSON.stringify(list)) }, beats: [], ...more });
+	({ id, scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes: JSON.parse(JSON.stringify(list)) }, beats: [], ...more });
 const deckOf = (segments: SegmentJson[], more: Partial<DeckJson> = {}): DeckJson =>
 	({ id: 'one', v: 1, title: '하나', theme: 'default', canvas: { w: 1280, h: 720 }, segments, ...more });
 
@@ -337,7 +340,7 @@ describe('고른 상자의 일이 구간으로 넘어가지 않는다', () => {
 	});
 });
 
-const look = (list: JsonObject[], more: Partial<SegmentJson> = {}) => ({ scene: 'free-layout', sceneVersion: 1, seed: 1, props: { boxes: list }, beats: [], ...more });
+const look = (list: JsonObject[], more: Partial<SegmentJson> = {}) => ({ scene: 'free-layout', sceneVersion: 3, seed: 1, props: { boxes: list }, beats: [], ...more });
 describe('버전이 여럿인 구간의 상자', () => {
 	it('매체를 확인하는 사이 버전을 바꾸면 다른 버전에 붙이지 않고 알린다', async () => {
 		const other = 'media:' + 'd'.repeat(64);
@@ -410,14 +413,58 @@ it('복제와 붙여넣기는 원본과 다른 번호로 묶고 하나만 복제
 	expect(ids()).toEqual([7, 0, 0, 7, copy, copy, pasted, pasted]);
 });
 
-it('판 2에서 복사한 글 상자는 판 3에서 묶지 않고 붙인다', async () => {
-	const h = await open(deckOf([free('a', [text()])]));
-	h.go('a', 0);
-	const view = h.actions.current();
-	const meta = { ...scene('free-layout', { boxes }), version: 3 };
-	const clip = readBoxes(h.fire('copy').replace('"group":0,', ''), {
-		...view, segment: free('a', [], { sceneVersion: 3 }),
-		generation: { ...generation, sceneMetas: { scenes: [meta] } }
+describe('슬라이드의 묶음 번호', () => {
+	const file = (deck: DeckJson) => ({ id: deck.id, text: formatDeck(deck) });
+	const slide = (id: string, ...xs: number[]) => free(id, xs.map((x) => text({ x, group: xs.length > 1 ? 7 : 0 })), { part: 'p' });
+	const from = deckOf([slide('a', 1), slide('b', 2, 3), free('c', [])]);
+	const to = { ...deckOf([free('d', [])]), id: 'other' };
+	it.each(['복제', '다른 덱에 복사', '다른 덱으로 이동'])('%s 뒤에도 같은 part 안의 서로 다른 상자 목록을 보존한다', (how) => {
+		let serial = 0;
+		const fresh = () => 'copy-' + ++serial;
+		const ids = ['a', 'b'];
+		const done = how === '복제' ? editSegments(file(from), ids, { kind: 'dup' }, generation.sceneMetas, fresh)
+			: passSegments(file(from), file(to), ids, { place: 'last', redraw: false, move: how === '다른 덱으로 이동' }, generation.sceneMetas, fresh);
+		if (!done.ok) throw new Error(done.message);
+		const result: DeckJson = JSON.parse(done.text);
+		const copies = result.segments.filter(({ id }) => done.ids.includes(id));
+		expect(copies.map(({ props }) => props)).toEqual(from.segments.slice(0, 2).map(({ props }) => props));
+		expect(copies.map(contentName)).toEqual(from.segments.slice(0, 2).map(contentName));
 	});
-	expect(clip).toMatchObject({ boxes: [text()] });
+	it('한 장만 복제해도 같은 슬라이드로 찾는다', () => {
+		const done = editSegments(file(from), ['b'], { kind: 'dup' }, generation.sceneMetas, () => 'copy');
+		if (!done.ok) throw new Error(done.message);
+		const result: DeckJson = JSON.parse(done.text);
+		expect(contentName(result.segments[2])).toBe(contentName(from.segments[1]));
+	});
+	it('둘이 한 슬라이드의 다른 상자를 묶으면 자동으로 섞지 않고 결정을 기다린다', () => {
+		const make = (...ids: number[]) => deckOf([free('a', ids.map((group, x) => text({ group, x })))]);
+		const base = make(0, 0, 0, 0), mine = make(7, 7, 0, 0);
+		for (const id of [7, 8]) expect(mergeDecks(base, mine, make(0, 0, id, id))).toBeNull();
+	});
+});
+
+it('판 3의 묶음을 판 2에 붙이면 번호를 빼고 알리며, 판 3으로 다시 가져오면 따로 놓는다', async () => {
+	const h = await open(deckOf([free('a', [text({ group: 7 }), text({ x: 550, group: 7 })]), free('b', [], { sceneVersion: 2 })]));
+	h.go('a', 0, 1);
+	const clip = h.fire('copy');
+	h.go('b');
+	h.fire('paste', clip);
+	await vi.waitFor(() => expect(h.list('b')).toHaveLength(2));
+	expect(h.list('b').map((box) => 'group' in box)).toEqual([false, false]);
+	expect(h.notify).toHaveBeenCalledWith(expect.stringContaining('묶음을 풀어'));
+	h.go('b', 0, 1);
+	const plain = h.fire('copy');
+	h.go('a');
+	h.fire('paste', plain);
+	await vi.waitFor(() => expect(h.list('a').map(({ group }) => group)).toEqual([7, 7, 0, 0]));
+});
+
+it.each([false, true])('상자 도구가 내려가면 묶기 키의 기본 동작을 막고 까닭을 알린다 (Shift %s)', async (shiftKey) => {
+	const h = await open(deckOf([free('a', [text(), text({ x: 550 })])]));
+	h.go('a', 0, 1);
+	Object.assign(h.state, { busy: '서식 복사를 끝낸 뒤', parked: true });
+	const event = new KeyboardEvent('keydown', { code: 'KeyG', key: 'ㅎ', metaKey: true, shiftKey, bubbles: true, cancelable: true });
+	h.cover.dispatchEvent(event);
+	expect(event.defaultPrevented).toBe(true);
+	expect(h.notify).toHaveBeenCalledExactlyOnceWith('서식 복사를 끝낸 뒤 상자를 ' + (shiftKey ? '풀어 주세요.' : '묶어 주세요.'));
 });

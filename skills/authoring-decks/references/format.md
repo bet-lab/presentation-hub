@@ -103,7 +103,7 @@ A declared beat drives the scene list preview. A deck has to write its own, for 
 
 ### Position free-layout boxes
 
-Give every box a `kind`, upper-left `x` and `y`, positive `width` and `height` in logical pixels, a `rotation` in degrees around its center and an `appear` beat number. Also set `group` on every box. Use 0 for an independent box and the same positive number for two or more boxes that move together. Numbers are local to the box list. Give each copied group a fresh number and reset a single remaining member to 0. Grouping preserves each box’s own position, rotation and reveal beat. Later boxes paint on top. Use theme color names.
+Give every box a `kind`, upper-left `x` and `y`, positive `width` and `height` in logical pixels, a `rotation` in degrees around its center and an `appear` beat number. Also set `group` on every box. Use 0 for an independent box and the same positive number for two or more boxes that move together. Numbers are local to the box list. Keep each slide’s box list and group numbers intact when copying or moving whole slides. Assign a fresh number when duplicating or pasting a group of boxes, and reset a single remaining member to 0. Grouping preserves each box’s own position, rotation and reveal beat. Later boxes paint on top. Use theme color names.
 
 | Kind | Additional fields |
 | --- | --- |

@@ -1,10 +1,8 @@
 // OS 클립보드로 창 사이를 건넌다. 일반 텍스트나 입력 칸의 복사·붙여넣기는 가로채지 않는다.
-import { copyGroups } from './box-groups.client.ts';
-import { isBox } from './free-layout.client.ts';
 import { validateDeck } from './deck.wire.ts';
 import { copySegments, type ClipJson, type EditJson } from './edit.client.ts';
 import type { EditorView } from './editor.client.ts';
-import type { DeckJson, JsonObject } from './format.wire.ts';
+import type { DeckJson } from './format.wire.ts';
 import { mediaRefs } from './media.client.ts';
 import type { DeckLanguage } from './ports.ts';
 import { isJsonObject } from './props.values.ts';
@@ -75,16 +73,7 @@ export function placeClip(deck: DeckJson, clip: ClipJson, index: number, freshId
 	const groups = new Map<string, number>();
 	for (const { part } of clip.segments) if (part !== undefined) groups.set(part, (groups.get(part) ?? 0) + 1);
 	const parts = [...groups.values()].filter((count) => count > 1 || clip.deckId !== deck.id).map(freshId);
-	// 이어진 슬라이드는 같은 상자 목록을 공유한다. 같은 연결에는 새 묶음 번호도 한 번만 정한다.
-	const shared = new Map<string, JsonObject>();
-	const segments = clip.segments.map((row) => {
-		const { boxes } = row.props;
-		if (row.scene !== 'free-layout' || row.sceneVersion !== 3 || !Array.isArray(boxes) || !boxes.every(isBox)) return row;
-		const props = (row.part && shared.get(row.part)) || { ...row.props, boxes: copyGroups(boxes, []) };
-		if (row.part) shared.set(row.part, props);
-		return { ...row, props };
-	});
-	return { kind: 'duplicate', clip: { ...clip, segments }, index, ids: segments.map(freshId), parts } satisfies EditJson;
+	return { kind: 'duplicate', clip, index, ids: clip.segments.map(freshId), parts } satisfies EditJson;
 }
 
 /** 붙이는 덱과 비율이 달라 만든 비율을 새로 적을 구간의 새 id */

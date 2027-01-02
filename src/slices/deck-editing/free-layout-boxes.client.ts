@@ -2,7 +2,7 @@
  * 자유 배치의 상자를 복제하고 클립보드로 옮긴다. 상자에는 id가 없어 목록의 번호로 고르고, 여러 개를 함께 다룰 수 있게 번호의 목록을 받는다.
  * 상자마다 덧씌운 값(글꼴, 크기 등)은 상자가 아니라 구간에 상자의 자리와 함께 적혀 있으므로 같이 옮긴다.
  */
-import { copyGroups, withoutSingles } from './box-groups.client.ts';
+import { boxGroups, copyGroups, withoutSingles } from './box-groups.client.ts';
 import { validateDeck } from './deck.wire.ts';
 import { transferredLinks, type EditJson, type Overlays } from './edit.client.ts';
 import { clipSource, LIMIT, shortcut, unsavedMedia, type Taken } from './editor-clipboard.client.ts';
@@ -103,12 +103,20 @@ function offset(boxes: readonly Box[], there: readonly JsonValue[], space: Size,
 	return still;
 }
 
+function withoutGroup(box: Box): Box {
+	const copy: Box = { ...box };
+	delete copy.group;
+	return copy;
+}
+
 /** 상자들을 목록의 index번째에 끼우는 연산. 없는 멈춤점에서 나타나던 상자는 그 구간의 마지막 멈춤점에서 나타난다 */
 function placed(deck: DeckJson, segment: SegmentJson, clip: BoxClip, index: number): { op: SetProps; indexes: number[]; appear: number } | null {
 	const boxes = boxesOf(segment);
 	if (!boxes) return null;
 	const by = offset(clip.boxes, boxes, sceneSpace(deck.canvas, segment), clip.canvas);
-	const fresh = copyGroups(clip.boxes, boxes).map((box): Box => ({ ...box, x: box.x + by.x, y: box.y + by.y, appear: Math.min(box.appear, segment.beats.length) }));
+	// 매체를 확인하는 동안 받는 판이 바뀔 수 있어 실제로 놓을 때 맞춘다.
+	const copied = segment.sceneVersion < 3 ? clip.boxes.map(withoutGroup) : copyGroups(clip.boxes, boxes);
+	const fresh = copied.map((box): Box => ({ ...box, x: box.x + by.x, y: box.y + by.y, appear: Math.min(box.appear, segment.beats.length) }));
 	const to = (at: number) => at + index;
 	const own = {
 		adjust: renumbered(clip.adjust, to), marks: renumbered(clip.marks, to),
@@ -152,6 +160,10 @@ export function pasteBoxes({ view, actions }: EditorPart, clip: BoxClip, id: str
 	if (!made) return '붙여넣을 자유 배치 슬라이드가 사라졌습니다.';
 	if (!actions.commit(made.op)) return '상자를 붙여넣지 못했습니다. 다시 붙여넣으세요.';
 	reveal(actions, id, made.appear);
+	if (segment.sceneVersion < 3) {
+		const groups = boxGroups(clip.boxes);
+		if (clip.boxes.some((_, at) => groups.members(at).length > 1)) actions.notify('이전 판의 슬라이드라 묶음을 풀어 붙여넣었습니다.');
+	}
 	return made.indexes;
 }
 
@@ -203,7 +215,11 @@ export function readBoxes(text: string, { deck, segment, generation }: EditorVie
 		? value.boxes.map((box) => isJsonObject(box) && !('group' in box) ? { ...box, group: 0 } : box)
 		: value.boxes;
 	// 나타나는 멈춤점은 놓을 구간에 맞춰 고치므로, 읽을 때는 모두 처음부터 있는 것으로 본다.
-	const still = boxes.map((box) => (isJsonObject(box) ? { ...box, appear: 0 } : box));
+	const still = boxes.map((box) => {
+		if (!isJsonObject(box)) return box;
+		const row = segment.sceneVersion < 3 && isBox(box) ? withoutGroup(box) : box;
+		return { ...row, appear: 0 };
+	});
 	const read = validateDeck({
 		...deck, sections: undefined, segments: [{ id: segment.id, scene: segment.scene, sceneVersion: segment.sceneVersion, seed: 0, props: { boxes: still }, beats: [], adjust, links, marks }]
 	}, { id: deck.id, scenes: generation.sceneMetas });

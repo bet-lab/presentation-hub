@@ -30,12 +30,13 @@
 	const boxes = $derived(view.segment?.props.boxes);
 	const last = $derived(Array.isArray(boxes) ? boxes.length - 1 : -1);
 	const count = $derived(selection.picks.length);
+	// 글 확정 뒤 새 그림이 오기 전에는 정렬이 먼저 새 선택을 안다.
+	const multiple = $derived(count > 1 ? count : selection.aim.length);
 	/** 앞뒤 순서는 하나씩 바꾼다 */
 	const one = $derived(count === 1 ? selection.picks[0] : null);
 	/** 끄는 동안의 자리와 크기. 적어 고치는 칸은 속성에만 있고 놓을 때까지 바뀌지 않는다 */
 	const status = $derived.by(() => {
-		if (count > 1) return count + (selection.groupAction === 'ungroup' ? '개 묶음' : '개 선택');
-		if (selection.aim.length > 1) return selection.aim.length + '개 선택';
+		if (multiple > 1) return multiple + (selection.groupAction === 'ungroup' ? '개 묶음' : '개 선택');
 		if (!selection.rect) return '';
 		const { x, y, width, height } = selection.rect;
 		return `X ${Math.round(x)} Y ${Math.round(y)} · ${Math.round(width)}×${Math.round(height)}`;
@@ -99,7 +100,7 @@
 		onclick={() => controls?.layer(1)}><BringToFront />앞으로 가져오기</Button>
 	<ToggleButton pressed={selection.several} disabled={locked} title="누르는 상자마다 더하거나 뺍니다 (Shift를 누른 채 눌러도 같습니다)"
 		onclick={() => controls?.gather()}><SquareDashedMousePointer />여러 개 고르기</ToggleButton>
-	<AlignMenu count={selection.aim.length} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
+	<AlignMenu count={selection.aim.length} grouped={count > 1 && selection.groupAction !== 'group'} align={(edge, base) => controls?.align(edge, base)} distribute={(axis) => controls?.distribute(axis)} />
 	<Button variant="outline" class={touch} disabled={locked || !selection.groupAction}
 		title={selection.groupAction === 'ungroup' ? `묶음 풀기 (${onApple() ? '⇧⌘G' : 'Ctrl+Shift+G'})` :
 			selection.groupAction ? `상자 묶기 (${shortcut('G')})` : count > 1 ? '기존 묶음을 먼저 풀어 주세요' : '상자를 두 개 이상 고르세요'}
@@ -107,5 +108,5 @@
 		{#if selection.groupAction === 'ungroup'}<Ungroup />풀기{:else}<Group />묶기{/if}
 	</Button>
 	<!-- 끄는 동안 줄이 늘면 무대의 크기가 바뀌어 끌기가 끊긴다. 남은 자리만 쓰고 자리를 요구하지 않는다. -->
-	<p class="min-w-0 flex-1 basis-0 truncate text-right text-2xs tabular-nums text-muted-foreground" role={count > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
+	<p class="min-w-0 flex-1 basis-0 truncate text-right text-2xs tabular-nums text-muted-foreground" role={multiple > 1 ? 'status' : undefined} data-layout-dragged>{status}</p>
 </div>

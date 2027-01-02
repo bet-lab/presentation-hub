@@ -85,8 +85,7 @@ test('복제한 슬라이드에서만 묶음을 옮기고 풀어 글만 옮긴�
 	await controls.save('duplicate', () => page.keyboard.press('ControlOrMeta+d'), async (_, deck) => {
 		expect(deck.segments).toHaveLength(2);
 		const ids = (deck.segments[1].props.boxes as Boxes).map(({ group }) => group);
-		expect(new Set(ids).size).toBe(1);
-		expect([0, 7]).not.toContain(ids[0]);
+		expect(ids).toEqual([7, 7, 7]);
 	});
 	await press(page, 1);
 	await controls.save('setProps', () => page.keyboard.press('ArrowRight'), async (_, deck) => {
@@ -182,5 +181,46 @@ test('한 상자를 복제하고 다른 하나를 지운 뒤 순서를 바꿔도
 		await expect(box(tab, 0)).toHaveCSS('left', moved + 'px');
 		await expect(box(tab, 2)).toHaveCSS('left', moved + 'px');
 		await expect(box(tab, 1)).toHaveCSS('left', '124px');
+	});
+});
+
+test.describe('손가락으로 묶기', () => {
+	test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+	test('묶기·풀기는 44px 이상이고, 묶음이 섞이면 정렬하기 전에 풀도록 안내한다', async ({ page, controls }) => {
+		await controls.open((deck) => {
+			const row = slide(String(deck.segments.find(({ id }) => id === 'rule-30')?.props.image));
+			row.props.boxes[2].appear = 0;
+			deck.segments = [row];
+		});
+		const tap = async (index: number) => {
+			await expect(button(page, '격자 맞춤')).toBeEnabled();
+			const area = await box(page, index).boundingBox();
+			if (!area) throw new Error('상자가 없다');
+			await page.touchscreen.tap(area.x + area.width / 2, area.y + area.height / 2);
+		};
+		const act = async (name: string) => {
+			const target = button(page, name);
+			await expect(target).toBeInViewport({ ratio: 1 });
+			const size = await target.boundingBox();
+			expect(Math.min(size?.width ?? 0, size?.height ?? 0)).toBeGreaterThanOrEqual(44);
+			await target.tap();
+		};
+		await act('여러 개 고르기');
+		await tap(0);
+		await tap(1);
+		await act('묶기');
+		const align = button(page, '정렬');
+		await expect(button(page, '풀기')).toBeEnabled();
+		await expect(align).toBeDisabled();
+		await expect(align).toHaveAttribute('title', '묶음을 풀면 정렬할 수 있습니다');
+		await act('여러 개 고르기');
+		await tap(2);
+		await expect(tools(page).getByRole('status')).toHaveText('3개 선택');
+		await expect(align).toBeDisabled();
+		await expect(align).toHaveAttribute('title', '묶음을 풀면 정렬할 수 있습니다');
+		await expect(button(page, '묶기')).toBeDisabled();
+		await tap(2);
+		await act('풀기');
+		await expect(align).toBeEnabled();
 	});
 });

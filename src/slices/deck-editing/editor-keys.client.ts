@@ -185,7 +185,8 @@ export function bindEditorKeys(
 				}
 			} else if (event.code === 'KeyG' && boxes().length > 1) {
 				event.preventDefault();
-				if (!event.repeat && actions.current().writable && !lifted() && !busy()) stage.groupBoxes?.(event.shiftKey ? 'ungroup' : 'group');
+				if (event.repeat || !actions.current().writable || lifted() || refuses(event.shiftKey ? '풀어 주세요' : '묶어 주세요')) return;
+				stage.groupBoxes?.(event.shiftKey ? 'ungroup' : 'group');
 			} else if (event.code === 'KeyG' && !event.shiftKey && actions.current().chosen.length > 1) {
 				// 한 장만 골랐으면 브라우저의 다음 찾기로 둔다
 				event.preventDefault();

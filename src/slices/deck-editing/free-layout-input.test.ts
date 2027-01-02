@@ -921,3 +921,17 @@ it('아직 한 상자만 보일 때 풀었다가 되돌려도 묶음의 일부�
 	h.sync({ revision: 4, segment: grouped });
 	expect(h.publish).toHaveBeenLastCalledWith(expect.objectContaining({ picks: [] }));
 });
+
+it('다른 칸의 글을 확정하는 사이 묶인 글 상자를 두 번 누르면 그 상자만 골라 글을 연다', () => {
+	const h = start();
+	const boxes = [{ ...box, x: 700, group: 7 }, { ...box, group: 7, kind: 'text', text: '글' }];
+	h.sync({ revision: 2, segment: { ...segment, props: { boxes } } });
+	h.pointer('pointerdown', 0, 1, 1000);
+	h.sync({ revision: 3, preview: null });
+	h.pointer('pointerup', 0, 1, 1040);
+	h.pointer('pointerdown', 0, 1, 1100);
+	h.pointer('pointerup', 0, 1, 1140);
+	h.sync({ preview: h.preview });
+	expect(h.commands.at(-1)).toMatchObject({ picks: [1] });
+	expect(h.write).toHaveBeenCalledExactlyOnceWith(1);
+});

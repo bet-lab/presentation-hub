@@ -228,7 +228,7 @@ export function bindLayoutTools(
 				missed = null;
 				const now = items();
 				choice.follow(now, true);
-				const picks = caught.picks.filter((index) => sameItem(caught.items, now, index));
+				const picks = caught.picks.filter((index) => (!caught.again || index === caught.index) && sameItem(caught.items, now, index));
 				choice.mark(picks, keepShown(visible(), picks));
 			} else choice.mark(choice.numbers(), shownNow());
 		} else if (picture) choice.stay(shownNow());
