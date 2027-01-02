@@ -495,9 +495,10 @@ describe('stepPlayback', () => {
 
 describe('자동 반복', () => {
 	it.each([
-		['failed', 200, 1000], ['timeout', 3200, 3200], ['cancelled', 100, null]
-	] as const)('준비 결과 %s 때 도착을 알리지 않고 취소를 뺀 실패는 기본 시간만큼 기다린다', (result, loop, ms) => {
-		const plan = timeline([{ segment: 0, at: 0, dur: 0, autoAfter: 0 }, { segment: 1, at: 0, dur: 0 }]);
+		['failed', undefined, 200, 1000], ['timeout', undefined, 3200, 3200], ['cancelled', undefined, 100, null],
+		['failed', 0, 3200, 1000], ['failed', 60000, 5000, 60000], ['timeout', 60000, 5000, 60000], ['cancelled', 60000, 100, null]
+	] as const)('준비 결과 %s(명시한 시간 %s, 기본 %s) 때 도착을 알리지 않고, 취소가 아니면 정한 시간을 1초 이상 기다린다', (result, autoAfter, loop, ms) => {
+		const plan = timeline([{ segment: 0, at: 0, dur: 0, ...(autoAfter !== undefined && { autoAfter }) }, { segment: 1, at: 0, dur: 0 }]);
 		const first = stepPlayback(initialPlayback(plan, 0, 0), { seek: 0 }, loop);
 		const answer = stepPlayback(first.state, { settled: 1, result }, loop);
 		expect(answer.effects).toEqual(ms === null ? [] : [{ autoAfter: { move: 1, ms } }]);

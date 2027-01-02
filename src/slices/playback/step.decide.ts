@@ -225,11 +225,9 @@ const settled = (state: Playback, event: Settled): Step => {
 	const { deck } = state;
 	if (deck.loop && deck.stops.length > 1 && !(event.result instanceof Cancelled)) {
 		const { wait } = deck.mustStopAt(place.stop);
-		// 이웃 장의 준비 실패도 이 이동의 실패다. 모두 실패해도 초당 한 자리까지만 넘긴다.
-		const delay = event.result instanceof Ready
-			? wait instanceof AutoWait ? wait.ms : deck.loop
-			: deck.loop.atLeastOneSecond();
-		effects.push(new WaitAuto(state.move, delay));
+		const delay = wait instanceof AutoWait ? wait.ms : deck.loop;
+		// 이웃 장의 준비 실패도 이 이동의 실패라서 정한 시간을 그대로 지킨다. 모두 실패해도 초당 한 자리까지만 넘긴다.
+		effects.push(new WaitAuto(state.move, event.result instanceof Ready ? delay : delay.atLeastOneSecond()));
 	}
 	return new Step(new Playback(state.deck, state.move, state.now, answered), effects);
 };
