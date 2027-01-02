@@ -13,7 +13,7 @@ Before writing `skip`, verify that every hub sharing the content supports exclus
 
 Before writing `links`, verify that all hubs sharing the deck can read them. Follow [the deck format](references/format.md) to link an entire title, text box or picture. A missing or excluded target stays disabled. HTML and ZIP preserve slide navigation offline. PDF preserves appearance only.
 
-Before writing `runs`, verify that all hubs sharing the deck support the optional key. Use [the deck format](references/format.md) to save named orders. Presentations skip deleted and excluded slides. HTML, ZIP and PDF still follow the full deck order with exclusions applied.
+Before writing `runs`, verify that all hubs sharing the deck support the optional key. Use [the deck format](references/format.md) to save named orders. Presentations skip deleted and excluded slides. The export dialog follows the selected run and skips excluded slides. Command-line exports follow the full deck order with exclusions applied.
 
 ## Choose a checkout
 
@@ -37,7 +37,7 @@ In a worktree you manage yourself, use `./.hub/media-add <file>...` and `./.hub/
 - **Edit in the browser or resolve a changed deck.** Follow [Edit and verify a deck in the browser](references/editor.md) for editor addresses, saving, assets and HTTP 412 conflicts.
 - **Add an image or video, or restore missing files.** Follow [Media imports](references/media.md) before filling any media field.
 - **Rehearse, navigate by touch or connect presenter view.** See [Playback and workspaces](references/playback.md) for controls, frame timing, session links and recovery.
-- **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Export HTML unless the person names another format. HTML and ZIP expose speaker notes to recipients unless you leave them out.
+- **Test a theme, capture a stop or deliver a file.** Follow [Capture, PDF and offline playback](references/exports.md) for manual exports and the live deck's automatic bake status. Export HTML unless the person names another format. Use `hub pdf <id> --pages script` only for a requested speaker copy. It includes segment and beat notes. HTML and ZIP expose speaker notes to recipients unless you leave them out.
 - **Check several themes on the same deck.** Follow [Compare themes on the same deck](references/exports.md#compare-themes-on-the-same-deck) to hold the deck version still while only the theme changes, on a content deck or the built-in specimen.
 
 ## Choose a theme
@@ -71,7 +71,7 @@ Choose how to use an SVG by what must happen to it.
 
 ## Count beats and stops
 
-Use the hub's terminology when interpreting a request, including Korean requests. A **segment** is `슬라이드` on screen and `구간` in command output. A **beat** is an authored entry in `beats`, `멈춤 지점` on screen and `멈춤점` in command output. A **stop** is a playable frame in the expanded timeline, `장면` on screen and `정지 자리` in command output. A **scene** is `컴포넌트` on screen and `장면` in command output, and the scenes built into the hub are `템플릿` on screen. Every segment adds an arrival before its beats, even when resuming a scene. Count one PDF page per stop and one frame number per segment.
+Use the hub's terminology when interpreting a request, including Korean requests. A **segment** is `슬라이드` on screen and `구간` in command output. A **beat** is an authored entry in `beats`, `멈춤 지점` on screen and `멈춤점` in command output. A **stop** is a playable frame in the expanded timeline, `장면` on screen and `정지 자리` in command output. A **scene** is `컴포넌트` on screen and `장면` in command output, and the scenes built into the hub are `템플릿` on screen. Every segment adds an arrival before its beats, even when resuming a scene. For the default PDF command, count one PDF page per stop and one frame number per segment.
 
 People use the words they see on screen, so `장면` in a request usually means a stop, not a scene. In `3번 슬라이드의 2번째 장면`, the work is at the first beat of the third segment. When someone asks for a new `슬라이드` or a new `모양` that no existing scene can draw, author a scene. If the request could mean either and the difference changes what you edit, ask.
 

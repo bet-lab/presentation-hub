@@ -458,3 +458,31 @@ it('발표 구성으로 굽는 파일은 같은 판에서만 만들고 라이브
 		expect((await download(ask({ format, ...options, selection }), id)).status).toBe(409);
 	}
 }, 180_000);
+
+it('대본만 고른 장의 노트를 받고 촬영할 플레이어와 미리보기에는 노트가 없다', async () => {
+	const id = 'speaking';
+	const segments = ['a', 'b', 'c'].map(id => ({
+		id, scene: 'title', sceneVersion: 1, seed: 1, props: { title: id }, beats: [{ at: 1, notes: 'BEAT-' + id }],
+		notes: 'PRIVATE-' + id, ...(id === 'b' && { skip: true })
+	}));
+	await putDeck(contentRoot, id, deckJson({ id, title: '발표', segments }));
+	const { download, asked, pdf } = pdfs();
+	const preview = await download(new Request('http://hub/decks/speaking/export'), id);
+	const raw = await preview.text();
+	expect(raw).not.toMatch(/PRIVATE-|BEAT-/);
+	const { tag, generation } = JSON.parse(raw);
+	const pages = { mode: 'script', paper: 'A4', notes: 'all' };
+	const range = { run: '', tag, generation, ids: ['c'] };
+	for (const bad of [{ ...pages, notes: undefined }, { ...pages, mode: undefined }, { ...pages, perPage: 2 }, 'script']) {
+		expect((await download(ask({ format: 'pdf', pages: bad }), id)).status).toBe(400);
+	}
+	const answer = await download(ask({ format: 'pdf', pages, range }), id);
+	expect(answer.status).toBe(200);
+	expect(answer.headers.get('content-disposition')).toContain('speaking-script.pdf');
+	expect(asked[0].path?.indices).toEqual([3]);
+	expect(JSON.stringify(asked[0])).toContain('PRIVATE-c');
+	expect(JSON.stringify(asked[0])).not.toMatch(/PRIVATE-[ab]|BEAT-[ab]/);
+	for (const mode of ['slide', 'stop'] as const) expect((await pdf(id, mode)).status).toBe(200);
+	for (const request of asked) expect(request.document).not.toMatch(/PRIVATE-|BEAT-/);
+	expect(JSON.stringify(asked.slice(1))).not.toMatch(/PRIVATE-|BEAT-/);
+});

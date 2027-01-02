@@ -7,7 +7,7 @@ export const readOutlineProblem = (raw: unknown) => v.parse(v.object({ message: 
 const outline = v.object({
 	tag: v.pipe(v.string(), v.regex(/^"[a-f0-9]{64}"$/)), generation: v.pipe(v.string(), v.regex(/^[a-f0-9]{16}$/)),
 	runs, excluded: v.pipe(v.number(), v.safeInteger(), v.minValue(0)),
-	slides: v.array(v.object({ id: v.string(), number: positive, title: v.string(), stops: positive })),
+	slides: v.array(v.object({ id: v.string(), number: positive, title: v.string(), stops: positive, lines: v.exactOptional(positive) })),
 	missing: v.array(missingSlide)
 });
 export type PdfOutline = v.InferOutput<typeof outline>;

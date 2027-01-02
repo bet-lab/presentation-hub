@@ -1,5 +1,6 @@
+import { scriptLengths } from './script.server.ts';
 import { makeHandout, type HandoutGrid } from './handout.server.ts';
-import type { ExportSelectionJson, HandoutJson } from './export-selection.wire.ts';
+import type { ExportSelectionJson, HandoutJson, ScriptJson } from './export-selection.wire.ts';
 import { failedCaptureStop } from '../../platform/capture-browser.server.ts';
 import { deckIsMissing, sceneMetasOf, type DerivedMediaJson, type GenerationsJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
 import { slideNumber, stopPlaces } from './stop-places.server.ts';
@@ -13,7 +14,7 @@ type Copy = { text: string; originals: readonly string[] };
 type Range = ExportSelectionJson & { ids: string[] };
 type Wanted =
 	| { format: 'preview'; run: string }
-	| { format: 'pdf'; pages: PdfPagesJson | HandoutJson; missing?: Missing; range?: Range; selection?: ExportSelectionJson }
+	| { format: 'pdf'; pages: PdfPagesJson | HandoutJson | ScriptJson; missing?: Missing; range?: Range; selection?: ExportSelectionJson }
 	| { format: 'png'; generation: string; segment: string; beat: number; source: { tag: string } | { copy: string } };
 type Ready = Extract<PreparedPdf, { ok: true }>;
 type Failure = Extract<PdfResultJson, { ok: false }>;
@@ -68,15 +69,19 @@ function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSig
 				const message = opened.errors[0]?.rule === 'deck-empty' ? opened.errors[0].message : '덱 목록에서 문제를 확인해 주세요.';
 				return Response.json({ message, runs }, { status: 409, headers });
 			}
-			const rows = slides.map(slide => ({ ...slide, number: positions.get(slide.id) }));
+			const lines = scriptLengths(opened.deck);
+			const rows = slides.map((slide, index) => ({ ...slide, number: positions.get(slide.id), ...(lines[index] && { lines: lines[index] }) }));
 			return Response.json({ tag, generation: generation.manifest.id, runs, excluded, slides: rows, missing: warnings }, { headers });
 		}
+		const script = wanted.format === 'pdf' && typeof wanted.pages === 'object' && 'mode' in wanted.pages ? wanted.pages : undefined;
 		const selected = range && new Set(range.ids);
 		if (selection && (selection.tag !== tag || selection.generation !== generation.manifest.id ||
 			range?.ids.some(id => !positions.has(id)))) {
 			return Response.json({ changed: true }, { status: 409, headers });
 		}
-		const missing = selected ? warnings.filter(row => selected.has(row.segment)) : warnings;
+		const noted = script?.notes === 'noted' && opened.ok ? scriptLengths(opened.deck) : null;
+		const included = noted && new Set(slides.filter((_, at) => noted[at]).map(row => row.id));
+		const missing = warnings.filter(row => (!selected || selected.has(row.segment)) && (!included || included.has(row.segment)));
 		if (wanted.format === 'png') {
 			if (generation.manifest.id !== wanted.generation || ('tag' in wanted.source && wanted.source.tag !== tag)) {
 				return plainText(409, '덱이나 장면이 바뀌었습니다. 편집기에서 다시 확인해 주세요.');
@@ -93,18 +98,18 @@ function prepare(o: DeckPrintPorts, id: string, wanted: Wanted, signal: AbortSig
 		if (!opened.ok && opened.errors[0]?.rule === 'deck-empty') return plainText(409, NO_SLIDES_TO_EXPORT);
 		const pages = wanted.format === 'png' ? wanted : typeof wanted.pages === 'object' ? 'slide' : wanted.pages;
 		const prepared = await preparePdf({
-			id, generation, opened, derived, pages, selected,
-			engine: o.engine, contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
+			id, generation, opened, derived, pages, selected, ...(script && { script }),
+			engine: script ? 'chromium' : o.engine, contentRoot, hubRoot: o.hubRoot, expandDeck: o.expandDeck
 		});
-		if (!prepared.ok && prepared.reason === 'unknown-stop') return plainText(409, prepared.summary);
+		if (!prepared.ok && prepared.reason) return plainText(409, prepared.summary);
 		if (!prepared.ok) return plainText(409, wanted.format === 'png'
 			? '덱이나 테마에 문제가 있어 PNG를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.'
 			: '덱에 문제가 있어 PDF를 만들지 못했습니다. 덱 목록에서 문제를 확인해 주세요.');
 		if (wanted.format === 'png') return oneSlide(prepared, wanted, id);
-		const handout = typeof wanted.pages === 'object' && {
+		const handout = typeof wanted.pages === 'object' && 'perPage' in wanted.pages && {
 			...wanted.pages, numbers: [...positions].flatMap(([id, number]) => !selected || selected.has(id) ? [number] : [])
 		};
-		return { ...prepared, file: id, ...(handout && { handout }), ...((range || run) && { firstPage }) };
+		return { ...prepared, file: script ? id + '-script' : id, ...(handout && { handout }), ...((range || run) && { firstPage }) };
 	});
 }
 

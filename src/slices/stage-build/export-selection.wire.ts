@@ -11,3 +11,8 @@ export const handout = v.strictObject({
 	paper: v.picklist(['A4', 'Letter']), perPage: v.picklist([2, 3, 4, 6]), ruled: v.boolean()
 });
 export type HandoutJson = v.InferOutput<typeof handout>;
+
+export const script = v.strictObject({
+	mode: v.literal('script'), paper: handout.entries.paper, notes: v.picklist(['all', 'noted'])
+});
+export type ScriptJson = v.InferOutput<typeof script>;

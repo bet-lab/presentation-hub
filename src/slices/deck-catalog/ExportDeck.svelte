@@ -8,8 +8,9 @@
 	import { resolve } from '$app/paths';
 	import { Button } from '$hub-ui/ui/button/index.ts';
 	import * as Dialog from '$hub-ui/parts/dialog/index.ts';
-	import NativeSelect from '$hub-ui/parts/NativeSelect.svelte';
-	import { defaultHandout, handoutGrid, handoutSizes } from './handout.wire.ts';
+	import PdfPaper from './PdfPaper.svelte';
+	import { defaultHandout, handoutGrid } from './handout.wire.ts';
+	import { defaultScript, scriptSheets } from './script.wire.ts';
 	import PdfRange from './PdfRange.svelte';
 	import { getRecentRun } from './recent-run.svelte.ts';
 	import { deckName, readPdfMissing, type DeckBakeJson, type DeckListJson } from './list.wire.ts';
@@ -36,7 +37,8 @@
 	const modes = [
 		{ value: 'slide', title: '슬라이드별 PDF', detail: '인쇄·제출용 · 슬라이드마다 마지막 모습만 담습니다.' },
 		{ value: 'stop', title: '멈춤점별 PDF', detail: '발표·복습용 · 첫 화면부터 멈춤점마다 한 쪽씩 담습니다.' },
-		{ value: 'handout', title: '유인물 PDF', detail: '청중 배포용 · 한 쪽에 여러 장을 담습니다.' }
+		{ value: 'handout', title: '유인물 PDF', detail: '청중 배포용 · 한 쪽에 여러 장을 담습니다.' },
+		{ value: 'script', title: '대본 PDF', detail: '발표자용 · 슬라이드와 노트를 함께 담습니다.' }
 	] as const;
 
 	let id = $state<string | null>(null);
@@ -48,6 +50,9 @@
 	let pages = $state<typeof modes[number]['value']>('slide');
 	let settings = $state(defaultHandout());
 	const handout = $derived(format === 'pdf' && pages === 'handout');
+	let scriptSettings = $state(defaultScript());
+	const script = $derived(format === 'pdf' && pages === 'script');
+	const filename = $derived(id + (script ? '-script' : '') + '.' + format);
 	let opener: HTMLElement | undefined;
 	let restore: (() => void) | undefined;
 	let chosen = $state.raw<readonly string[]>();
@@ -75,12 +80,22 @@
 	let stale = $derived(!!deck && outdated.has(deck));
 	let reported = $state.raw<ReturnType<typeof readPdfMissing>>();
 	const grid = $derived(handoutGrid(selection?.totals.slide ?? 0, settings.perPage, settings.ruled));
-	const totals = $derived(!selection || (!run && !ranging && stale) ? undefined : { ...selection.totals, handout: grid.sheets });
+	const scriptRows = $derived(selection?.rows.filter(row => scriptSettings.notes === 'all' || row.lines) ?? []);
+	const rows = $derived(script ? scriptRows : selection?.rows ?? []);
+	const totals = $derived(!selection || (!run && !ranging && stale) ? undefined : {
+		...selection.totals, handout: grid.sheets, script: scriptSheets(scriptRows, scriptSettings.paper)
+	});
 	const summary = $derived(selection && [
-		selection.name, '슬라이드 ' + selection.totals.slide + '장',
-		format === 'pdf' && totals ? (handout ? '용지 ' : 'PDF ') + totals[pages] + '쪽' : '', format !== 'pdf' && notes ? '노트 포함' : '노트 없음'
+		selection.name, '슬라이드 ' + rows.length + '장',
+		format === 'pdf' && totals ? (script ? '용지 약 ' : handout ? '용지 ' : 'PDF ') + totals[pages] + '쪽' : '',
+		script || (format !== 'pdf' && notes) ? '노트 포함' : '노트 없음'
 	].filter(Boolean).join(' · '));
-	const missing = $derived(run || ranging ? selection?.missing ?? [] : (stale ? reported : null) ?? deck?.missing ?? []);
+	const missing = $derived.by(() => {
+		const warnings = run || ranging ? selection?.missing ?? [] : (stale ? reported : null) ?? deck?.missing ?? [];
+		if (!script || scriptSettings.notes === 'all') return warnings;
+		const ids = new Set(rows.map(row => row.id));
+		return warnings.filter(row => ids.has(row.segment));
+	});
 
 	const WAITS = {
 		checking: '파일을 만들고 검사하는 중입니다. 끝나면 여기에서 받을 수 있습니다.',
@@ -95,6 +110,7 @@
 	const wait = $derived.by(() => {
 		if (!deck) return '덱이 목록에 없습니다. 창을 닫고 덱 목록을 확인해 주세요.';
 		if (deck.excluded && !deck.segmentCount) return '모든 슬라이드가 제외되어 내보낼 수 없습니다. 편집기에서 슬라이드를 다시 포함하세요.';
+		if (script && selection && !rows.length) return '노트가 있는 슬라이드가 없습니다. 노트 범위나 슬라이드 범위를 바꿔 주세요.';
 		if (older.length) return '다음 슬라이드를 열어 새 판으로 옮긴 뒤 다시 내보내세요.';
 		if (run && format !== 'pdf' && missing.length) return '컴포넌트가 없는 슬라이드가 있습니다. 편집기에서 확인하거나 다른 발표 구성을 고르세요.';
 		if (kept && format === 'html' && deck.bake?.html === 'too-large' && (bake === 'ready' || bake === 'placeholder')) {
@@ -116,6 +132,10 @@
 	}).toString());
 
 	function changeFormat(next: Format) {
+		if (next !== 'pdf' && pages === 'script') {
+			pages = 'slide';
+			scriptSettings = defaultScript();
+		}
 		problem = '';
 		// 저장한 구성은 알림만으로 바꾸지 않는다. 형식을 바꿔 범위를 벗어나면 새 판을 보여 준다.
 		if (run && next !== 'pdf' && previous !== version) {
@@ -138,6 +158,7 @@
 		remembered = !!run && address === null;
 		pages = 'slide';
 		settings = defaultHandout();
+		scriptSettings = defaultScript();
 		previous = version;
 		waited = wait !== null;
 		problem = '';
@@ -195,14 +216,14 @@
 	/** 파일을 만들어 받는다. 만드는 동안 창을 열어 두고, 다 받으면 닫는다 */
 	async function make() {
 		if (id === null || making || !selection || kept) return;
-		const file = `${id}.${format}`;
+		const file = filename;
 		const mine = making = new AbortController();
 		problem = '';
 		try {
 			const response = await fetch(urls.made(id), {
 				method: 'POST', headers: { 'content-type': 'application/json' }, signal: mine.signal,
 				body: JSON.stringify(format === 'pdf'
-					? { format, pages: handout ? settings : pages, missing, ...(selection.range ? { range: selection.range } : { selection: selection.choice }) }
+					? { format, pages: script ? scriptSettings : handout ? settings : pages, missing, ...(selection.range ? { range: selection.range } : { selection: selection.choice }) }
 					: { format, notes, selection: selection.choice })
 			});
 			if (!response.ok) {
@@ -249,7 +270,7 @@
 {/snippet}
 
 <Dialog.Root bind:open={() => open, toggle}>
-	<Dialog.Content closable={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md"
+	<Dialog.Content closable={false} class={['overflow-y-auto sm:max-w-md', format === 'pdf' ? 'max-h-[calc(100dvh-2rem)] [@media(max-height:800px)]:gap-2' : 'max-h-[90dvh]']}
 		onCloseAutoFocus={(event) => { event.preventDefault(); void tick().then(() => restore ? restore() : opener?.focus()); }}>
 		<Dialog.Header>
 			<Dialog.Title>내보내기</Dialog.Title>
@@ -259,11 +280,11 @@
 				{/if}
 			</Dialog.Description>
 		</Dialog.Header>
-		<fieldset class={['grid min-w-0', ranging || handout ? 'gap-2 sm:gap-3' : 'gap-4']} disabled={making !== undefined}>
+		<fieldset class={['grid min-w-0', ranging || handout || script ? 'gap-2 sm:gap-3' : 'gap-4', format === 'pdf' && '[@media(max-height:800px)]:gap-2']} disabled={making !== undefined}>
 			<legend class="sr-only">받을 파일</legend>
 			<div class="flex min-w-0 items-center gap-2">
 				<span class="shrink-0 font-semibold">파일 이름</span>
-				<span class="min-w-0 flex-1 truncate font-mono" title="{id}.{format}" data-testid="export-name">{id}.{format}</span>
+				<span class="min-w-0 flex-1 truncate font-mono" title={filename} data-testid="export-name">{filename}</span>
 				{#if deck?.tag && rename}<Button variant="outline" size="sm" class="[@media(hover:none)]:h-11" onclick={change}>이름 바꾸기</Button>{/if}
 			</div>
 			<div role="radiogroup" aria-label="파일 형식" class="grid grid-cols-3 gap-2">
@@ -283,9 +304,12 @@
 						{#each modes as mode (mode.value)}
 							<label class="grid cursor-pointer grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 rounded-md border p-3 hover:bg-muted max-sm:p-2 has-checked:border-selected has-checked:bg-selected/5 has-focus-visible:ring-2 has-focus-visible:ring-ring">
 								<input type="radio" name="pdf-pages" class="accent-selected" bind:group={pages} value={mode.value}
-									aria-label={mode.title} aria-describedby="pdf-{mode.value}-detail pdf-{mode.value}-total" onchange={() => { problem = ''; }} />
+									aria-label={mode.title} aria-describedby="pdf-{mode.value}-detail pdf-{mode.value}-total" onchange={() => {
+										if (mode.value !== 'script') scriptSettings = defaultScript();
+										problem = '';
+									}} />
 								<span class="font-semibold">{mode.title}</span>
-								<span id="pdf-{mode.value}-total" class="font-medium tabular-nums" aria-live="polite">{totals?.[mode.value] !== undefined ? totals[mode.value] + '쪽' : ''}</span>
+								<span id="pdf-{mode.value}-total" class="font-medium tabular-nums" aria-live="polite">{totals?.[mode.value] !== undefined ? (mode.value === 'script' ? '약 ' : '') + totals[mode.value] + '쪽' : ''}</span>
 								<span id="pdf-{mode.value}-detail" class="col-span-2 col-start-2 text-xs text-muted-foreground">
 									{#if mode.value === 'handout' && handout}
 										{grid.columns}열 {grid.rows}행 · {settings.ruled ? '오른쪽에 필기할 줄을 넣습니다.' : '필기 여백 없이 인쇄합니다.'}
@@ -294,23 +318,10 @@
 							</label>
 						{/each}
 					</div>
-					{#if handout}
-						<div class="grid min-w-0 grid-cols-2 gap-x-3 gap-y-1">
-							<label class="grid min-w-0 grid-cols-[auto_1fr] items-center gap-2 font-medium">용지
-								<NativeSelect bind:value={settings.paper} onchange={() => { problem = ''; }}>
-									<option>A4</option>
-									<option>Letter</option>
-								</NativeSelect>
-							</label>
-							<label class="grid min-w-0 grid-cols-[auto_1fr] items-center gap-2 font-medium">한 쪽에
-								<NativeSelect bind:value={settings.perPage} onchange={() => { problem = ''; }}>
-									{#each handoutSizes as size (size)}<option value={size}>{size}장</option>{/each}
-								</NativeSelect>
-							</label>
-							<label class="col-span-2 flex min-h-8 cursor-pointer items-center gap-2 [@media(hover:none)]:min-h-11">
-								<input type="checkbox" class="accent-selected" bind:checked={settings.ruled} onchange={() => { problem = ''; }} />필기 여백
-							</label>
-						</div>
+					{#if script}
+						<PdfPaper bind:options={scriptSettings} clear={() => { problem = ''; }} />
+					{:else if handout}
+						<PdfPaper bind:options={settings} clear={() => { problem = ''; }} />
 					{/if}
 					{@render explained()}
 					{#if missing.length}
@@ -336,7 +347,7 @@
 					<summary class="cursor-pointer py-2 font-medium wrap-anywhere tabular-nums [@media(hover:none)]:py-3"
 						aria-label="슬라이드 순서 확인, {summary}"><span aria-live="polite">{summary}</span></summary>
 					<div id="pdf-list" class="grid max-h-[8.125rem] gap-1 overflow-y-auto pb-2 sm:max-h-[11.125rem]">
-						{#each selection.rows as row (row.id)}
+						{#each rows as row (row.id)}
 							<p class="flex gap-2"><span class="min-w-6 shrink-0 text-right font-medium tabular-nums">{row.number}</span><span class="wrap-anywhere">{row.title}</span></p>
 						{/each}
 						{#if selection.excluded}
@@ -357,7 +368,7 @@
 				{/each}
 			{/if}
 		</p>
-		<Dialog.Footer class={format === 'pdf' ? 'max-sm:flex-row max-sm:[&>*]:flex-1' : undefined}>
+		<Dialog.Footer class={format === 'pdf' ? 'max-sm:flex-row max-sm:[&>*]:flex-1 [@media(hover:none)]:[&>*]:min-w-11' : undefined}>
 			<Button variant="outline" onclick={() => toggle(false)}>취소</Button>
 			{#if id === null || wait !== null || !selection}
 				<Button disabled>받기</Button>
