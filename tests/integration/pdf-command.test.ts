@@ -199,9 +199,24 @@ describe('PDF 명령의 본체', { timeout: 300_000 }, () => {
 		expect(await stat(join(dir, 'x.pdf')).catch(() => null)).toBeNull();
 	});
 
+	it('대본을 고른 경우에만 용지와 노트 범위를 받고 기본 파일 이름을 구분한다', async () => {
+		const cache = await scratch();
+		const { capture, asked } = fakeCapture();
+		const ran = await run(['demo', '--pages', 'script', '--paper', 'Letter', '--notes', 'noted'], {
+			capture, env: { HUB_CACHE_DIR: cache }
+		});
+		expect(ran.code, ran.err).toBe(0);
+		expect(ran.out).toContain(join(cache, 'exports', 'demo-script.pdf'));
+		expect(asked[0].script?.paper).toBe('Letter');
+		expect(asked[0].script?.slides[0].text).toContain('격자의 칸');
+		expect(asked[0].document).not.toContain('격자의 칸');
+	});
+
 	it('쓰는 법과 다른 인자는 2 로 끝나고 쓰는 법을 알린다', async () => {
 		const { capture, asked } = fakeCapture();
-		for (const args of [[], ['a', 'b'], ['demo', '--engine', 'chrome'], ['demo', '--pages', 'beat'], ['demo', '--out'], ['demo', '--x'], ['demo', '--out', 'a', '--out', 'b']]) {
+		for (const args of [[], ['a', 'b'], ['demo', '--engine', 'chrome'], ['demo', '--pages', 'beat'],
+			['demo', '--notes', 'all'], ['demo', '--pages', 'slide', '--paper', 'A4'],
+			['demo', '--pages', 'script', '--notes', 'none'], ['demo', '--pages', 'script', '--paper', 'A3'], ['demo', '--out'], ['demo', '--x'], ['demo', '--out', 'a', '--out', 'b']]) {
 			const ran = await run(args, { capture });
 			expect(ran.code, args.join(' ')).toBe(2);
 			expect(ran.err, args.join(' ')).toContain('쓰는 법:');

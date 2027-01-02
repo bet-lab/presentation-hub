@@ -1,3 +1,8 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { silentSegments } from './bake-notes.wire.ts';
+import type { ScriptJson } from './export-selection.wire.ts';
+import { noScript, scriptSlides } from './script.server.ts';
 import { segmentsOf, type ExpandDeckForCheck } from './deck-check-stops.server.ts';
 import { deckCanvas, isJsonValue, sceneMetasOf, type BuiltGenerationJson, type DerivedMediaJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
 import { captureThemeIssue, playerDocument } from './serve.server.ts';
@@ -23,6 +28,7 @@ export type PdfRequestJson = {
 	path: { stops: number; indices: number[] } | null;
 	/** 범위 PDF와 PNG는 이 자리에서 시작하고 보이는 장만 그린다. */
 	captureAt?: number;
+	script?: { paper: 'A4' | 'Letter'; font: string; slides: { number: number; text: string }[] };
 	contentRoot: string;
 	hubRoot: string;
 };
@@ -34,7 +40,7 @@ export type PdfResultJson = { ok: true; pdf: Uint8Array; pages: number } | { ok:
 export type ExpandPrintDeck = ExpandDeckForCheck<SceneMetaListJson>;
 
 /** 찍을 요청, 또는 찍지 않는 까닭(issues 는 찾은 문제마다 한 줄, summary 는 무엇을 하지 못했는지) */
-export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: string[]; sourceIndices?: number[]; firstPage?: number } | { ok: false; issues: string[]; summary: string; reason?: 'unknown-stop' };
+export type PreparedPdf = { ok: true; request: PdfRequestJson; segments: string[]; sourceIndices?: number[]; firstPage?: number } | { ok: false; issues: string[]; summary: string; reason?: 'unknown-stop' | 'empty-script' };
 
 /** 덱의 문제 하나를 규칙 이름과 자리가 앞에 붙은 한 줄로 적는다 */
 const issueLine = ({ rule, path, message }: { rule: string; path: string; message: string }): string =>
@@ -53,6 +59,7 @@ export async function preparePdf(o: {
 	engine: PdfEngineJson;
 	pages: PdfPagesJson | { segment: string; beat: number };
 	selected?: ReadonlySet<string>;
+	script?: ScriptJson;
 	contentRoot: string;
 	hubRoot: string;
 	expandDeck: ExpandPrintDeck;
@@ -80,17 +87,24 @@ export async function preparePdf(o: {
 	}
 	const candidates = captureAt !== undefined ? [captureAt] : o.pages === 'slide' ? lastStops(plan.stops) : null;
 	// 덱과 정지 자리를 그대로 두고 찍을 위치만 거른다. 번호와 이어 가기의 기준 시각이 바뀌지 않는다.
-	const { selected } = o;
+	const rows = o.script && scriptSlides(deck, o.script.notes, o.selected);
+	if (rows && !rows.length) return { ok: false, reason: 'empty-script', issues: [], summary: noScript };
+	const selected = rows ? new Set(rows.map(row => row.id)) : o.selected;
 	const indices = selected ? (candidates ?? segments.map((_, at) => at)).filter(at => selected.has(segments[at])) : candidates;
 	if (selected) captureAt = indices?.[0];
 	const path = indices && { stops: segments.length, indices };
+	const silent = { ...opened, deck: { ...opened.deck, segments: silentSegments(deck.segments) } };
+	const script = o.script && rows && {
+		paper: o.script.paper, slides: rows.map(({ number, text }) => ({ number, text })),
+		font: await readFile(join(hubRoot, 'src/themes/default/fonts/Pretendard-Regular.subset.woff2'), 'base64')
+	};
 	return {
 		ok: true, ...(opened.sourceIndices && { sourceIndices: opened.sourceIndices }),
 		...(typeof deck.firstPage === 'number' && { firstPage: deck.firstPage }), segments,
 		request: {
 			generationDir: generation.dir, generationId: generation.manifest.id,
-			document: await playerDocument({ generation, mode: 'capture', opened, derived, captureAt }),
-			canvas, title: deck.title, engine, path, contentRoot, hubRoot, ...(captureAt !== undefined && { captureAt })
+			document: await playerDocument({ generation, mode: 'capture', opened: silent, derived, captureAt }),
+			canvas, title: deck.title, engine, path, ...(script && { script }), contentRoot, hubRoot, ...(captureAt !== undefined && { captureAt })
 		}
 	};
 }

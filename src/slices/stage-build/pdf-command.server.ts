@@ -7,6 +7,7 @@ import { buildGeneration } from './builder.server.ts';
 import { findContent } from './content-target.server.ts';
 import { placeOf } from './deck-check.wire.ts';
 import { sceneMetasOf, type DerivedMediaJson, type OpenedDeckJson, type SceneMetaListJson } from './generation.wire.ts';
+import type { ScriptJson } from './export-selection.wire.ts';
 import { preparePdf, type ExpandPrintDeck, type PdfEngineJson, type PdfPagesJson, type PdfRequestJson, type PdfResultJson } from './pdf-request.server.ts';
 import type { ListScenes, ThemeContractJson } from './ports.ts';
 
@@ -17,10 +18,11 @@ import type { ListScenes, ThemeContractJson } from './ports.ts';
 
 const USAGE = [
 	'쓰는 법:',
-	'  .hub/pdf <덱 id> [--out <파일>] [--pages stop|slide] [--engine chromium|webkit]                       내용 리포의 작업 워크트리 맨 위에서',
-	'  pnpm pdf <덱 id> [--content <내용 폴더>] [--out <파일>] [--pages stop|slide] [--engine chromium|webkit]   허브 폴더에서',
+	'  .hub/pdf <덱 id> [--out <파일>] [--pages stop|slide|script] [--engine chromium|webkit]                       내용 리포의 작업 워크트리 맨 위에서',
+	'  pnpm pdf <덱 id> [--content <내용 폴더>] [--out <파일>] [--pages stop|slide|script] [--engine chromium|webkit]   허브 폴더에서',
 	'--content 가 없으면 허브의 예제 내용(examples/content), --out 이 없으면 허브 캐시의 exports/<덱 id>.pdf 에 쓴다.',
 	'--pages slide 는 슬라이드마다 한 쪽이다(마지막 멈춤의 화면). 적지 않으면 정지 자리마다 한 쪽이다.',
+	'--pages script 는 발표자용 대본이다. [--paper A4|Letter] [--notes all|noted] (기본 A4, 모든 슬라이드). 기본 파일 이름은 <덱 id>-script.pdf다.',
 	'--engine webkit 은 WebKit 이 찍은 화면을 깐 그림 PDF 다(두 엔진의 결과를 견주는 데만 쓴다).'
 ].join('\n');
 
@@ -48,7 +50,7 @@ export type PdfPorts = {
 };
 
 /** 읽은 인자. content 와 out 은 적지 않았으면 null 이다 */
-type Args = { deck: string; content: string | null; out: string | null; engine: PdfEngineJson; pages: PdfPagesJson };
+type Args = { deck: string; content: string | null; out: string | null; engine: PdfEngineJson; pages: PdfPagesJson; script?: ScriptJson };
 
 /** 값을 받는 선택 인자(--이름 <값>, --이름=<값>)의 값과 그 뒤에 볼 자리. 그 인자가 아니면 null, 값이 없으면 빈 글이다 */
 const optionAt = (args: readonly string[], at: number, name: string): { value: string; next: number } | null => {
@@ -57,7 +59,7 @@ const optionAt = (args: readonly string[], at: number, name: string): { value: s
 	return arg.startsWith(`${name}=`) ? { value: arg.slice(name.length + 1), next: at + 1 } : null;
 };
 
-const OPTIONS = ['--content', '--out', '--engine', '--pages'] as const;
+const OPTIONS = ['--content', '--out', '--engine', '--pages', '--paper', '--notes'] as const;
 
 /** 인자를 읽는다. 쓰는 법과 다르면 null 이다 */
 const readArgs = (given: readonly string[]): Args | null => {
@@ -82,9 +84,15 @@ const readArgs = (given: readonly string[]): Args | null => {
 	const engine = options.get('--engine') ?? 'chromium';
 	const pages = options.get('--pages') ?? 'stop';
 	const [deck] = decks;
-	if (pages !== 'stop' && pages !== 'slide') return null;
+	const paper = options.get('--paper') ?? 'A4';
+	const notes = options.get('--notes') ?? 'all';
+	if (pages !== 'script' && (options.has('--paper') || options.has('--notes'))) return null;
+	if (pages !== 'stop' && pages !== 'slide' && pages !== 'script') return null;
+	if (pages === 'script' && engine !== 'chromium') return null;
+	if ((paper !== 'A4' && paper !== 'Letter') || (notes !== 'all' && notes !== 'noted')) return null;
 	if (deck === undefined || decks.length !== 1 || (engine !== 'chromium' && engine !== 'webkit')) return null;
-	return { deck, content: options.get('--content') ?? null, out: options.get('--out') ?? null, engine, pages };
+	return { deck, content: options.get('--content') ?? null, out: options.get('--out') ?? null, engine,
+		...(pages === 'script' ? { pages: 'slide', script: { mode: 'script', paper, notes } } : { pages }) };
 };
 
 /** 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꾼다. 도중에 멈춰도 반쯤 쓴 PDF 가 그 자리에 남지 않는다 */
@@ -124,7 +132,7 @@ async function buildAndPrint(
 		const scenes = sceneMetasOf({ generation: built, lastBuild: null });
 		const { opened, derived } = await ports.openDeck({ contentRoot, hubRoot, id: read.deck, scenes });
 		const prepared = await preparePdf({
-			id: read.deck, generation: built, opened, derived, engine: read.engine, pages: read.pages, contentRoot, hubRoot, expandDeck: ports.expandDeck
+			id: read.deck, generation: built, opened, derived, engine: read.engine, pages: read.pages, ...(read.script && { script: read.script }), contentRoot, hubRoot, expandDeck: ports.expandDeck
 		});
 		if (!prepared.ok) return fail([...prepared.issues, `pdf: ${prepared.summary}`]);
 		// 경고는 촬영 전에만 적는다. 안내 상자도 찍고, 기존 종료 코드와 파일 형식을 지킨다.
@@ -141,13 +149,13 @@ async function buildAndPrint(
 		const result = await ports.capturePdf(prepared.request);
 		if (!result.ok) {
 			// 슬라이드마다 찍을 때는 쪽이 정지 자리와 어긋난다. 찍지 않는 첫 자리에서 멈추면 쪽이 없다
-			const page = path === null ? result.stop : path.indices.indexOf(result.stop ?? -1);
+			const page = read.script ? null : path === null ? result.stop : path.indices.indexOf(result.stop ?? -1);
 			const original = result.stop !== null && opened.ok ? opened.sourceStops?.[result.stop] : undefined;
 			const where = result.stop === null ? '덱을 열지 못했다'
 				: `정지 자리 ${(original ?? result.stop) + 1}${page === null || page < 0 ? '' : `(PDF ${page + 1}쪽)`}에서 멈췄다`;
 			return fail([`${where}: ${result.message}`, `pdf: ${read.deck} 덱을 찍지 못했다. 파일을 쓰지 않았다`]);
 		}
-		const out = roots.out(read.deck);
+		const out = roots.out(read.script ? read.deck + '-script' : read.deck);
 		await writeWhole(out, result.pdf);
 		process.stdout.write(`pdf: ${read.deck} 덱의 ${result.pages}쪽(${read.engine})을 썼다: ${out}\n`);
 		return 0;
